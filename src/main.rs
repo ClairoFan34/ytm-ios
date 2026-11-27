@@ -25,6 +25,7 @@ mod cache;
 mod canvas;
 mod deeplink;
 mod destination;
+mod dock;
 mod discord;
 mod elsewhere;
 #[cfg(target_os = "macos")]

@@ -526,6 +526,10 @@ impl App {
             }
         }
         if self.tray.is_none() {
+            // macOS hides the window on the red button even without the tray icon
+            // (`mac_window`): out of the Dock then too. Opening the app again (Spotlight,
+            // Applications) sends the reopen event, which brings the window back.
+            crate::dock::set_hidden(self.in_tray);
             return;
         }
         let wayland = is_wayland(frame);
@@ -574,6 +578,10 @@ impl App {
                 toggle_window(self);
             }
         }
+        // Only the tray icon while in the tray: no Dock icon or Cmd-Tab entry (macOS).
+        // Set here, before the frame's Visible/Focus commands run, so a window coming
+        // back is a regular app's again by the time it's shown.
+        crate::dock::set_hidden(self.in_tray);
         let shown = shown(self);
         // "Pause" while a song is starting too, as the media controls have it.
         let playing = self.playing() || self.buffering;
@@ -598,6 +606,7 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             self.in_tray = true;
+            crate::dock::set_hidden(true);
         }
         for cmd in crate::macos::take() {
             match cmd {
@@ -703,6 +712,7 @@ impl App {
             self.focus_mini_interacted = false;
             self.mini.request(false);
         }
+        crate::dock::set_hidden(false);
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);

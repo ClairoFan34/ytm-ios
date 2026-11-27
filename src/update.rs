@@ -237,13 +237,22 @@ fn in_flatpak(info: &Path, pretend: bool) -> bool {
 /// Whether a package manager owns this copy (the .deb, the Arch package, the .rpm or a
 /// Flatpak), or it's an AppImage with no file to replace: it only says a new version is out.
 pub fn packaged() -> bool {
-    flatpak() || deb() || pacman() || rpm() || (appimage() && appimage_file().is_none())
+    local_build() || flatpak() || deb() || pacman() || rpm() || (appimage() && appimage_file().is_none())
+}
+
+/// A copy built from a local checkout with its own changes (`YTM_LOCAL_BUILD` set when
+/// building, as update-ytm.sh does). A release would replace it with a copy without
+/// them, so it only says a new version is out, and update-ytm.sh rebuilds that one.
+pub fn local_build() -> bool {
+    option_env!("YTM_LOCAL_BUILD").is_some_and(|v| !v.is_empty())
 }
 
 /// What to do with the new version, for a copy a package manager owns. A Flatpak
 /// comes first: one made from the .deb or the Arch package keeps its marker.
 pub fn package_step() -> &'static str {
-    if flatpak() {
+    if local_build() {
+        crate::tr!("window-package-local")
+    } else if flatpak() {
         crate::tr!("window-package-flatpak")
     } else if pacman() {
         crate::tr!("window-package-instructions")
