@@ -55,7 +55,13 @@ fn icon_size() -> u32 {
     px.max(16) as u32
 }
 
-#[cfg(not(windows))]
+// The menu bar's icons are one colour and sharp: a larger one there, drawn as a template.
+#[cfg(target_os = "macos")]
+fn icon_size() -> u32 {
+    64
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn icon_size() -> u32 {
     32
 }
@@ -105,6 +111,8 @@ impl Tray {
     pub fn new(icon: &crate::appicon::Variant, wait: bool, wake: impl Fn() + Send + Sync + Clone + 'static) -> anyhow::Result<Self> {
         let size = icon_size();
         let png = icon.rgba(size).ok_or_else(|| anyhow::anyhow!("icon doesn't decode"))?;
+        #[cfg(target_os = "macos")]
+        let png = template(png);
         log::debug!("tray icon: {} at {size} px", icon.id);
         #[cfg(not(target_os = "linux"))]
         return Ok(Self { icon: build(png, wake)?, shown: false, now: Now::default() });
@@ -343,8 +351,13 @@ mod desktop {
             &MenuItem::with_id("quit", crate::tr!("window-quit"), true, None),
         ])?;
         let (w, h) = png.dimensions();
-        let icon = TrayIconBuilder::new()
-            .with_icon(tray_icon::Icon::from_rgba(png.into_raw(), w, h)?)
+        let picture = tray_icon::Icon::from_rgba(png.into_raw(), w, h)?;
+        // macOS draws a template icon in the menu bar's own colour (white on a dark bar).
+        #[cfg(target_os = "macos")]
+        let builder = TrayIconBuilder::new().with_icon_templated(picture);
+        #[cfg(not(target_os = "macos"))]
+        let builder = TrayIconBuilder::new().with_icon(picture);
+        let icon = builder
             .with_tooltip("Aeri")
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
@@ -355,6 +368,20 @@ mod desktop {
 
 #[cfg(not(target_os = "linux"))]
 use desktop::{Icon, build};
+
+/// The app icon as a macOS template: only its shape counts, so the coloured parts stay
+/// and the light parts (the white play button, ring or face) become holes in it.
+#[cfg(target_os = "macos")]
+fn template(mut img: image::RgbaImage) -> image::RgbaImage {
+    for p in img.pixels_mut() {
+        let [r, g, b, a] = p.0;
+        let light = (0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b)) / 255.0;
+        // Fully kept up to mid grey, gone by near-white, smooth in between for the edges.
+        let keep = ((0.9 - light) / 0.3).clamp(0.0, 1.0);
+        p.0 = [0, 0, 0, (f32::from(a) * keep).round() as u8];
+    }
+    img
+}
 
 #[cfg(target_os = "linux")]
 struct LinuxTray {
