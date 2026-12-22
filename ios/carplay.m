@@ -40,13 +40,21 @@ static UIImage *symbolImage(NSString *name) {
     CGSize size = CPListItem.maximumImageSize;
     UIImage *symbol = [UIImage systemImageNamed:name withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:size.height * 0.45 weight:UIImageSymbolWeightSemibold]];
     if (!symbol || size.width <= 0) return symbol;
-    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
-    format.scale = 3;
-    UIImage *made = [[[UIGraphicsImageRenderer alloc] initWithSize:size format:format] imageWithActions:^(UIGraphicsImageRendererContext *c) {
-        [symbol drawAtPoint:CGPointMake((size.width - symbol.size.width) / 2, (size.height - symbol.size.height) / 2)];
-    }];
-    // Drawn in the car's own text color, light or dark.
-    return [made imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    UIImage * (^drawn)(UIColor *, UIUserInterfaceStyle) = ^(UIColor *color, UIUserInterfaceStyle style) {
+        UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat formatForTraitCollection:[UITraitCollection traitCollectionWithUserInterfaceStyle:style]];
+        format.scale = 3;
+        UIImage *tinted = [symbol imageWithTintColor:color renderingMode:UIImageRenderingModeAlwaysOriginal];
+        return [[[UIGraphicsImageRenderer alloc] initWithSize:size format:format] imageWithActions:^(UIGraphicsImageRendererContext *c) {
+            [tinted drawAtPoint:CGPointMake((size.width - symbol.size.width) / 2, (size.height - symbol.size.height) / 2)];
+        }];
+    };
+    // A row's picture isn't tinted by the car, so it gets one for each look.
+    UIImageAsset *both = [UIImageAsset new];
+    UITraitCollection *light = [UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleLight];
+    UITraitCollection *dark = [UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleDark];
+    [both registerImage:drawn(UIColor.blackColor, UIUserInterfaceStyleLight) withTraitCollection:light];
+    [both registerImage:drawn(UIColor.whiteColor, UIUserInterfaceStyleDark) withTraitCollection:dark];
+    return [both imageWithTraitCollection:dark];
 }
 
 // ---- Lists ----
