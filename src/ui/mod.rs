@@ -3011,8 +3011,13 @@ impl eframe::App for App {
                     }
                     // Its fill goes on down behind a phone's home indicator.
                     let foot = egui::Rect::from_min_max(egui::pos2(window.left(), screen.bottom()), window.max);
-                    if over_np.is_none() && foot.height() > 0.0 {
-                        ui.painter().with_clip_rect(window).rect_filled(foot, 0.0, frame.fill);
+                    if foot.height() > 0.0 {
+                        let mut p = ui.painter().clone();
+                        if let Some(layer) = over_np {
+                            p.set_layer_id(layer);
+                        }
+                        p.set_clip_rect(window);
+                        p.rect_filled(foot, 0.0, frame.fill);
                     }
                     match over_np {
                         Some(layer) => {

@@ -58,7 +58,7 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
         .interactable(t >= 1.0)
         .show(ctx, |ui| {
             let shown = sheet.intersect(screen);
-            ui.set_clip_rect(shown.intersect(ui.clip_rect()));
+            ui.set_clip_rect(shown);
             // A soft shadow over the page it's covering, so its top edge isn't a hard cut.
             // Once it's all the way up that's above the window.
             if !app.fullscreen && t < 1.0 {
@@ -1009,7 +1009,9 @@ fn portrait_panel(look: &crate::preset::Preset, content: Rect, fullscreen: bool)
     let top_pad = (content.height() * 0.03).clamp(16.0, 48.0);
     // Up to about half the height, but the panel under it keeps 600 points at least: a few
     // lines even in a theme with large lyrics, in a window only just tall enough to stack.
-    let column = (content.height() * 0.48).min(content.height() - 600.0);
+    // A phone hasn't that much: two or three lines there, for a cover worth looking at.
+    let lines = if super::phone::on() { 260.0 } else { 600.0 };
+    let column = (content.height() * if super::phone::on() { 0.62 } else { 0.48 }).min(content.height() - lines);
     let max_h = (column - top_pad - above - below - 16.0).max(100.0);
     let cs = &look.cover;
     // The theme's limit, but not its steps by window width: here the cover has the whole width.
@@ -1523,7 +1525,9 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let [title_px, artist_px] = np.fullscreen_text_px.filter(|_| app.fullscreen).unwrap_or([np.title_px, np.artist_px]);
     let title_card = np.fullscreen_title_card.filter(|_| app.fullscreen).or(np.title_card);
     let pad = title_card.map_or(0.0, |c| c.pad);
-    let w = side.min(col.width()).min(np.title_max_px.unwrap_or(f32::INFINITY)) - pad * 2.0;
+    // On a phone the cover's no wider than a few words: the title has the whole width, centered.
+    let wide = super::phone::on() && title_card.is_none();
+    let w = if wide { col.width() } else { side.min(col.width()).min(np.title_max_px.unwrap_or(f32::INFINITY)) - pad * 2.0 };
     let joined = title_card.is_some_and(|c| c.attached);
     let title_y = art.bottom().min(col.bottom() - title_px - artist_px - 24.0) + if joined { pad.max(12.0) } else { 22.0 };
     let line = track.artist_line();
@@ -1561,6 +1565,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         let at = |text: &str, font: egui::FontId, ui: &Ui| {
             let g = widgets::galley(ui, text, font, Color32::WHITE, w);
             match np.title_align {
+                _ if wide => col.center().x - g.size().x / 2.0,
                 crate::preset::Align::Left => art.left() + pad,
                 crate::preset::Align::Center => col.center().x - g.size().x / 2.0,
                 crate::preset::Align::Right => art.right() - pad - g.size().x,
