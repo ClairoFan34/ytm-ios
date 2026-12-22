@@ -89,7 +89,27 @@ impl Snapshots {
     }
 }
 
+/// A playlist kept downloaded, as last saved.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub(super) struct Kept<'a> {
+    pub id: &'a str,
+    pub title: &'a str,
+    pub author: &'a str,
+    pub thumbs: &'a [Thumb],
+    pub tracks: &'a [Track],
+}
+
 impl App {
+    /// The playlists kept downloaded for the account signed in, for the car's screen.
+    pub(super) fn kept_playlists(&self) -> impl Iterator<Item = Kept<'_>> {
+        let scope = self.offline_playlist_scope.as_ref().filter(|scope| Some(*scope) == self.backend.playlist_cache_scope().as_ref());
+        scope
+            .and_then(|scope| self.offline_playlists.for_scope(scope))
+            .into_iter()
+            .flatten()
+            .map(|(id, p)| Kept { id, title: &p.title, author: &p.author, thumbs: &p.thumbs, tracks: &p.tracks })
+    }
+
     pub(super) fn switch_offline_playlists(&mut self) {
         self.offline_playlist = None;
         self.offline_play_pending = None;

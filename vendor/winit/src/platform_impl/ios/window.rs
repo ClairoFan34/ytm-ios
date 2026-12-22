@@ -10,7 +10,8 @@ use objc2_foundation::{
     CGFloat, CGPoint, CGRect, CGSize, MainThreadBound, MainThreadMarker, NSObjectProtocol,
 };
 use objc2_ui_kit::{
-    UIApplication, UICoordinateSpace, UIResponder, UIScreen, UIScreenOverscanCompensation,
+    UIApplication, UICoordinateSpace, UIResponder, UISceneActivationState, UIScreen,
+    UIScreenOverscanCompensation,
     UIViewController, UIWindow, UIWindowScene,
 };
 use tracing::{debug, warn};
@@ -142,6 +143,31 @@ pub(crate) fn attach_windows(scene: &UIWindowScene) {
         window.attach(scene);
         window.makeKeyAndVisible();
     }
+}
+
+/// Tells the windows whether anything of them can be seen.
+pub(crate) fn send_occluded(mtm: MainThreadMarker, occluded: bool) {
+    let events: Vec<_> = WINDOWS.with_borrow(|windows| {
+        windows
+            .iter()
+            .map(|window| {
+                EventWrapper::StaticEvent(Event::WindowEvent {
+                    window_id: RootWindowId(window.id()),
+                    event: WindowEvent::Occluded(occluded),
+                })
+            })
+            .collect()
+    });
+    app_state::handle_nonuser_events(mtm, events);
+}
+
+/// Whether the phone shows a window made now: not when the app was started for a CarPlay
+/// screen, with no scene for windows or one still in the background.
+fn starts_occluded(mtm: MainThreadMarker) -> bool {
+    connected_window_scene(mtm).map_or(true, |scene| {
+        let state = unsafe { scene.activationState() };
+        state == UISceneActivationState::Background || state == UISceneActivationState::Unattached
+    })
 }
 
 pub struct Inner {
@@ -592,6 +618,16 @@ impl Window {
                         event: WindowEvent::Resized(size.to_physical(scale_factor)),
                     },
                 ))),
+            );
+        }
+
+        if starts_occluded(mtm) {
+            app_state::handle_nonuser_event(
+                mtm,
+                EventWrapper::StaticEvent(Event::WindowEvent {
+                    window_id: RootWindowId(window.id()),
+                    event: WindowEvent::Occluded(true),
+                }),
             );
         }
 

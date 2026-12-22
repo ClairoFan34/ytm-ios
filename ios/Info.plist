@@ -53,6 +53,19 @@
 					<string>AeriSceneDelegate</string>
 				</dict>
 			</array>
+			<!-- The car's screen (ios/carplay.m). It shows only in a copy signed with
+			     Apple's CarPlay audio entitlement; without it this does nothing. -->
+			<key>CPTemplateApplicationSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>Car</string>
+					<key>UISceneClassName</key>
+					<string>CPTemplateApplicationScene</string>
+					<key>UISceneDelegateClassName</key>
+					<string>AeriCarDelegate</string>
+				</dict>
+			</array>
 		</dict>
 	</dict>
 	<key>UILaunchScreen</key>

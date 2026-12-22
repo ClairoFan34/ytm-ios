@@ -8,9 +8,27 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
         println!("cargo:rerun-if-changed=ios/native.m");
         println!("cargo:rerun-if-changed=ios/media.m");
-        cc::Build::new().files(["ios/native.m", "ios/media.m"]).flag("-fobjc-arc").flag("-Wno-deprecated-declarations").compile("aeri_native");
-        for framework in ["AVFoundation", "Foundation", "UIKit", "UniformTypeIdentifiers", "WebKit"] {
+        println!("cargo:rerun-if-changed=ios/carplay.m");
+        cc::Build::new()
+            .files(["ios/native.m", "ios/media.m", "ios/carplay.m"])
+            .flag("-fobjc-arc")
+            .flag("-Wno-deprecated-declarations")
+            .flag("-Wno-unused-parameter")
+            .compile("aeri_native");
+        for framework in ["AVFoundation", "CarPlay", "Foundation", "UIKit", "UniformTypeIdentifiers", "WebKit"] {
             println!("cargo:rustc-link-lib=framework={framework}");
+        }
+        // The simulator reads entitlements from the program itself, as Xcode's builds have
+        // them, and shows the car's screen by this one. A real iPhone goes by the signature.
+        if std::env::var("CARGO_CFG_TARGET_ABI").as_deref() == Ok("sim") {
+            println!("cargo:rerun-if-changed=ios/carplay-sim.entitlements");
+            let xml = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("ios/carplay-sim.entitlements");
+            let der = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("entitlements.der");
+            println!("cargo:rustc-link-arg=-Wl,-sectcreate,__TEXT,__entitlements,{}", xml.display());
+            let made = std::process::Command::new("derq").args(["query", "-f", "xml", "-i"]).arg(&xml).arg("-o").arg(&der).arg("--raw").status();
+            if made.is_ok_and(|s| s.success()) {
+                println!("cargo:rustc-link-arg=-Wl,-sectcreate,__TEXT,__ents_der,{}", der.display());
+            }
         }
     }
     // Recognize song's Core Audio tap is macOS 14.2 on: weakly, so the app still starts on

@@ -451,6 +451,7 @@ features = [
     "UIResponder",
     "UIRotationGestureRecognizer",
     "UIScene",
+    "UISceneDefinitions",
     "UIScreen",
     "UIScreenMode",
     "UITapGestureRecognizer",

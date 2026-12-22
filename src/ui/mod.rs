@@ -9,6 +9,8 @@ mod actions;
 mod arrive;
 mod autoscroll;
 mod bar_swipe;
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+mod car;
 mod collections;
 mod colorpick;
 mod comments;
@@ -702,6 +704,8 @@ pub struct App {
     offline_playlist_scope: Option<(String, String)>,
     offline_playlist: Option<String>,
     offline_play_pending: Option<offline_playlists::PendingPlay>,
+    /// The car's screen, over CarPlay.
+    car: car::Car,
     /// Albums, playlists and selections downloading now.
     download_runs: Vec<crate::backend::DownloadRun>,
     /// Page snapshots reused by every frame; rebuilt only when their source data changes.
@@ -1490,6 +1494,7 @@ impl App {
             offline_playlist_scope,
             offline_playlist: None,
             offline_play_pending: None,
+            car: Default::default(),
             download_runs: Vec::new(),
             download_progress_snapshot: Arc::new(Vec::new()),
             kept_downloaded_snapshot: Arc::new(Vec::new()),
@@ -2718,6 +2723,7 @@ impl eframe::App for App {
             self.glow = None;
             self.restore_art();
         }
+        self.sync_car(ctx);
         self.sync_remote(ctx);
         self.sync_speaker_search(ctx);
         self.sync_tempo();

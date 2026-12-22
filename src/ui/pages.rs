@@ -756,7 +756,7 @@ fn home_label(title: &str) -> &str {
 
 /// Whether two section titles are one section: YouTube Music sends Listen again as Speed
 /// dial too, so hiding either hides both.
-fn same_home_section(a: &str, b: &str) -> bool {
+pub(super) fn same_home_section(a: &str, b: &str) -> bool {
     let listen_again = |t: &str| matches!(t, "Listen again" | "Speed dial");
     a == b || (listen_again(a) && listen_again(b))
 }

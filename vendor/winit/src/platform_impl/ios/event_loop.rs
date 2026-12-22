@@ -13,13 +13,14 @@ use core_foundation::runloop::{
 };
 use objc2::rc::Retained;
 use objc2::{msg_send_id, ClassType};
-use objc2_foundation::{MainThreadMarker, NSNotificationCenter, NSObject, NSObjectProtocol};
+use objc2_foundation::{MainThreadMarker, NSNotification, NSNotificationCenter, NSObject, NSObjectProtocol};
 use objc2_ui_kit::{
     UIApplication, UIApplicationDidBecomeActiveNotification,
-    UIApplicationDidEnterBackgroundNotification, UIApplicationDidFinishLaunchingNotification,
+    UIApplicationDidFinishLaunchingNotification,
     UIApplicationDidReceiveMemoryWarningNotification, UIApplicationMain,
-    UIApplicationWillEnterForegroundNotification, UIApplicationWillResignActiveNotification,
-    UIApplicationWillTerminateNotification, UIDevice, UISceneWillConnectNotification, UIScreen,
+    UIApplicationWillResignActiveNotification,
+    UIApplicationWillTerminateNotification, UIDevice, UISceneDidEnterBackgroundNotification,
+    UISceneWillConnectNotification, UISceneWillEnterForegroundNotification, UIScreen,
     UIUserInterfaceIdiom, UIWindowScene,
 };
 
@@ -32,7 +33,7 @@ use crate::platform::ios::Idiom;
 use crate::platform_impl::ios::app_state::{EventLoopHandler, HandlePendingUserEvents};
 use crate::window::{CustomCursor, CustomCursorSource, Theme};
 
-use super::app_state::{send_occluded_event_for_all_windows, AppState, EventWrapper};
+use super::app_state::{AppState, EventWrapper};
 use super::notification_center::create_observer;
 use super::{app_state, monitor, window, MonitorHandle};
 
@@ -118,6 +119,14 @@ impl OwnedDisplayHandle {
     ) -> Result<rwh_06::RawDisplayHandle, rwh_06::HandleError> {
         Ok(rwh_06::UiKitDisplayHandle::new().into())
     }
+}
+
+/// Whether a scene's notification is about one that holds windows (CarPlay's holds none).
+fn is_window_scene(notification: &NSNotification) -> bool {
+    let Some(scene) = (unsafe { notification.object() }) else { return false };
+    // SAFETY: The notification's object is documented to be a `UIScene`.
+    let scene: Retained<NSObject> = unsafe { Retained::cast(scene) };
+    scene.is_kind_of::<UIWindowScene>()
 }
 
 fn map_user_event<T: 'static>(
@@ -220,32 +229,27 @@ impl<T: 'static> EventLoop<T> {
                 app_state::handle_nonuser_event(mtm, EventWrapper::StaticEvent(Event::Suspended));
             },
         );
+        // By the windows' own scene, not the application: with a CarPlay screen up, the application
+        // stays in the foreground while the phone is locked or shows something else, and drawing
+        // to a window nobody sees would stall.
         let _will_enter_foreground_observer = create_observer(
             &center,
-            // `applicationWillEnterForeground:`
-            unsafe { UIApplicationWillEnterForegroundNotification },
+            // `sceneWillEnterForeground:`
+            unsafe { UISceneWillEnterForegroundNotification },
             move |notification| {
-                let app = unsafe { notification.object() }.expect(
-                    "UIApplicationWillEnterForegroundNotification to have application object",
-                );
-                // SAFETY: The `object` in `UIApplicationWillEnterForegroundNotification` is
-                // documented to be `UIApplication`.
-                let app: Retained<UIApplication> = unsafe { Retained::cast(app) };
-                send_occluded_event_for_all_windows(&app, false);
+                if is_window_scene(notification) {
+                    window::send_occluded(mtm, false);
+                }
             },
         );
         let _did_enter_background_observer = create_observer(
             &center,
-            // `applicationDidEnterBackground:`
-            unsafe { UIApplicationDidEnterBackgroundNotification },
+            // `sceneDidEnterBackground:`
+            unsafe { UISceneDidEnterBackgroundNotification },
             move |notification| {
-                let app = unsafe { notification.object() }.expect(
-                    "UIApplicationDidEnterBackgroundNotification to have application object",
-                );
-                // SAFETY: The `object` in `UIApplicationDidEnterBackgroundNotification` is
-                // documented to be `UIApplication`.
-                let app: Retained<UIApplication> = unsafe { Retained::cast(app) };
-                send_occluded_event_for_all_windows(&app, true);
+                if is_window_scene(notification) {
+                    window::send_occluded(mtm, true);
+                }
             },
         );
         let _will_terminate_observer = create_observer(
