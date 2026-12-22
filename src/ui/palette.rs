@@ -279,7 +279,7 @@ fn entries(app: &App) -> Vec<Entry> {
     if song {
         add(Group::Pages, Command::NowPlaying, crate::tr!("ui-now-playing"), "N", icon::MUSIC);
     }
-    for (name, tab) in sections() {
+    for (name, tab) in sections().into_iter().filter(|(_, tab)| tab.shown()) {
         add(Group::Settings, Command::Setting(tab, name), name, if name == tab.label() { "" } else { tab.label() }, icon::SETTINGS);
     }
     let cards = app.library.as_ref().map(|l| l.playlists.as_slice()).or(app.sidebar_cache.as_deref()).unwrap_or_default();

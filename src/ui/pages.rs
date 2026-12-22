@@ -1625,8 +1625,20 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     // Your own playlist's cover opens Edit playlist, where its picture changes too.
     let editable = app.logged_in && !is_album && c.owned && !matches!(id, "LM" | "SE");
     let preview = is_album && !c.thumbs.is_empty();
-    ui.horizontal_top(|ui| {
-        let (img, img_resp) = ui.allocate_exact_size(Vec2::splat(232.0), if editable || preview { Sense::click() } else { Sense::hover() });
+    // A phone has the words and buttons under the cover, in the middle, not beside it.
+    let phone = super::phone::on();
+    let header = |ui: &mut Ui| {
+        let sense = if editable || preview { Sense::click() } else { Sense::hover() };
+        let (img, img_resp) = if phone {
+            let side = (ui.available_width() - 232.0) / 2.0;
+            ui.horizontal(|ui| {
+                ui.add_space(side.max(0.0));
+                ui.allocate_exact_size(Vec2::splat(232.0), sense)
+            })
+            .inner
+        } else {
+            ui.allocate_exact_size(Vec2::splat(232.0), sense)
+        };
         let img = if look.app.header_art_hover != 1.0 { Rect::from_center_size(img.center(), img.size() * (1.0 + (look.app.header_art_hover - 1.0) * theme::anim_bool(ui.ctx(), "header-art-h", img_resp.hovered(), 0.2))) } else { img };
         match look.app.header_art_shadow {
             Some([sy, sb, sa]) => widgets::soft_shadow(ui, img.translate(vec2(0.0, sy)), 10.0, sb, sa),
@@ -1659,7 +1671,9 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 acts.push(Action::PreviewAlbumCover(c.thumbs.clone()));
             }
         }
-        ui.add_space(26.0);
+        if !phone {
+            ui.add_space(26.0);
+        }
         ui.vertical(|ui| {
             let full = ui.available_width();
             ui.add_space(24.0);
@@ -1824,7 +1838,12 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 find_tools(ui, find, selection, page, tracks, &c.sorts, busy, sorting, acts, false);
             }
         });
-    });
+    };
+    if phone {
+        ui.vertical(header);
+    } else {
+        ui.horizontal_top(header);
+    }
     ui.add_space(26.0);
     let number = |i: usize, t: &Track| is_album.then(|| t.track_nr.map_or(i + 1, |n| n as usize));
     let own = app.logged_in && c.owned && !is_album;
@@ -1968,7 +1987,11 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     if scrim > 0.002 {
         super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(theme::corner(14.0) as u8), theme::corner(14.0), egui::Rangef::new(base.y - 210.0, base.y - 110.0), 0.0, scrim);
     }
-    ui.painter().text(base - vec2(0.0, 44.0), Align2::LEFT_BOTTOM, &a.name, theme::bold(58.0), Color32::WHITE);
+    // Smaller on a phone, for a long name to fit its banner.
+    let room = hero.right() - 16.0 - base.x;
+    let name_w = |px: f32| ui.painter().layout_no_wrap(a.name.clone(), theme::bold(px), Color32::WHITE).size().x;
+    let px = if super::phone::on() { (40.0 * room / name_w(40.0).max(1.0)).clamp(20.0, 40.0).floor() } else { 58.0 };
+    ui.painter().text(base - vec2(0.0, 44.0), Align2::LEFT_BOTTOM, &a.name, theme::bold(px), Color32::WHITE);
     let numbers: Vec<String> = [
         a.subscribers.map(|s| crate::tr!("status-subscribers", count = s, shown = crate::i18n::count(s))),
         a.monthly_audience.map(|m| crate::tr!("status-monthly-audience", count = m, shown = crate::i18n::count(m))),
@@ -1980,8 +2003,8 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         ui.painter().text(base - vec2(0.0, 18.0), Align2::LEFT_BOTTOM, numbers.join(" • "), theme::regular(14.0), theme::text_dim());
     }
     ui.add_space(18.0);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
+    let buttons = |ui: &mut Ui| {
+        ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
         let first = songs().next();
         play_pill(ui, acts, &Target::Artist(id.to_owned()), || {
             first.map(|_| Action::Play(queue(), 0))
@@ -1999,7 +2022,12 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         {
             acts.push(Action::Subscribe(!a.subscribed));
         }
-    });
+    };
+    if super::phone::on() {
+        ui.horizontal_wrapped(buttons);
+    } else {
+        ui.horizontal(buttons);
+    }
     if !top.is_empty() {
         ui.add_space(26.0);
         ui.horizontal(|ui| {
@@ -2429,6 +2457,11 @@ impl SettingsTab {
         Self::About,
     ];
 
+    /// Not the ones about windows, the desktop or a keyboard, on an iPhone.
+    pub(super) fn shown(self) -> bool {
+        !(cfg!(target_os = "ios") && matches!(self, Self::Mini | Self::AppIcon | Self::Discord | Self::Shortcuts))
+    }
+
     /// The categories under their group's heading.
     fn groups() -> [(&'static str, &'static [Self]); 4] {
         use SettingsTab::*;
@@ -2620,7 +2653,9 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
     ctx.move_to_top(layer);
     // The sheet stops above the player bar so the bar stays usable, but its scrim covers the
     // whole window so the bar does not remain visually bright under Settings.
-    ctx.layer_painter(layer).rect_filled(ctx.content_rect(), 0.0, theme::shade(0.45 * e));
+    let mut scrim = ctx.layer_painter(layer);
+    scrim.set_clip_rect(ctx.viewport_rect());
+    scrim.rect_filled(ctx.viewport_rect(), 0.0, theme::shade(0.45 * e));
     egui::Area::new(egui::Id::unique("settings-sheet")).order(egui::Order::Middle).fixed_pos(region.min).constrain(false).show(ctx, |ui| {
         ui.set_clip_rect(region);
         // The app shows through, dimmed, and a click on it closes Settings.
@@ -2763,7 +2798,7 @@ fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
         egui::Frame::new().inner_margin(egui::Margin { left: side, right: side, top: 0, bottom: 0 }).show(ui, |ui| {
             ui.set_width(col);
             if filtering() {
-                for tab in SettingsTab::ALL {
+                for tab in SettingsTab::ALL.into_iter().filter(|t| t.shown()) {
                     FILTER.with_borrow_mut(|f| f.tab = tab.label());
                     settings_tab(app, ui, tab);
                 }
@@ -2880,7 +2915,10 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
             settings_storage(app, ui);
         }
         SettingsTab::About => {
-            settings_updates(app, ui);
+            // An iPhone's copy is replaced by installing a new one over it.
+            if !cfg!(target_os = "ios") {
+                settings_updates(app, ui);
+            }
             settings_about(app, ui);
             if !filtering() {
                 settings_sign_off(app, ui);
@@ -2899,7 +2937,7 @@ fn settings_nav(app: &mut App, ui: &mut Ui, chevrons: bool) {
         for (i, (group, tabs)) in SettingsTab::groups().into_iter().enumerate() {
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), if i == 0 { 24.0 } else { 34.0 }), Sense::hover());
             ui.painter().text(pos2(rect.left() + 10.0, rect.bottom() - 7.0), Align2::LEFT_BOTTOM, group, theme::semibold(12.0), theme::text_faint());
-            for &tab in tabs {
+            for &tab in tabs.iter().filter(|t| t.shown()) {
                 let selected = !chevrons && !filtering() && tab == app.settings_tab;
                 if settings_nav_row(ui, tab, selected, chevrons, accent).clicked() {
                     pick = Some(tab);
@@ -2965,7 +3003,7 @@ fn settings_search(app: &mut App, ui: &mut Ui) {
             app.settings_query.clear();
             edit.request_focus();
         }
-    } else if !edit.has_focus() {
+    } else if !edit.has_focus() && !cfg!(target_os = "ios") {
         // `/` goes to the search box, as on the web.
         let key = Rect::from_center_size(pos2(rect.right() - 17.0, rect.center().y), vec2(18.0, 18.0));
         ui.painter().rect_stroke(key, theme::corner(4.0), egui::Stroke::new(1.0, theme::glass(0.16)), egui::StrokeKind::Inside);
@@ -4475,27 +4513,30 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
                 }
             });
         });
-        divider(ui);
-        // On some Linux desktops a click on the icon opens its menu.
-        let how = if cfg!(target_os = "linux") {
-            tr!("settings-close-to-tray-desc-linux")
-        } else {
-            tr!("settings-close-to-tray-desc")
-        };
-        setting_row(ui, tr!("settings-close-to-tray"), Some(how), |ui| {
-            toggle(ui, &mut app.close_to_tray, tr!("settings-close-to-tray"));
-        });
-        // On, with nowhere to put the icon (Linux): the same reason, while that lasts.
-        let no_tray = app.tray.is_some() && !app.tray_visible();
-        if let Some(e) = app.tray_error.as_deref().or(no_tray.then(|| tr!("settings-tray-no-host"))) {
-            ui.label(RichText::new(e).font(theme::regular(12.5)).color(theme::RED));
-            ui.add_space(8.0);
-        }
-        if app.close_to_tray {
+        // An iPhone has no tray to close to.
+        if !cfg!(target_os = "ios") {
             divider(ui);
-            setting_row(ui, tr!("settings-tray-click-plays"), Some(tr!("settings-tray-click-plays-desc")), |ui| {
-                toggle(ui, &mut app.tray_click_plays, tr!("settings-tray-click-plays"));
+            // On some Linux desktops a click on the icon opens its menu.
+            let how = if cfg!(target_os = "linux") {
+                tr!("settings-close-to-tray-desc-linux")
+            } else {
+                tr!("settings-close-to-tray-desc")
+            };
+            setting_row(ui, tr!("settings-close-to-tray"), Some(how), |ui| {
+                toggle(ui, &mut app.close_to_tray, tr!("settings-close-to-tray"));
             });
+            // On, with nowhere to put the icon (Linux): the same reason, while that lasts.
+            let no_tray = app.tray.is_some() && !app.tray_visible();
+            if let Some(e) = app.tray_error.as_deref().or(no_tray.then(|| tr!("settings-tray-no-host"))) {
+                ui.label(RichText::new(e).font(theme::regular(12.5)).color(theme::RED));
+                ui.add_space(8.0);
+            }
+            if app.close_to_tray {
+                divider(ui);
+                setting_row(ui, tr!("settings-tray-click-plays"), Some(tr!("settings-tray-click-plays-desc")), |ui| {
+                    toggle(ui, &mut app.tray_click_plays, tr!("settings-tray-click-plays"));
+                });
+            }
         }
         if crate::autostart::supported() {
             use crate::autostart::Start;
@@ -4545,6 +4586,10 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
                 m.set_enabled(app.media_controls);
             }
         });
+        // A phone has the tab bar in its place.
+        if super::phone::on() {
+            return;
+        }
         divider(ui);
         setting_row(ui, tr!("settings-collapse-sidebar"), Some(tr!("settings-collapse-sidebar-desc")), |ui| {
             // What shows: a theme that starts as a rail turns the setting around.
@@ -4579,18 +4624,21 @@ fn settings_advanced(app: &mut App, ui: &mut Ui) {
             });
             divider(ui);
         }
-        let api = crate::renderer::api_name();
-        let title = tr!("settings-draw-with", api = api);
-        let desc = tr!("extra-renderer-desc", api = api);
-        setting_row(ui, &title, Some(&desc), |ui| {
-            if toggle(ui, &mut app.wgpu_renderer, &title).changed() {
-                use crate::renderer::Renderer;
-                let r = if app.wgpu_renderer { Renderer::Wgpu } else { Renderer::OpenGl };
-                if let Err(e) = crate::renderer::save(app.backend.data_dir(), r) {
-                    log::warn!("renderer: couldn't save the setting: {e}");
+        // An iPhone only has Metal.
+        if !cfg!(target_os = "ios") {
+            let api = crate::renderer::api_name();
+            let title = tr!("settings-draw-with", api = api);
+            let desc = tr!("extra-renderer-desc", api = api);
+            setting_row(ui, &title, Some(&desc), |ui| {
+                if toggle(ui, &mut app.wgpu_renderer, &title).changed() {
+                    use crate::renderer::Renderer;
+                    let r = if app.wgpu_renderer { Renderer::Wgpu } else { Renderer::OpenGl };
+                    if let Err(e) = crate::renderer::save(app.backend.data_dir(), r) {
+                        log::warn!("renderer: couldn't save the setting: {e}");
+                    }
                 }
-            }
-        });
+            });
+        }
         if cfg!(windows) {
             divider(ui);
             let title = tr!("settings-disable-rtss");
@@ -4603,7 +4651,9 @@ fn settings_advanced(app: &mut App, ui: &mut Ui) {
                 }
             });
         }
-        divider(ui);
+        if !cfg!(target_os = "ios") {
+            divider(ui);
+        }
         setting_row(ui, tr!("settings-settings-file"), Some(tr!("settings-settings-file-desc")), |ui| {
             if pill(ui, tr!("settings-import-settings"), None, false).clicked() {
                 app.pick_settings_import(ui.ctx());
@@ -6033,6 +6083,9 @@ pub(super) fn setting_row_wide(ui: &mut Ui, title: &str, desc: Option<&str>, con
     setting_row_response(ui, title, desc, control_w, control);
 }
 
+/// Room for a control under its row's text, on a phone.
+const UNDER_H: f32 = 46.0;
+
 /// A settings row, and its hover response; `None` when a search leaves it out.
 fn setting_row_response(ui: &mut Ui, title: &str, desc: Option<&str>, control_w: f32, control: impl FnOnce(&mut Ui)) -> Option<egui::Response> {
     if !filter_show(ui, &format!("{title} {}", desc.unwrap_or_default())) {
@@ -6042,17 +6095,24 @@ fn setting_row_response(ui: &mut Ui, title: &str, desc: Option<&str>, control_w:
     // A control wider than its room (a long button label, in some languages) takes
     // more, as wide as it was last frame, so the text never runs under it.
     let drawn = ui.scope_id().with(("setting-control", title));
-    let control_w = control_w.max(ui.data(|d| d.get_temp::<f32>(drawn)).unwrap_or(0.0));
-    let text_w = (w - control_w - 20.0).max(200.0);
+    let last = ui.data(|d| d.get_temp::<f32>(drawn));
+    // A phone has no room to spare for a small control, so it takes only what it needs there,
+    // and one that leaves the text too little goes under it.
+    let phone = super::phone::on();
+    let control_w = if phone { last.unwrap_or(control_w) } else { control_w.max(last.unwrap_or(0.0)) };
+    let under = phone && w - control_w - 20.0 < 170.0;
+    let text_w = if under { w } else { (w - control_w - 20.0).max(if phone { 0.0 } else { 200.0 }) };
     let base = widgets::ui_base();
     let title_g = widgets::galley_based(ui, title, theme::semibold(14.5), theme::text(), text_w, base);
-    // Up to three lines, and as many again for each line the description starts itself.
-    let desc_g = desc.map(|d| widgets::galley_wrapped_based(ui, d, theme::regular(12.5), theme::text_dim(), text_w, 3 * (1 + d.matches('\n').count()), base));
+    // Up to three lines, and as many again for each line the description starts itself. More
+    // on a phone: its lines are short, and there's no pointer to show the rest on hover.
+    let lines = if phone { 8 } else { 3 };
+    let desc_g = desc.map(|d| widgets::galley_wrapped_based(ui, d, theme::regular(12.5), theme::text_dim(), text_w, lines * (1 + d.matches('\n').count()), base));
     let text_h = title_g.size().y + desc_g.as_ref().map_or(0.0, |g| g.size().y + 3.0);
-    let h = (text_h + 26.0).max(58.0);
+    let h = if under { text_h + 26.0 + UNDER_H } else { (text_h + 26.0).max(58.0) };
     let (rect, row) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
     let fade = if ui.is_enabled() { 1.0 } else { 0.45 };
-    let top = rect.center().y - text_h / 2.0;
+    let top = if under { rect.top() + 13.0 } else { rect.center().y - text_h / 2.0 };
     // In a right-to-left language, the text starts at the right of its column.
     let x = |g: &egui::Galley| if base.is_some() { rect.left() + text_w - g.size().x } else { rect.left() };
     let title_pos = pos2(x(&title_g), top);
@@ -6061,11 +6121,11 @@ fn setting_row_response(ui: &mut Ui, title: &str, desc: Option<&str>, control_w:
         let desc_pos = pos2(x(&g), top + title_g.size().y + 3.0);
         widgets::galley_tipped(ui, desc_pos, g, theme::with_alpha(theme::text_dim(), fade), d);
     }
-    let ctl = Rect::from_min_max(pos2(rect.left() + text_w + 20.0, rect.top()), rect.max);
+    let ctl = if under { rect.with_min_y(rect.bottom() - UNDER_H - 5.0) } else { Rect::from_min_max(pos2(rect.left() + text_w + 20.0, rect.top()), rect.max) };
     let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(ctl).layout(egui::Layout::right_to_left(egui::Align::Center)));
     control(&mut cui);
     let used = cui.min_rect().width();
-    if used > control_w + 0.5 {
+    if used > control_w + 0.5 || (phone && used < control_w - 0.5) {
         ui.data_mut(|d| d.insert_temp(drawn, used));
         ui.ctx().request_repaint();
     }

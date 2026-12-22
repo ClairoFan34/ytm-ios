@@ -47,7 +47,7 @@ pub fn launched() -> bool {
 
 /// Whether the app can put itself in the system's list here.
 pub fn supported() -> bool {
-    !crate::update::flatpak()
+    !cfg!(target_os = "ios") && !crate::update::flatpak()
 }
 
 /// Have the system start this copy when the user signs in, or no longer. Copies share
