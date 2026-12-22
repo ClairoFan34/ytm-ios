@@ -1,0 +1,52 @@
+#!/bin/sh
+# Build Aeri for iOS:
+#   ios/build.sh sim            Aeri.app for the simulator (debug), in target/ios/app-sim
+#   ios/build.sh ipa            an unsigned Aeri.ipa to sideload, in target/ios
+# A sideloading tool (AltStore, SideStore, Sideloadly) signs the .ipa with your Apple ID.
+# AERI_BUNDLE_ID sets another bundle identifier.
+set -e
+cd "$(dirname "$0")/.."
+
+kind=${1:-ipa}
+id=${AERI_BUNDLE_ID:-io.github.grapedjuice.aeri.ios}
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+export IPHONEOS_DEPLOYMENT_TARGET=17.0
+# rquickjs makes its bindings with Xcode's libclang.
+export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+# Never looks for desktop updates to install.
+export YTM_LOCAL_BUILD=1
+
+case $kind in
+    sim) target=aarch64-apple-ios-sim; profile=debug; flag=; sdk=iphonesimulator; platform=iPhoneSimulator; out=target/ios/app-sim ;;
+    ipa) target=aarch64-apple-ios; profile=release; flag=--release; sdk=iphoneos; platform=iPhoneOS; out=target/ios/Payload ;;
+    *) echo "usage: $0 [sim|ipa]"; exit 1 ;;
+esac
+
+cargo build $flag --target $target --target-dir target/ios
+
+app=$out/Aeri.app
+rm -rf "$app"
+mkdir -p "$app"
+cp "target/ios/$target/$profile/ytm-rs" "$app/ytm-rs"
+sed -e "s/@VERSION@/$version/g" -e "s/@BUNDLE_ID@/$id/g" -e "s/@PLATFORM@/$platform/g" ios/Info.plist > "$app/Info.plist"
+
+# The app icon: iOS wants 1024 px with no transparency, and rounds the corners itself.
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+set=$tmp/Assets.xcassets/AppIcon.appiconset
+mkdir -p "$set"
+cp ios/icon-1024.png "$set/icon.png"
+echo '{"info":{"author":"xcode","version":1}}' > "$tmp/Assets.xcassets/Contents.json"
+echo '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > "$set/Contents.json"
+xcrun actool "$tmp/Assets.xcassets" --compile "$app" --platform $sdk --minimum-deployment-target 17.0 \
+    --app-icon AppIcon --output-partial-info-plist "$tmp/icon.plist" >/dev/null
+/usr/libexec/PlistBuddy -c "Merge $tmp/icon.plist" "$app/Info.plist"
+plutil -lint "$app/Info.plist" >/dev/null
+
+if [ "$kind" = sim ]; then
+    codesign --force --sign - "$app"
+    echo "Made $app"
+else
+    (cd target/ios && rm -f Aeri.ipa && zip -qry Aeri.ipa Payload)
+    echo "Made target/ios/Aeri.ipa ($(du -h target/ios/Aeri.ipa | cut -f1))"
+fi

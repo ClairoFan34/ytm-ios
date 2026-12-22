@@ -1,0 +1,75 @@
+//! iPhone and iPad: the native side (ios/native.m), and what differs from the desktop.
+
+use std::ffi::{CStr, CString, c_char};
+
+unsafe extern "C" {
+    fn aeri_web_login(title: *const c_char, start: *const c_char, home: *const c_char, cookie: *const c_char, agent: *const c_char) -> *mut c_char;
+    fn aeri_web_challenge(title: *const c_char, url: *const c_char, script: *const c_char) -> *mut c_char;
+    fn aeri_audio_session() -> bool;
+    fn aeri_keep_screen_on(on: bool);
+    fn aeri_open_url(url: *const c_char);
+}
+
+fn c(s: &str) -> CString {
+    CString::new(s.replace('\0', "")).unwrap_or_default()
+}
+
+/// Takes over a C string the native side made with `strdup`.
+///
+/// # Safety
+/// `p` is null or a malloc'd, zero-ended string nothing else frees.
+unsafe fn take(p: *mut c_char) -> String {
+    if p.is_null() {
+        return String::new();
+    }
+    // SAFETY: the caller's promise; copied out, then freed once.
+    unsafe {
+        let s = CStr::from_ptr(p).to_string_lossy().into_owned();
+        libc::free(p.cast());
+        s
+    }
+}
+
+/// Shows a sign-in page in a sheet until it's done. Blocks: never on the main thread.
+/// The answer is `cookie …`, `cancelled` or `failed …`, as the desktop's window prints.
+pub fn web_login(title: &str, start: &str, home: &str, cookie: &str, agent: &str) -> String {
+    let (t, s, h, k, a) = (c(title), c(start), c(home), c(cookie), c(agent));
+    // SAFETY: the strings outlive the call, which copies them.
+    unsafe { take(aeri_web_login(t.as_ptr(), s.as_ptr(), h.as_ptr(), k.as_ptr(), a.as_ptr())) }
+}
+
+/// Runs the lyrics check's page, shown only if it wants a tap. Blocks, as above.
+/// The answer is `token …`, `cancelled` or `failed …`.
+pub fn web_challenge(title: &str, url: &str, script: &str) -> String {
+    let (t, u, s) = (c(title), c(url), c(script));
+    // SAFETY: as above.
+    unsafe { take(aeri_web_challenge(t.as_ptr(), u.as_ptr(), s.as_ptr())) }
+}
+
+/// Sound that goes on with the screen locked or another app in front.
+pub fn audio_session() -> bool {
+    // SAFETY: no arguments; AVAudioSession may be used from any thread.
+    unsafe { aeri_audio_session() }
+}
+
+pub fn keep_screen_on(on: bool) {
+    // SAFETY: a plain value; the native side goes to the main thread itself.
+    unsafe { aeri_keep_screen_on(on) }
+}
+
+/// Opens a link, or shows a file or folder of the app's in the Files app.
+pub fn open(target: &std::ffi::OsStr) {
+    let target = target.to_string_lossy();
+    let url = match target.strip_prefix('/') {
+        Some(_) => url::Url::from_file_path(&*target).map(|u| u.as_str().replacen("file://", "shareddocuments://", 1)).unwrap_or_default(),
+        None => target.into_owned(),
+    };
+    let url = c(&url);
+    // SAFETY: the string outlives the call, which copies it.
+    unsafe { aeri_open_url(url.as_ptr()) }
+}
+
+/// The part of the app's folder the Files app shows (On My iPhone › Aeri).
+pub fn documents() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Documents")
+}

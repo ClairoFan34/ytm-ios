@@ -10,10 +10,15 @@
 
 use std::path::PathBuf;
 
+#[cfg(not(target_os = "ios"))]
 use tao::event::{Event, WindowEvent};
+#[cfg(not(target_os = "ios"))]
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
+#[cfg(not(target_os = "ios"))]
 use tao::platform::run_return::EventLoopExtRunReturn;
+#[cfg(not(target_os = "ios"))]
 use tao::window::WindowBuilder;
+#[cfg(not(target_os = "ios"))]
 use wry::{PageLoadEvent, WebContext, WebViewBuilder};
 
 /// Which sign-in.
@@ -72,13 +77,30 @@ pub enum Outcome {
 }
 
 /// Safari's user agent (macOS always reports 10_15_7 here, whatever the version).
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 const SAFARI_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 
 /// Command-line flags that make the binary run only a sign-in window.
 pub const FLAG: &str = "--login";
 pub const SPOTIFY_FLAG: &str = "--login-spotify";
 
+/// Show the sign-in page in a sheet; `done` is called exactly once.
+#[cfg(target_os = "ios")]
+pub fn spawn(site: Site, _: PathBuf, done: impl FnOnce(Outcome) + Send + 'static) {
+    std::thread::Builder::new()
+        .name("login".into())
+        .spawn(move || {
+            let answer = crate::ios::web_login(site.title(), site.start(), site.home(), site.session_cookie(), SAFARI_UA);
+            done(match answer.split_once(' ') {
+                Some(("cookie", c)) => Outcome::Cookie(c.to_owned()),
+                Some(("failed", e)) => Outcome::Failed(e.to_owned()),
+                _ => Outcome::Cancelled,
+            })
+        })
+        .expect("spawn login thread");
+}
+
+#[cfg(not(target_os = "ios"))]
 /// Show the sign-in window in a child process; `done` is called exactly once.
 pub fn spawn(site: Site, profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send + 'static) {
     std::thread::Builder::new()
@@ -215,6 +237,7 @@ pub fn webkit_env(cmd: &mut std::process::Command) {
     }
 }
 
+#[cfg(not(target_os = "ios"))]
 /// Entry point of the child process: run the window and report on stdout.
 pub fn child_main(site: Site, profile_dir: PathBuf) {
     match run(site, profile_dir) {
@@ -225,6 +248,7 @@ pub fn child_main(site: Site, profile_dir: PathBuf) {
     }
 }
 
+#[cfg(not(target_os = "ios"))]
 /// Put the webview in its window. On Linux it goes in the GTK box tao made for it:
 /// wry's plain `build` only works with an X11 window that already exists, and these
 /// start hidden (and Wayland has no such window at all).
@@ -240,7 +264,7 @@ pub fn build_in<'a>(builder: WebViewBuilder<'a>, window: &'a tao::window::Window
 }
 
 /// The cookies the browser would send to `url`.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 fn cookies_for(webview: &wry::WebView, url: &str) -> wry::Result<Vec<wry::cookie::Cookie<'static>>> {
     webview.cookies_for_url(url)
 }
@@ -323,6 +347,7 @@ fn edit_menu() -> Option<tray_icon::menu::Menu> {
     Some(menu)
 }
 
+#[cfg(not(target_os = "ios"))]
 fn run(site: Site, profile_dir: PathBuf) -> anyhow::Result<Outcome> {
     let mut event_loop = EventLoopBuilder::<()>::with_user_event().build();
 

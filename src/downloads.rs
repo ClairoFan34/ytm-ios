@@ -151,6 +151,10 @@ fn music_folder_or(other: Option<std::ffi::OsString>) -> PathBuf {
     if let Some(dir) = other.filter(|d| !d.is_empty()) {
         return dir.into();
     }
+    // Where the Files app shows it.
+    #[cfg(target_os = "ios")]
+    return crate::ios::documents().join("Music");
+    #[cfg(not(target_os = "ios"))]
     directories::UserDirs::new()
         .and_then(|u| u.audio_dir().map(Path::to_path_buf).or_else(|| Some(u.home_dir().join("Music"))))
         .unwrap_or_else(|| PathBuf::from("."))
@@ -636,7 +640,11 @@ pub fn show_file(path: &Path) {
     let _ = std::process::Command::new("open").arg("-R").arg(path).spawn();
     // Linux: the file manager's ShowItems selects it (Nautilus, Dolphin, Nemo, …);
     // without one, just open the folder.
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(target_os = "ios")]
+    if let Some(dir) = path.parent() {
+        let _ = crate::open::url(dir);
+    }
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
     {
         // dbus-send splits an array at commas: one in the name is escaped.
         let uri = url::Url::from_file_path(path).map(|u| u.to_string().replace(',', "%2C")).unwrap_or_default();

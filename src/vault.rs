@@ -24,7 +24,7 @@ fn key(name: &str, data_dir: &Path) -> String {
     }
 }
 
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", target_os = "ios"))]
 mod store {
     /// Credential Manager's limit on one secret. Secrets written in parts are read back
     /// by this size everywhere, so those saved in parts by earlier versions still load.

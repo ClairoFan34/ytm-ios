@@ -35,6 +35,7 @@ mod offline_playlists;
 mod pace;
 mod pages;
 mod palette;
+mod phone;
 mod playback;
 mod pointer_hide;
 mod queue;
@@ -2320,6 +2321,9 @@ impl App {
     }
 
     fn bar_height(&self) -> f32 {
+        if phone::on() {
+            return phone::BAR_H;
+        }
         let c = &self.look().chrome;
         if c.player_bar == crate::preset::PlayerBar::Floating { c.bar_height + c.bar_margin[1] } else { c.bar_height }
     }
@@ -2819,7 +2823,7 @@ impl eframe::App for App {
         if self.window_hidden {
             if self.trim == Trim::Paint {
                 // This frame is painted for it: the textures go now, not when the window's back.
-                if let Some(gl) = frame.gl() {
+                if let Some(gl) = crate::gfx::of_frame(frame) {
                     crate::shader::shrink_glass(gl);
                 }
                 self.trim = Trim::Page;
@@ -2829,6 +2833,7 @@ impl eframe::App for App {
         }
         self.sync_spectrum();
         let screen = ctx.content_rect();
+        phone::sync(&ctx);
 
         self.sync_look();
         self.art_blend = self.art_blend_at(now);
@@ -2965,12 +2970,12 @@ impl eframe::App for App {
             bar
         });
         // The sidebar goes down beside a floating bar: the bar's panel comes after it then.
-        let beside_bar = app_style.sidebar_full_height && look.chrome.player_bar == crate::preset::PlayerBar::Floating && !self.fullscreen && !covered;
+        let beside_bar = !phone::on() && app_style.sidebar_full_height && look.chrome.player_bar == crate::preset::PlayerBar::Floating && !self.fullscreen && !covered;
         // What of the sidebar is below the Settings sheet's region.
         let mut side_foot = None;
         if !self.fullscreen && !beside_bar {
             let pages = theme::set_mode(&ctx, bar_light);
-            let floating = look.chrome.player_bar == crate::preset::PlayerBar::Floating;
+            let floating = !phone::on() && look.chrome.player_bar == crate::preset::PlayerBar::Floating;
             let bar_alpha = app_style.bar_alpha.clamp(0.0, 1.0);
             let frame = if floating {
                 let [x, y] = look.chrome.bar_margin;
@@ -3041,8 +3046,9 @@ impl eframe::App for App {
             // As wide as it's drawn: the rail's width once collapsed.
             let full_side = shell::sidebar_w(self, &ctx);
             let collapse = shell::sidebar_collapse(self, &ctx);
-            let side_w = full_side - (full_side - shell::rail_w(self)) * collapse;
-            let side = egui::Panel::left("nav").resizable(false)
+            let side_w = if phone::on() { 0.0 } else { full_side - (full_side - shell::rail_w(self)) * collapse };
+            // A phone has tabs instead (`phone`).
+            let side_rect = if phone::on() { egui::Rect::from_min_size(screen.min, egui::vec2(0.0, screen.height())) } else { egui::Panel::left("nav").resizable(false)
                 .exact_size(side_w)
                 .frame(side_frame)
                 .show_separator_line(false)
@@ -3056,10 +3062,10 @@ impl eframe::App for App {
                         shell::vgradient(ui.painter(), band, Color32::TRANSPARENT, shell::base_color(self));
                     }
                     shell::sidebar(self, ui)
-                });
+                }).response.rect };
             // Once it's all the way open, and Now Playing isn't over it: its edge drags.
-            if collapse < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
-                shell::sidebar_resize_handle(self, &ctx, side.response.rect - side_frame.outer_margin);
+            if !phone::on() && collapse < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
+                shell::sidebar_resize_handle(self, &ctx, side_rect - side_frame.outer_margin);
             } else {
                 shell::sidebar_resize_settle(self, &ctx);
             }
@@ -3072,9 +3078,9 @@ impl eframe::App for App {
                     .show(ui, |ui| ui.max_rect())
                     .inner;
                 // Now playing covers the sidebar: as it opens, the bar goes where it is without one.
-                let slot = r.with_min_x(r.left() - side.response.rect.width());
+                let slot = r.with_min_x(r.left() - side_rect.width());
                 floating_slot = Some(shell::floating_rect_beside(look, slot, r.left()).lerp_towards(&shell::floating_rect(look, slot), np));
-                side_foot = Some(side.response.rect.with_min_y(screen.bottom() - self.bar_height()));
+                side_foot = Some(side_rect.with_min_y(screen.bottom() - self.bar_height()));
             }
             let q = theme::anim_bool(&ctx, "queue-drawer", self.queue_open && !self.np_open, 0.25).min(1.0);
             if q > 0.01 && screen.width() < 1000.0 {
@@ -3108,7 +3114,7 @@ impl eframe::App for App {
             }
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
             let _content = egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: 28, right: 0, top: titlebar::top_margin(14, 42.0), bottom: 0 }))
+                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: if phone::on() { 16 } else { 28 }, right: 0, top: titlebar::top_margin(14, 42.0), bottom: 0 }))
                 .show(ui, |ui| {
                     let glass = crate::shader::glass_ready() && !light;
                     let under_top = glass && app_style.glass.top_bar.is_some();
@@ -3145,7 +3151,7 @@ impl eframe::App for App {
                 });
             #[cfg(target_os = "macos")]
             {
-                let open_right = side.response.rect.left() + full_side - f32::from(side_frame.outer_margin.right);
+                let open_right = side_rect.left() + full_side - f32::from(side_frame.outer_margin.right);
                 let r = titlebar::sidebar_button_rect(&ctx, open_right, _content.inner, collapse);
                 shell::macos_sidebar_button(self, ui, r);
             }
@@ -3283,7 +3289,9 @@ impl eframe::App for App {
         self.last_saved = std::time::Instant::now();
     }
 
-    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+    fn on_exit(&mut self, #[cfg(not(target_os = "ios"))] gl: Option<&crate::gfx::glow::Context>) {
+        #[cfg(target_os = "ios")]
+        let gl: Option<&crate::gfx::glow::Context> = None;
         self.settle_now();
         self.listening.quit();
         if let (Some(bg), Some(gl)) = (&self.bg, gl) {

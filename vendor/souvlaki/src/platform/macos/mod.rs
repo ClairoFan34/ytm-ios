@@ -1,9 +1,6 @@
 #![cfg(any(target_os = "macos", target_os = "ios"))]
 #![allow(non_upper_case_globals)]
 
-#[cfg(target_os = "ios")]
-use std::fs;
-
 use std::{
     sync::{
         atomic::{AtomicUsize, Ordering},
@@ -88,6 +85,8 @@ extern "C" {
     static MPMediaItemPropertyArtwork: id; // NSString
     static MPMediaItemPropertyPlaybackDuration: id; // NSString
     static MPNowPlayingInfoPropertyElapsedPlaybackTime: id; // NSString
+    #[cfg(target_os = "ios")]
+    static MPNowPlayingInfoPropertyPlaybackRate: id; // NSString
 }
 
 unsafe fn set_playback_status(playback: MediaPlayback) {
@@ -98,6 +97,18 @@ unsafe fn set_playback_status(playback: MediaPlayback) {
         MediaPlayback::Playing { .. } => MPNowPlayingPlaybackStatePlaying,
     };
     let _: () = msg_send!(media_center, setPlaybackState: state);
+    // ytm-rs: iOS ignores the state and goes by the rate.
+    #[cfg(target_os = "ios")]
+    {
+        let rate = if matches!(playback, MediaPlayback::Playing { .. }) { 1.0 } else { 0.0 };
+        let info: id = msg_send!(class!(NSMutableDictionary), dictionary);
+        let before: id = msg_send!(media_center, nowPlayingInfo);
+        if before != nil {
+            let _: () = msg_send!(info, addEntriesFromDictionary: before);
+        }
+        let _: () = msg_send!(info, setObject: ns_number(rate) forKey: MPNowPlayingInfoPropertyPlaybackRate);
+        let _: () = msg_send!(media_center, setNowPlayingInfo: info);
+    }
     if let MediaPlayback::Paused {
         progress: Some(progress),
     }
@@ -142,6 +153,10 @@ unsafe fn set_playback_metadata(metadata: MediaMetadata) {
 
 unsafe fn load_and_set_playback_artwork(url: String, for_counter: usize) {
     let (image, size) = load_image_from_url(&url);
+    // ytm-rs: no picture, no artwork.
+    if image == nil {
+        return;
+    }
     let artwork = mp_artwork(image, size);
     if GLOBAL_METADATA_COUNTER.load(Ordering::SeqCst) == for_counter {
         set_playback_artwork(artwork);
@@ -241,7 +256,7 @@ unsafe fn attach_command_handlers(handler: Arc<dyn Fn(MediaControlEvent)>) {
         let handler = handler.clone();
         // event of type MPChangePlaybackPositionCommandEvent
         move |event: id| -> NSInteger {
-            let position = *event.as_ref().unwrap().get_ivar::<f64>("_positionTime");
+            let position = { let t: f64 = msg_send![event, positionTime]; t.max(0.0) };
             (handler)(MediaControlEvent::SetPosition(MediaPosition(
                 Duration::from_secs_f64(position),
             )));
@@ -296,22 +311,24 @@ unsafe fn ns_url(value: &str) -> id {
     url
 }
 
+// ytm-rs: the cover is a URL here too, not a path (reading it as one panicked).
 #[cfg(target_os = "ios")]
 unsafe fn load_image_from_url(url: &str) -> (id, CGSize) {
-    let image_data = fs::read(&url).unwrap();
-    let base64_data = base64::encode(image_data);
-    let base64_ns_string = ns_string(&base64_data);
-
-    let ns_data: id = msg_send!(class!(NSData), alloc);
-    let ns_data: id = msg_send!(ns_data, initWithBase64EncodedString: base64_ns_string
-                                          options: 0);
-    if ns_data == nil {
-        return (nil, CGSize::new(0.0, 0.0));
+    let none = (nil, CGSize::new(0.0, 0.0));
+    let url = ns_url(url);
+    if url == nil {
+        return none;
     }
-    let image: id = msg_send!(class!(UIImage), imageWithData: ns_data);
+    let data: id = msg_send!(class!(NSData), dataWithContentsOfURL: url);
+    if data == nil {
+        return none;
+    }
+    let image: id = msg_send!(class!(UIImage), imageWithData: data);
     if image == nil {
-        return (nil, CGSize::new(0.0, 0.0));
+        return none;
     }
+    // Kept: the artwork's handler hands it out for as long as the song shows.
+    let image: id = msg_send!(image, retain);
     let size: CGSize = msg_send!(image, size);
     (image, size)
 }
@@ -325,14 +342,6 @@ unsafe fn load_image_from_url(url: &str) -> (id, CGSize) {
     (image, CGSize::new(size.width, size.height))
 }
 
-#[cfg(target_os = "ios")]
-unsafe fn mp_artwork(image: id, bounds: CGSize) -> id {
-    let artwork: id = msg_send!(class!(MPMediaItemArtwork), alloc);
-    let artwork: id = msg_send!(artwork, initWithImage: image);
-    artwork
-}
-
-#[cfg(target_os = "macos")]
 unsafe fn mp_artwork(image: id, bounds: CGSize) -> id {
     let handler = ConcreteBlock::new(move |_size: CGSize| -> id { image }).copy();
     let artwork: id = msg_send!(class!(MPMediaItemArtwork), alloc);

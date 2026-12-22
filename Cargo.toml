@@ -13,7 +13,7 @@ bytes = "1.12.1"
 crossbeam-channel = "0.5.17"
 directories = "6.0.0"
 discord-rich-presence = "1.1.0"
-eframe = { version = "0.37", default-features = false, features = ["glow", "wgpu_no_default_features", "default_fonts", "system_fonts", "links", "clipboard", "accesskit", "persistence", "wayland", "x11"] }
+eframe = { version = "0.37", default-features = false, features = ["wgpu_no_default_features", "default_fonts", "system_fonts", "links", "clipboard", "accesskit", "persistence"] }
 egui = { version = "0.37.0", features = ["monochrome_emoji_fonts"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["std", "sink"] }
 egui_extras = { version = "0.37.0", default-features = false, features = ["image"] }
@@ -42,7 +42,6 @@ souvlaki = "0.8.3"
 tao = "0.37.1"
 tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
 wry = "0.57.0"
-rfd = "0.17.2"
 url = "2.5.8"
 # The opt-in renderer: Vulkan, Metal on macOS (renderer.rs).
 wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "vulkan", "metal"] }
@@ -128,9 +127,25 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSApplication", "NSBitmapImageRep", "NSButton", "NSControl", "NSGraphics", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSResponder", "NSRunningApplication", "NSScreen", "NSTrackingArea", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSAppleEventDescriptor", "NSAppleEventManager", "NSGeometry", "NSObjCRuntime", "NSProcessInfo", "NSString", "NSUserDefaults"] }
 
-[target.'cfg(not(target_os = "linux"))'.dependencies]
+[target.'cfg(not(any(target_os = "linux", target_os = "ios")))'.dependencies]
 # The tray icon on Windows and macOS.
 tray-icon = "0.26.1"
+
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+# OpenGL windows; iOS draws with Metal only (renderer.rs).
+eframe = { version = "0.37", default-features = false, features = ["glow", "wayland", "x11"] }
+rfd = "0.17.2"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+# No ready-made QuickJS bindings for iOS: made while building, with Xcode's libclang.
+rquickjs = { version = "0.14.0", features = ["bindgen"] }
+# The iOS Keychain for the sign-ins.
+keyring = { version = "3.6.3", features = ["apple-native"] }
+# The OpenGL code compiles but never runs there (gfx.rs).
+glow = "0.17.0"
+egui_glow = { version = "0.37.0", default-features = false }
+# File dialogs, over the system's document picker.
+aeri-ios-rfd = { path = "ios/rfd" }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 # Recognize song: recording what plays (capture.rs). The version rodio plays through, so
@@ -159,6 +174,8 @@ egui_system_font_provider = "0.37.0"
 tokio = { version = "1.53.2", features = ["test-util"] }
 
 [build-dependencies]
+# ios/native.m.
+cc = "1"
 winresource = "0.1.31"
 
 # egui's text layout with one change for right-to-left text (#141): see the ytm-rs notes
@@ -187,3 +204,5 @@ winresource = "0.1.31"
 epaint = { path = "vendor/epaint" }
 souvlaki = { path = "vendor/souvlaki" }
 winit = { path = "vendor/winit" }
+# Its build script knows the iOS simulator (target env "sim").
+openh264-sys2 = { path = "vendor/openh264-sys2" }

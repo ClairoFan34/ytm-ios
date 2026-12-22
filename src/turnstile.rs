@@ -11,10 +11,15 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+#[cfg(not(target_os = "ios"))]
 use tao::event::{Event, StartCause, WindowEvent};
+#[cfg(not(target_os = "ios"))]
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
+#[cfg(not(target_os = "ios"))]
 use tao::platform::run_return::EventLoopExtRunReturn;
+#[cfg(not(target_os = "ios"))]
 use tao::window::WindowBuilder;
+#[cfg(not(target_os = "ios"))]
 use wry::{PageLoadEvent, WebContext, WebViewBuilder};
 
 pub const FLAG: &str = "--turnstile";
@@ -54,6 +59,19 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 "#;
 
+/// Run the challenge in a web view of the app's own; returns the Turnstile token.
+#[cfg(target_os = "ios")]
+pub fn obtain(_: PathBuf) -> anyhow::Result<String> {
+    let bridge = format!("window.ipc = {{ postMessage: function (m) {{ window.webkit.messageHandlers.aeri.postMessage(m); }} }};{BRIDGE}");
+    let answer = crate::ios::web_challenge(crate::tr!("login-lyrics"), CHALLENGE, &bridge);
+    match answer.split_once(' ') {
+        Some(("token", t)) => Ok(t.to_owned()),
+        Some(("failed", e)) => anyhow::bail!("lyrics verification failed: {e}"),
+        _ => anyhow::bail!("closed before verification finished"),
+    }
+}
+
+#[cfg(not(target_os = "ios"))]
 /// Run the challenge in a child process; returns the Turnstile token.
 pub fn obtain(profile_dir: PathBuf) -> anyhow::Result<String> {
     let exe = std::env::current_exe()?;
@@ -87,6 +105,7 @@ pub fn obtain(profile_dir: PathBuf) -> anyhow::Result<String> {
     }
 }
 
+#[cfg(not(target_os = "ios"))]
 /// Entry point of the child process.
 pub fn child_main(profile_dir: PathBuf) {
     match run(profile_dir) {
@@ -101,6 +120,7 @@ fn retryable_error(error: &serde_json::Value) -> bool {
     matches!(code, Some(110600 | 110620 | 200500 | 300000..=300999 | 600000..=600999))
 }
 
+#[cfg(not(target_os = "ios"))]
 fn run(profile_dir: PathBuf) -> anyhow::Result<String> {
     let mut event_loop = EventLoopBuilder::<String>::with_user_event().build();
     // macOS: no Dock icon for a window that's usually never shown, and no taking over
@@ -237,6 +257,7 @@ fn run(profile_dir: PathBuf) -> anyhow::Result<String> {
     result
 }
 
+#[cfg(not(target_os = "ios"))]
 /// Cloudflare wants an interaction; let the user see the widget. The window can appear
 /// around a song change while the user is typing in another app, so it must be visible
 /// and floating but must not take the keyboard. Showing alone would on Windows (and with

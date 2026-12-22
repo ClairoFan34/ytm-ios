@@ -5,6 +5,13 @@ fn main() {
     theme_presets();
     locales();
     lastfm_key();
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
+        println!("cargo:rerun-if-changed=ios/native.m");
+        cc::Build::new().file("ios/native.m").flag("-fobjc-arc").flag("-Wno-deprecated-declarations").compile("aeri_native");
+        for framework in ["AVFoundation", "Foundation", "UIKit", "UniformTypeIdentifiers", "WebKit"] {
+            println!("cargo:rustc-link-lib=framework={framework}");
+        }
+    }
     // Recognize song's Core Audio tap is macOS 14.2 on: weakly, so the app still starts on
     // older macOS, which it checks before tapping.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {

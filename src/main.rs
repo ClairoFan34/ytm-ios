@@ -6,6 +6,7 @@ mod i18n;
 mod appicon;
 mod autostart;
 mod fullscreen;
+mod gfx;
 mod dash;
 mod hls;
 mod proxy;
@@ -33,6 +34,8 @@ mod dock_icon;
 mod downloads;
 mod hotkeys;
 mod images;
+#[cfg(target_os = "ios")]
+mod ios;
 mod jam;
 mod innertube;
 mod jsc;
@@ -86,6 +89,9 @@ mod ytm;
 mod vault;
 mod ytmapi;
 
+#[cfg(target_os = "ios")]
+extern crate aeri_ios_rfd as rfd;
+
 use std::sync::{Arc, OnceLock};
 
 use crossbeam_channel::unbounded;
@@ -121,7 +127,9 @@ fn main() -> eframe::Result {
     // A relaunch: let the copy that started this one finish exiting.
     update::wait_for_predecessor();
     // Child-process modes for the webview windows (see login.rs / turnstile.rs).
+    #[cfg(not(target_os = "ios"))]
     let mut args = std::env::args_os().skip(1);
+    #[cfg(not(target_os = "ios"))]
     if let (Some(flag), Some(dir)) = (args.next(), args.next()) {
         if flag == login::FLAG || flag == login::SPOTIFY_FLAG || flag == turnstile::FLAG {
             // The parent hands its proxy setting down through the environment.
@@ -202,7 +210,10 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport,
         renderer: match renderer {
+            #[cfg(not(target_os = "ios"))]
             renderer::Renderer::OpenGl => eframe::Renderer::Glow,
+            #[cfg(target_os = "ios")]
+            renderer::Renderer::OpenGl => eframe::Renderer::Wgpu,
             renderer::Renderer::Wgpu => eframe::Renderer::Wgpu,
         },
         persist_window: !background,
@@ -215,6 +226,7 @@ fn main() -> eframe::Result {
         stencil_buffer: 0,
         // Dev hooks: YTM_FPS paces frames itself (see `ui::pace`), so vsync is off;
         // YTM_NO_VSYNC turns it off as a driver forcing it off would.
+        #[cfg(not(target_os = "ios"))]
         glow_options: eframe::egui_glow::GlowConfiguration {
             vsync: std::env::var_os("YTM_FPS").is_none() && std::env::var_os("YTM_NO_VSYNC").is_none(),
             ..Default::default()
@@ -285,6 +297,9 @@ fn main() -> eframe::Result {
             // Before the audio engine, which looks for picked network speakers if it may.
             destination::set_allowed(cc.storage.and_then(|s| s.get_string("local_network")).is_some_and(|v| v == "1"));
 
+            // Before the audio engine opens the speakers.
+            #[cfg(target_os = "ios")]
+            ios::audio_session();
             let (audio_tx, audio_rx) = unbounded();
             let audio = audio::spawn(volume, log_volume, device, audio_tx, wake);
 
@@ -298,11 +313,11 @@ fn main() -> eframe::Result {
             // Which GL driver this is, for reports of drawing problems (Windows on ARM runs
             // GL through Mesa's D3D12 layer), and for the title bar's driver workaround, which
             // has to tell one Intel chip's driver from another's.
-            let gl_vendor = cc.gl.as_ref().map(|gl| {
-                use eframe::glow::HasContext;
+            let gl_vendor = gfx::of(cc).map(|gl| {
+                use gfx::glow::HasContext;
                 // SAFETY: plain string queries on the current context.
                 let (vendor, renderer, version) =
-                    unsafe { (gl.get_parameter_string(eframe::glow::VENDOR), gl.get_parameter_string(eframe::glow::RENDERER), gl.get_parameter_string(eframe::glow::VERSION)) };
+                    unsafe { (gl.get_parameter_string(gfx::glow::VENDOR), gl.get_parameter_string(gfx::glow::RENDERER), gl.get_parameter_string(gfx::glow::VERSION)) };
                 log::info!("gl: {renderer} ({version}, {vendor})");
                 format!("{renderer} ({vendor})")
             });
@@ -340,10 +355,10 @@ fn main() -> eframe::Result {
             // The animated background needs the GPU context; without it the UI falls back
             // to a flat gradient.
             let shader = std::env::var_os("YTM_NO_SHADER").is_none();
-            if let Some(gl) = &cc.gl {
+            if let Some(gl) = gfx::of(cc) {
                 shader::install_glass(gl);
             }
-            let bg = match (&cc.gl, &cc.wgpu_render_state) {
+            let bg = match (gfx::of(cc), &cc.wgpu_render_state) {
                 (Some(gl), _) if shader => shader::Background::new(gl).map_err(|e| log::warn!("background shader unavailable: {e:#}")).ok(),
                 (_, Some(rs)) if shader => Some(shader::Background::new_wgpu(rs)),
                 _ => None,
@@ -385,6 +400,7 @@ fn main() -> eframe::Result {
             renderer::Renderer::OpenGl if renderer::retry().is_some() => {
                 log::error!("renderer: OpenGL fallback failed: {error}");
             }
+            #[cfg(not(target_os = "ios"))]
             renderer::Renderer::OpenGl if !started.get()
                 && renderer::retry().is_none()
                 && matches!(error, eframe::Error::Glutin(_) | eframe::Error::NoGlutinConfigs(..) | eframe::Error::OpenGL(_))

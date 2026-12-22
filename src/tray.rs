@@ -275,7 +275,22 @@ pub fn finish_interaction() {
     INTERACTING.store(false, Ordering::Relaxed);
 }
 
-#[cfg(not(target_os = "linux"))]
+/// No tray on iOS: an icon that isn't there.
+#[cfg(target_os = "ios")]
+mod desktop {
+    pub struct Icon;
+
+    impl Icon {
+        pub fn set_shown(&self, _: bool) {}
+        pub fn set_now(&self, _: &super::Now) {}
+    }
+
+    pub fn build(_: image::RgbaImage, _: impl Fn() + Send + Sync + Clone + 'static) -> anyhow::Result<Icon> {
+        anyhow::bail!("there's no tray here")
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "ios")))]
 mod desktop {
     use std::sync::Once;
 

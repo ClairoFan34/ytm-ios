@@ -352,7 +352,22 @@ mod os {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+/// Playing sound keeps an iPhone running by itself; only the screen needs asking for.
+#[cfg(target_os = "ios")]
+mod os {
+    use super::Keep;
+
+    #[derive(Default)]
+    pub struct Hold;
+
+    impl Hold {
+        pub fn set(&mut self, keep: Keep) {
+            crate::ios::keep_screen_on(keep == Keep::Display);
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux", target_os = "ios")))]
 mod os {
     use super::Keep;
 
