@@ -13,13 +13,14 @@ use core_foundation::runloop::{
 };
 use objc2::rc::Retained;
 use objc2::{msg_send_id, ClassType};
-use objc2_foundation::{MainThreadMarker, NSNotificationCenter, NSObject};
+use objc2_foundation::{MainThreadMarker, NSNotificationCenter, NSObject, NSObjectProtocol};
 use objc2_ui_kit::{
     UIApplication, UIApplicationDidBecomeActiveNotification,
     UIApplicationDidEnterBackgroundNotification, UIApplicationDidFinishLaunchingNotification,
     UIApplicationDidReceiveMemoryWarningNotification, UIApplicationMain,
     UIApplicationWillEnterForegroundNotification, UIApplicationWillResignActiveNotification,
-    UIApplicationWillTerminateNotification, UIDevice, UIScreen, UIUserInterfaceIdiom,
+    UIApplicationWillTerminateNotification, UIDevice, UISceneWillConnectNotification, UIScreen,
+    UIUserInterfaceIdiom, UIWindowScene,
 };
 
 use crate::error::EventLoopError;
@@ -33,7 +34,7 @@ use crate::window::{CustomCursor, CustomCursorSource, Theme};
 
 use super::app_state::{send_occluded_event_for_all_windows, AppState, EventWrapper};
 use super::notification_center::create_observer;
-use super::{app_state, monitor, MonitorHandle};
+use super::{app_state, monitor, window, MonitorHandle};
 
 #[derive(Debug)]
 pub struct ActiveEventLoop {
@@ -144,6 +145,7 @@ pub struct EventLoop<T: 'static> {
     //
     // Though we do still need to keep the observers around to prevent them from being deallocated.
     _did_finish_launching_observer: Retained<NSObject>,
+    _scene_will_connect_observer: Retained<NSObject>,
     _did_become_active_observer: Retained<NSObject>,
     _will_resign_active_observer: Retained<NSObject>,
     _will_enter_foreground_observer: Retained<NSObject>,
@@ -184,6 +186,22 @@ impl<T: 'static> EventLoop<T> {
             unsafe { UIApplicationDidFinishLaunchingNotification },
             move |_| {
                 app_state::did_finish_launching(mtm);
+            },
+        );
+        let _scene_will_connect_observer = create_observer(
+            &center,
+            // `scene:willConnectToSession:options:`
+            unsafe { UISceneWillConnectNotification },
+            move |notification| {
+                let Some(scene) = (unsafe { notification.object() }) else { return };
+                // SAFETY: The notification's object is documented to be a `UIScene`.
+                let scene: Retained<NSObject> = unsafe { Retained::cast(scene) };
+                // A CarPlay scene is a `UIScene`, but has no place for these windows.
+                if scene.is_kind_of::<UIWindowScene>() {
+                    // SAFETY: Just checked that it is one.
+                    let scene: Retained<UIWindowScene> = unsafe { Retained::cast(scene) };
+                    window::attach_windows(&scene);
+                }
             },
         );
         let _did_become_active_observer = create_observer(
@@ -261,6 +279,7 @@ impl<T: 'static> EventLoop<T> {
             receiver,
             window_target: RootActiveEventLoop { p: ActiveEventLoop { mtm }, _marker: PhantomData },
             _did_finish_launching_observer,
+            _scene_will_connect_observer,
             _did_become_active_observer,
             _will_resign_active_observer,
             _will_enter_foreground_observer,

@@ -422,13 +422,17 @@ features = [
     "dispatch",
     "NSArray",
     "NSEnumerator",
+    "NSError",
     "NSGeometry",
+    "NSNotification",
     "NSObjCRuntime",
     "NSOperation",
     "NSString",
     "NSProcessInfo",
     "NSThread",
     "NSSet",
+    "NSURL",
+    "NSUserActivity",
 ]
 
 [target.'cfg(target_os = "ios")'.dependencies.objc2-ui-kit]
@@ -446,6 +450,7 @@ features = [
     "UIPinchGestureRecognizer",
     "UIResponder",
     "UIRotationGestureRecognizer",
+    "UIScene",
     "UIScreen",
     "UIScreenMode",
     "UITapGestureRecognizer",
@@ -454,6 +459,7 @@ features = [
     "UIView",
     "UIViewController",
     "UIWindow",
+    "UIWindowScene",
 ]
 
 [target.'cfg(target_os = "macos")'.dependencies.core-graphics]

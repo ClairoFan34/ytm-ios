@@ -1,5 +1,6 @@
 #![allow(clippy::unnecessary_cast)]
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
 
 use objc2::rc::Retained;
@@ -10,7 +11,7 @@ use objc2_foundation::{
 };
 use objc2_ui_kit::{
     UIApplication, UICoordinateSpace, UIResponder, UIScreen, UIScreenOverscanCompensation,
-    UIViewController, UIWindow,
+    UIViewController, UIWindow, UIWindowScene,
 };
 use tracing::{debug, warn};
 
@@ -84,6 +85,13 @@ impl WinitUIWindow {
 
         this.setRootViewController(Some(view_controller));
 
+        // UIKit shows only windows that belong to a scene. Without one yet (the app was started
+        // for a CarPlay screen, say), `attach_windows` adds it when the scene connects.
+        WINDOWS.with_borrow_mut(|windows| windows.push(this.clone()));
+        if let Some(scene) = connected_window_scene(mtm) {
+            this.attach(&scene);
+        }
+
         match window_attributes.fullscreen.clone().map(Into::into) {
             Some(Fullscreen::Exclusive(ref video_mode)) => {
                 let monitor = video_mode.monitor();
@@ -103,6 +111,36 @@ impl WinitUIWindow {
 
     pub(crate) fn id(&self) -> WindowId {
         (self as *const Self as usize as u64).into()
+    }
+
+    fn attach(&self, scene: &UIWindowScene) {
+        unsafe { self.setWindowScene(Some(scene)) };
+        let bounds = unsafe { scene.coordinateSpace() }.bounds();
+        self.setFrame(bounds);
+    }
+}
+
+thread_local! {
+    // Every window made, kept so a scene that connects later can show it.
+    static WINDOWS: RefCell<Vec<Retained<WinitUIWindow>>> = const { RefCell::new(Vec::new()) };
+}
+
+fn connected_window_scene(mtm: MainThreadMarker) -> Option<Retained<UIWindowScene>> {
+    let scenes = unsafe { UIApplication::sharedApplication(mtm).connectedScenes() };
+    let scenes = scenes.to_vec_retained();
+    scenes.into_iter().find(|scene| scene.is_kind_of::<UIWindowScene>()).map(|scene| {
+        // SAFETY: just checked that it is one.
+        unsafe { Retained::cast(scene) }
+    })
+}
+
+/// Moves the windows to a scene that just connected: the first one, or the one the system made
+/// after it dropped the old scene in the background.
+pub(crate) fn attach_windows(scene: &UIWindowScene) {
+    let windows = WINDOWS.with_borrow(|windows| windows.clone());
+    for window in windows {
+        window.attach(scene);
+        window.makeKeyAndVisible();
     }
 }
 
