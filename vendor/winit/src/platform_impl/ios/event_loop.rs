@@ -19,8 +19,8 @@ use objc2_ui_kit::{
     UIApplicationDidFinishLaunchingNotification,
     UIApplicationDidReceiveMemoryWarningNotification, UIApplicationMain,
     UIApplicationWillResignActiveNotification,
-    UIApplicationWillTerminateNotification, UIDevice, UISceneDidEnterBackgroundNotification,
-    UISceneWillConnectNotification, UISceneWillEnterForegroundNotification, UIScreen,
+    UIApplicationWillTerminateNotification, UIDevice, UISceneDidActivateNotification,
+    UISceneDidEnterBackgroundNotification, UISceneWillConnectNotification, UIScreen,
     UIUserInterfaceIdiom, UIWindowScene,
 };
 
@@ -157,7 +157,7 @@ pub struct EventLoop<T: 'static> {
     _scene_will_connect_observer: Retained<NSObject>,
     _did_become_active_observer: Retained<NSObject>,
     _will_resign_active_observer: Retained<NSObject>,
-    _will_enter_foreground_observer: Retained<NSObject>,
+    _did_activate_scene_observer: Retained<NSObject>,
     _did_enter_background_observer: Retained<NSObject>,
     _will_terminate_observer: Retained<NSObject>,
     _did_receive_memory_warning_observer: Retained<NSObject>,
@@ -232,10 +232,12 @@ impl<T: 'static> EventLoop<T> {
         // By the windows' own scene, not the application: with a CarPlay screen up, the application
         // stays in the foreground while the phone is locked or shows something else, and drawing
         // to a window nobody sees would stall.
-        let _will_enter_foreground_observer = create_observer(
+        // Once it's active, not as it's about to enter the foreground: until then the scene counts as
+        // in the background, where egui finds no safe area and lays out under the status bar.
+        let _did_activate_scene_observer = create_observer(
             &center,
-            // `sceneWillEnterForeground:`
-            unsafe { UISceneWillEnterForegroundNotification },
+            // `sceneDidBecomeActive:`
+            unsafe { UISceneDidActivateNotification },
             move |notification| {
                 if is_window_scene(notification) {
                     window::send_occluded(mtm, false);
@@ -286,7 +288,7 @@ impl<T: 'static> EventLoop<T> {
             _scene_will_connect_observer,
             _did_become_active_observer,
             _will_resign_active_observer,
-            _will_enter_foreground_observer,
+            _did_activate_scene_observer,
             _did_enter_background_observer,
             _will_terminate_observer,
             _did_receive_memory_warning_observer,
