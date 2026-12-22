@@ -2838,6 +2838,10 @@ impl eframe::App for App {
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(screen));
         let ui = &mut inside;
         phone::sync(&ctx);
+        // On a phone the queue is Now playing's own tab, never the panel over a page.
+        if phone::on() && !self.np_open {
+            self.queue_open = false;
+        }
 
         self.sync_look();
         self.art_blend = self.art_blend_at(now);

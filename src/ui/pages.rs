@@ -1990,7 +1990,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     // Smaller on a phone, for a long name to fit its banner.
     let room = hero.right() - 16.0 - base.x;
     let name_w = |px: f32| ui.painter().layout_no_wrap(a.name.clone(), theme::bold(px), Color32::WHITE).size().x;
-    let px = if super::phone::on() { (40.0 * room / name_w(40.0).max(1.0)).clamp(20.0, 40.0).floor() } else { 58.0 };
+    let px = if super::phone::on() { (40.0 * room / name_w(40.0).max(1.0)).clamp(13.0, 40.0).floor() } else { 58.0 };
     ui.painter().text(base - vec2(0.0, 44.0), Align2::LEFT_BOTTOM, &a.name, theme::bold(px), Color32::WHITE);
     let numbers: Vec<String> = [
         a.subscribers.map(|s| crate::tr!("status-subscribers", count = s, shown = crate::i18n::count(s))),
@@ -2016,6 +2016,10 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             && pill(ui, crate::tr!("ui-radio"), Some(icon::RADIO), false).clicked() {
                 acts.push(radio(first, &a.mix));
             }
+        // Its enabled scope doesn't wrap by itself: on a phone it'd widen the page.
+        if super::phone::on() {
+            ui.end_row();
+        }
         // Greyed out while a subscribe or unsubscribe runs: a click then wouldn't count.
         if a.channel_id.is_some()
             && ui.add_enabled_ui(!subscribing, |ui| pill(ui, if a.subscribed { crate::tr!("ui-subscribed") } else { crate::tr!("ui-subscribe") }, None, false)).inner.clicked()
