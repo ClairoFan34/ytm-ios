@@ -38,14 +38,15 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
         }
         return;
     }
-    let screen = ctx.content_rect();
+    // The window, and the part of it a phone's status bar and home indicator leave free.
+    let (screen, inside) = (ctx.viewport_rect(), ctx.content_rect());
     // One sheet the size of the window, coming up from its bottom edge. The player bar
     // stays over it (on its own layer, above this one), so it slides up behind the bar,
     // and around a floating bar it shows the whole way.
     let sheet = screen.translate(vec2(0.0, screen.height() * (1.0 - t)));
     // Its content, where it sits once the sheet is up: above the bar, moving with the sheet.
-    let content_h = if app.fullscreen { screen.height() } else { screen.height() - app.bar_height() };
-    let rect = Rect::from_min_size(sheet.min, vec2(sheet.width(), content_h));
+    let content_h = if app.fullscreen { inside.height() } else { inside.height() - app.bar_height() };
+    let rect = Rect::from_min_size(sheet.min + (inside.min - screen.min), vec2(inside.width(), content_h));
     let look = app.look();
     let video_only = app.fullscreen && app.video_full;
     let video_only = video_only.then(|| app.shown_video().cloned()).flatten();

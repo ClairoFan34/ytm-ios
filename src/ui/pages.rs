@@ -19,6 +19,11 @@ use crate::ytm::{Scope, Spelling};
 const CARD: f32 = 180.0;
 const CARD_WIDE: f32 = 320.0;
 
+/// `CARD`, or on a phone what puts two beside each other.
+fn card_side() -> f32 {
+    super::phone::card_side().map_or(CARD, |side| side.min(CARD))
+}
+
 pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     arrive::page(ui.ctx(), app.page_changed);
     let t = if theme::anim_off() { 1.0 } else { theme::ease_out(((now - app.page_changed) / theme::secs(0.32)) as f32) };
@@ -278,10 +283,10 @@ fn card_row_show_all(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &
     let g = arrive::group(ui, id);
     let ((l, r), all) = arrive::item(ui, g, 0, 10.0, |ui| shelf_header_action(ui, title, None, None, Some(shelf_arrows(ui, id, false)), Some(crate::tr!("nav-show-all")), None));
     let nudge = r as i32 - l as i32;
-    h_scroll(ui, id, nudge, cards.len(), CARD, 18.0, |ui| {
+    h_scroll(ui, id, nudge, cards.len(), card_side(), 18.0, |ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
         for (i, c) in cards.iter().enumerate() {
-            arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, CARD, false, None, acts));
+            arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, card_side(), false, None, acts));
         }
     });
     all
@@ -296,10 +301,10 @@ fn release_card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &m
     let g = arrive::group(ui, id);
     let ((l, r), clicked) = arrive::item(ui, g, 0, 10.0, |ui| widgets::shelf_header_buttons(ui, title, None, None, Some(shelf_arrows(ui, id, more)), button.as_slice(), None));
     let nudge = r as i32 - l as i32;
-    let reached_end = h_scroll(ui, id, nudge, cards.len(), CARD, 18.0, |ui| {
+    let reached_end = h_scroll(ui, id, nudge, cards.len(), card_side(), 18.0, |ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
         for (i, c) in cards.iter().enumerate() {
-            arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, CARD, false, None, acts));
+            arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, card_side(), false, None, acts));
         }
     }).1;
     (reached_end, clicked.is_some())
@@ -678,7 +683,7 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
     }
     // A refresh keeps showing the current feed; the skeleton is only for an empty one.
     if app.home.as_ref().is_none_or(|h| app.home_loading && h.shelves.is_empty()) {
-        placeholder(app, ui, now, 3, CARD);
+        placeholder(app, ui, now, 3, card_side());
         return;
     }
     let widescreen = app.home_videos && app.home_video_widescreen;
@@ -735,7 +740,7 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
         app.backend.request(crate::backend::Req::MoreQuickPicks(seed));
     }
     if loading_more {
-        widgets::skeleton(ui, now, 1, CARD);
+        widgets::skeleton(ui, now, 1, card_side());
     }
 }
 
@@ -759,14 +764,14 @@ fn same_home_section(a: &str, b: &str) -> bool {
 /// Card width for a shelf entry: 16:9 widescreen (`CARD_WIDE`) for videos when enabled,
 /// otherwise square (`CARD`).
 fn card_width(c: &Card, widescreen: bool) -> f32 {
-    if widescreen && matches!(&c.target, Target::Song(t) if t.has_video()) { CARD_WIDE } else { CARD }
+    if widescreen && matches!(&c.target, Target::Song(t) if t.has_video()) { CARD_WIDE } else { card_side() }
 }
 
 fn draw_card_row(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, g: Option<f64>, row: &[(usize, &Card, f32)]) {
     ui.spacing_mut().item_spacing.x = 18.0;
     for &(i, c, w) in row {
         let is_liked = matches!(&c.target, Target::Song(t) if liked.contains(&t.id));
-        arrive::item(ui, g, 1 + i, 16.0, |ui| card_sized(ui, c, vec2(w, CARD), w > CARD, is_liked, None, acts));
+        arrive::item(ui, g, 1 + i, 16.0, |ui| card_sized(ui, c, vec2(w, card_side()), w > card_side(), is_liked, None, acts));
     }
 }
 
@@ -806,16 +811,16 @@ fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>
     }
     let nudge = r as i32 - l as i32;
     if !speed_dial_wide(cards, widescreen) {
-        let rows = speed_dial_rows(cards.len(), widgets::shelf_visible(ui.available_width(), CARD, 18.0));
-        h_scroll(ui, id, nudge, cards.len().div_ceil(rows), CARD, 18.0, |ui| {
+        let rows = speed_dial_rows(cards.len(), widgets::shelf_visible(ui.available_width(), card_side(), 18.0));
+        h_scroll(ui, id, nudge, cards.len().div_ceil(rows), card_side(), 18.0, |ui| {
             ui.spacing_mut().item_spacing.x = 18.0;
             for (col, stack) in cards.chunks(rows).enumerate() {
                 ui.vertical(|ui| {
-                    ui.set_width(CARD);
+                    ui.set_width(card_side());
                     ui.spacing_mut().item_spacing.y = 18.0;
                     for (row, c) in stack.iter().enumerate() {
                         let is_liked = matches!(&c.target, Target::Song(t) if liked.contains(&t.id));
-                        arrive::item(ui, g, 1 + col * rows + row, 16.0, |ui| card(ui, c, CARD, is_liked, None, acts));
+                        arrive::item(ui, g, 1 + col * rows + row, 16.0, |ui| card(ui, c, card_side(), is_liked, None, acts));
                     }
                 });
             }
@@ -839,7 +844,7 @@ fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>
                 for &i in stack {
                     let c = cards[i];
                     let is_liked = matches!(&c.target, Target::Song(t) if liked.contains(&t.id));
-                    arrive::item(ui, g, 1 + i, 16.0, |ui| card_sized(ui, c, vec2(*w, CARD), *w > CARD, is_liked, None, acts));
+                    arrive::item(ui, g, 1 + i, 16.0, |ui| card_sized(ui, c, vec2(*w, card_side()), *w > card_side(), is_liked, None, acts));
                 }
             });
         }
@@ -856,7 +861,7 @@ fn speed_dial_rows(cards: usize, visible: usize) -> usize {
 /// Whether the speed dial needs the widescreen layout: only with widescreen cards on and
 /// a video among its cards. Otherwise it keeps its square columns.
 fn speed_dial_wide(cards: &[&Card], widescreen: bool) -> bool {
-    cards.iter().any(|c| card_width(c, widescreen) > CARD)
+    cards.iter().any(|c| card_width(c, widescreen) > card_side())
 }
 
 /// The widescreen speed dial's columns, as `(width, card indices)`: two videos stacked in
@@ -869,7 +874,7 @@ fn speed_dial_columns(cards: &[&Card], widescreen: bool) -> Vec<(f32, Vec<usize>
     let mut open: [Option<usize>; 2] = [None, None];
     for (i, c) in cards.iter().enumerate() {
         let w = card_width(c, widescreen);
-        let kind = usize::from(w > CARD);
+        let kind = usize::from(w > card_side());
         match open[kind].take() {
             Some(col) => columns[col].1.push(i),
             None => {
@@ -885,8 +890,8 @@ fn speed_dial_columns(cards: &[&Card], widescreen: bool) -> Vec<(f32, Vec<usize>
 /// Whether the widescreen speed dial's columns (`widths`) reach the page's edge (`full`
 /// wide); on a wide page where two rows would end short, one row goes instead.
 fn speed_dial_two_rows(widths: &[f32], full: f32, gap: f32) -> bool {
-    let visible = widgets::shelf_visible(full, CARD, gap);
-    let edge = visible as f32 * (CARD + gap) - gap;
+    let visible = widgets::shelf_visible(full, card_side(), gap);
+    let edge = visible as f32 * (card_side() + gap) - gap;
     let row = if widths.is_empty() { 0.0 } else { widths.iter().sum::<f32>() + gap * (widths.len() - 1) as f32 };
     row + 1e-3 >= edge
 }
@@ -896,7 +901,7 @@ fn speed_dial_two_rows(widths: &[f32], full: f32, gap: f32) -> bool {
 fn explore(app: &mut App, ui: &mut Ui, now: f64) {
     page_title(ui, crate::tr!("nav-explore"));
     if app.explore.is_none() {
-        placeholder(app, ui, now, 2, CARD);
+        placeholder(app, ui, now, 2, card_side());
         return;
     }
     let rows = Rows::new(app, now);
@@ -924,7 +929,7 @@ fn explore(app: &mut App, ui: &mut Ui, now: f64) {
 fn new_releases(app: &mut App, ui: &mut Ui, now: f64) {
     page_title(ui, crate::tr!("nav-new-albums-singles"));
     if app.explore.is_none() {
-        placeholder(app, ui, now, 3, CARD);
+        placeholder(app, ui, now, 3, card_side());
         return;
     }
     let Some(e) = &app.explore else { return };
@@ -934,7 +939,7 @@ fn new_releases(app: &mut App, ui: &mut Ui, now: f64) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(20.0, 22.0);
         for (i, c) in e.new_all.iter().enumerate() {
-            arrive::item(ui, g, i, 16.0, |ui| card(ui, c, CARD, false, None, acts));
+            arrive::item(ui, g, i, 16.0, |ui| card(ui, c, card_side(), false, None, acts));
         }
     });
 }
@@ -1036,7 +1041,7 @@ fn mood_button(ui: &mut Ui, m: &crate::ytm::Mood, w: f32) -> egui::Response {
 /// A Moods & genres category: its shelves of playlists.
 fn mood(app: &mut App, ui: &mut Ui, params: &str, now: f64) {
     let Some(m) = app.mood.as_ref().filter(|m| m.params == params) else {
-        placeholder(app, ui, now, 3, CARD);
+        placeholder(app, ui, now, 3, card_side());
         return;
     };
     page_title(ui, browse_label(&m.title));
@@ -1076,7 +1081,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
     }
     let scope = app.scope_for(q);
     if shown_results(&app.search, &app.scoped, q, scope).is_none() {
-        placeholder(app, ui, now, 2, CARD);
+        placeholder(app, ui, now, 2, card_side());
         return;
     }
     let rows = Rows::new(app, now);
@@ -1323,10 +1328,10 @@ fn found_cards(ui: &mut Ui, id: &str, title: &str, cards: &[Card], all: &[Card],
     let show_all = search_heading(ui, title, true);
     ui.add_space(12.0);
     let g = arrive::group(ui, id);
-    h_scroll(ui, id, 0, cards.len(), CARD, 18.0, |ui| {
+    h_scroll(ui, id, 0, cards.len(), card_side(), 18.0, |ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
         for (i, c) in cards.iter().enumerate() {
-            arrive::item(ui, g, i, 16.0, |ui| card(ui, c, CARD, false, None, acts));
+            arrive::item(ui, g, i, 16.0, |ui| card(ui, c, card_side(), false, None, acts));
         }
     });
     show_all
@@ -1354,7 +1359,7 @@ fn search_all_cards(app: &mut App, ui: &mut Ui, q: &str, scope: Scope, section: 
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(20.0, 22.0);
         for (i, c) in cards.iter().enumerate() {
-            arrive::item(ui, g, i, 16.0, |ui| card(ui, c, CARD, false, None, acts));
+            arrive::item(ui, g, i, 16.0, |ui| card(ui, c, card_side(), false, None, acts));
         }
     });
     if close {
@@ -1367,7 +1372,7 @@ fn search_all_cards(app: &mut App, ui: &mut Ui, q: &str, scope: Scope, section: 
 fn search_all(app: &mut App, ui: &mut Ui, q: &str, section: SearchSection, pick: bool, now: f64) {
     let scope = app.scope_for(q);
     if shown_results(&app.search, &app.scoped, q, scope).is_none() {
-        placeholder(app, ui, now, 2, CARD);
+        placeholder(app, ui, now, 2, card_side());
         return;
     }
     if matches!(section, SearchSection::Artists | SearchSection::Albums | SearchSection::Playlists) {
@@ -1908,7 +1913,7 @@ fn download_run(ui: &mut Ui, r: &crate::backend::DownloadRun, thumbs: &[crate::m
 
 fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     if app.artist.as_ref().is_none_or(|a| a.id != id) {
-        placeholder(app, ui, now, 2, CARD);
+        placeholder(app, ui, now, 2, card_side());
         return;
     }
     let rows = Rows::new(app, now);
@@ -2179,7 +2184,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                     let has = |list: &[String]| matches!(&cards[i].target, Target::Playlist(id) if list.contains(id));
                     widgets::Side { pinned: has(pinned), hidden: has(hidden) }
                 });
-                arrive::item(ui, g, k, 16.0, |ui| card(ui, &cards[i], CARD, false, pin, acts));
+                arrive::item(ui, g, k, 16.0, |ui| card(ui, &cards[i], card_side(), false, pin, acts));
             }
         });
     };
@@ -2316,7 +2321,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
         }
         _ => {
             if app.library.is_none() {
-                placeholder(app, ui, now, 2, CARD);
+                placeholder(app, ui, now, 2, card_side());
                 return;
             }
             let Some(lib) = &app.library else { return };

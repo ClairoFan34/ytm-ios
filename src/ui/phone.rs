@@ -2,7 +2,7 @@
 //! have no room: tabs along the bottom with the song playing above them, and with Now
 //! playing open, its transport in their place. Everything between is the app's own pages.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use egui::{Align2, Rect, Sense, Ui, Vec2, pos2, vec2};
 
@@ -18,10 +18,19 @@ const TABS_H: f32 = 54.0;
 pub(super) const BAR_H: f32 = SONG_H + TABS_H;
 
 static ON: AtomicBool = AtomicBool::new(false);
+/// How wide the window is, points, for `card_side`.
+static WIDTH: AtomicU32 = AtomicU32::new(0);
 
 /// Settles, once a frame, whether this window is a phone's.
 pub(super) fn sync(ctx: &egui::Context) {
-    ON.store(cfg!(target_os = "ios") && ctx.content_rect().width() < NARROW, Ordering::Relaxed);
+    let width = ctx.content_rect().width();
+    ON.store(cfg!(target_os = "ios") && width < NARROW, Ordering::Relaxed);
+    WIDTH.store(width as u32, Ordering::Relaxed);
+}
+
+/// The side of a shelf's cards, for two of them and the gap to fill a phone's width.
+pub(super) fn card_side() -> Option<f32> {
+    on().then(|| ((WIDTH.load(Ordering::Relaxed) as f32 - 16.0 - 28.0 - 18.0) / 2.0).floor())
 }
 
 pub(super) fn on() -> bool {

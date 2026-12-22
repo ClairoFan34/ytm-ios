@@ -2832,7 +2832,11 @@ impl eframe::App for App {
             return;
         }
         self.sync_spectrum();
-        let screen = ctx.content_rect();
+        // A phone's window goes under the status bar and the home indicator: the background
+        // fills it, and everything else keeps to the part inside. On a desktop they're one.
+        let (window, screen) = (ctx.viewport_rect(), ctx.content_rect());
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(screen));
+        let ui = &mut inside;
         phone::sync(&ctx);
 
         self.sync_look();
@@ -2924,7 +2928,7 @@ impl eframe::App for App {
             // Not drawn, but now playing's own backdrop runs on the same clock.
             shell::background_clock(self, now);
         } else {
-            shell::background(self, ui, screen, now);
+            shell::background(self, ui, window, now);
         }
         // Song menus everywhere (now playing's too) offer Hide or Unhide by it.
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("hidden-tracks"), Arc::clone(&self.hidden_tracks)));
@@ -3004,6 +3008,11 @@ impl eframe::App for App {
                         // Drawn over the page once that's down, for it to frost.
                         floating_slot = Some(ui.max_rect());
                         return;
+                    }
+                    // Its fill goes on down behind a phone's home indicator.
+                    let foot = egui::Rect::from_min_max(egui::pos2(window.left(), screen.bottom()), window.max);
+                    if over_np.is_none() && foot.height() > 0.0 {
+                        ui.painter().with_clip_rect(window).rect_filled(foot, 0.0, frame.fill);
                     }
                     match over_np {
                         Some(layer) => {

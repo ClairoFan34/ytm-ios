@@ -221,14 +221,11 @@ impl Inner {
         self.window.setBounds(bounds);
     }
 
+    /// The whole window, under the status bar and the home indicator too, as `Resized` says.
+    /// eframe sizes its surface by this, which would otherwise be stretched to fill the view;
+    /// egui knows the safe area by itself.
     pub fn inner_size(&self) -> PhysicalSize<u32> {
-        let scale_factor = self.scale_factor();
-        let safe_area = self.safe_area_screen_space();
-        let size = LogicalSize {
-            width: safe_area.size.width as f64,
-            height: safe_area.size.height as f64,
-        };
-        size.to_physical(scale_factor)
+        self.outer_size()
     }
 
     pub fn outer_size(&self) -> PhysicalSize<u32> {
