@@ -1509,6 +1509,8 @@ impl Output {
         self.device = None;
         status.remote_gone();
         let report = self.reporter(tx);
+        #[cfg(target_os = "ios")]
+        crate::media::ios::activate();
         let Some(device) = target(card(&self.destination)) else {
             return false;
         };
@@ -2200,7 +2202,14 @@ fn run(
         };
         let timeout = improve_in.map_or(timeout, |t| timeout.min(t));
         let timeout = [pause_at, sleep.map(|t| t.at)].into_iter().flatten().fold(timeout, |t, at| t.min(at.saturating_duration_since(Instant::now())));
-        match rx.recv_timeout(timeout) {
+        let cmd = rx.recv_timeout(timeout);
+        // iOS stopped the output for a call or another app: it's opened anew to play on.
+        // Speakers on the network have a stream of their own.
+        #[cfg(target_os = "ios")]
+        if matches!(cmd, Ok(AudioCmd::Start { .. } | AudioCmd::Resume)) && crate::media::ios::take_stopped() && output.remote.is_none() {
+            output.close();
+        }
+        match cmd {
             Ok(AudioCmd::Start { generation, mut decoder, shared: s, at }) => {
                 if generation != status.wanted_gen.load(Ordering::Relaxed) {
                     log::debug!("audio: dropping stale generation {generation}");

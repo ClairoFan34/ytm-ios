@@ -1,6 +1,8 @@
 //! OS media integration (Windows SMTC / MPRIS / macOS Now Playing) via souvlaki,
 //! plus the previous / play-pause / next buttons on the Windows taskbar thumbnail.
 
+#[cfg(target_os = "ios")]
+pub mod ios;
 #[cfg(windows)]
 mod thumbbar;
 
@@ -68,6 +70,41 @@ impl Direct {
     }
 }
 
+/// iPhone: what stops the sound from outside. The numbers in ios/media.m follow it.
+#[cfg(any(test, target_os = "ios"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Interruption {
+    /// A call, an alarm or another app's sound.
+    Began,
+    /// `resume`: the system says to go on by itself (not after another app's music, say).
+    Ended { resume: bool },
+    /// Headphones unplugged, or the car left.
+    OutputGone,
+}
+
+#[cfg(any(test, target_os = "ios"))]
+impl Interruption {
+    /// What the player does about it. `cut` keeps whether an interruption cut off a song
+    /// playing, which goes on after it.
+    fn answer(self, playing: bool, cut: &mut bool) -> Option<MediaControlEvent> {
+        match self {
+            Self::Began => {
+                *cut |= playing;
+                playing.then_some(MediaControlEvent::Pause)
+            }
+            Self::Ended { resume } => {
+                let go_on = std::mem::take(cut) && resume && !playing;
+                go_on.then_some(MediaControlEvent::Play)
+            }
+            // Never on out loud, nor once a call that took the headphones ends.
+            Self::OutputGone => {
+                *cut = false;
+                playing.then_some(MediaControlEvent::Pause)
+            }
+        }
+    }
+}
+
 pub struct Media {
     /// None while Settings › Window › Media controls is off, or where the OS has none.
     controls: Option<MediaControls>,
@@ -105,6 +142,22 @@ impl Media {
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
         #[cfg(windows)]
         let thumbbar = hwnd.and_then(|h| thumbbar::ThumbBar::install(h, tx.clone(), wake.clone()));
+        // Whether or not Settings › Window › Media controls is on.
+        #[cfg(target_os = "ios")]
+        {
+            let (tx, wake, direct) = (tx.clone(), wake.clone(), direct.clone());
+            let cut = std::sync::Mutex::new(false);
+            ios::watch(move |what| {
+                let playing = direct.audio.status.playing.load(Ordering::Relaxed);
+                let answer = what.answer(playing, &mut cut.lock().unwrap());
+                if let Some(ev) = answer {
+                    if !direct.handle(&ev) {
+                        let _ = tx.send(ev);
+                    }
+                    wake();
+                }
+            });
+        }
         Self {
             controls: None,
             hwnd,
@@ -154,6 +207,8 @@ impl Media {
         let (tx, wake, direct) = (self.tx.clone(), self.wake.clone(), self.direct.clone());
         controls
             .attach(move |ev| {
+                #[cfg(target_os = "ios")]
+                ios::background_time();
                 // Either way the window catches up, to show the new state.
                 if !direct.handle(&ev) {
                     let _ = tx.send(ev);
@@ -438,6 +493,39 @@ mod tests {
         assert_eq!(to(MediaControlEvent::SeekBy(SeekDirection::Forward, s(30)), 195), Some(s(200)));
         assert_eq!(to(MediaControlEvent::SeekBy(SeekDirection::Backward, s(30)), 100), Some(s(70)));
         assert_eq!(to(MediaControlEvent::Next, 100), None);
+    }
+
+    #[test]
+    fn a_call_pauses_and_the_song_goes_on_after_it() {
+        use Interruption::*;
+        let mut cut = false;
+        assert!(matches!(Began.answer(true, &mut cut), Some(MediaControlEvent::Pause)));
+        // Told twice, it still goes on after.
+        assert!(Began.answer(false, &mut cut).is_none());
+        assert!(matches!(Ended { resume: true }.answer(false, &mut cut), Some(MediaControlEvent::Play)));
+        // Only once, and not a song that was paused before the call.
+        assert!(Ended { resume: true }.answer(false, &mut cut).is_none());
+        assert!(Began.answer(false, &mut cut).is_none());
+        assert!(Ended { resume: true }.answer(false, &mut cut).is_none());
+        // Another app's music took over: it stays paused, later too.
+        assert!(Began.answer(true, &mut cut).is_some());
+        assert!(Ended { resume: false }.answer(false, &mut cut).is_none());
+        assert!(Ended { resume: true }.answer(false, &mut cut).is_none());
+        // Played again by hand meanwhile.
+        assert!(Began.answer(true, &mut cut).is_some());
+        assert!(Ended { resume: true }.answer(true, &mut cut).is_none());
+    }
+
+    #[test]
+    fn unplugging_pauses_for_good() {
+        use Interruption::*;
+        let mut cut = false;
+        assert!(matches!(OutputGone.answer(true, &mut cut), Some(MediaControlEvent::Pause)));
+        assert!(OutputGone.answer(false, &mut cut).is_none());
+        // Unplugged during a call: not out loud after it.
+        assert!(Began.answer(true, &mut cut).is_some());
+        assert!(OutputGone.answer(false, &mut cut).is_none());
+        assert!(Ended { resume: true }.answer(false, &mut cut).is_none());
     }
 
     #[test]

@@ -75,6 +75,10 @@ const MPNowPlayingPlaybackStatePlaying: NSUInteger = 1;
 const MPNowPlayingPlaybackStatePaused: NSUInteger = 2;
 const MPNowPlayingPlaybackStateStopped: NSUInteger = 3;
 
+// MPNowPlayingInfoMediaType
+#[cfg(target_os = "ios")]
+const MPNowPlayingInfoMediaTypeAudio: f64 = 1.0;
+
 // MPRemoteCommandHandlerStatus
 const MPRemoteCommandHandlerStatusSuccess: NSInteger = 0;
 
@@ -87,6 +91,8 @@ extern "C" {
     static MPNowPlayingInfoPropertyElapsedPlaybackTime: id; // NSString
     #[cfg(target_os = "ios")]
     static MPNowPlayingInfoPropertyPlaybackRate: id; // NSString
+    #[cfg(target_os = "ios")]
+    static MPNowPlayingInfoPropertyMediaType: id; // NSString
 }
 
 unsafe fn set_playback_status(playback: MediaPlayback) {
@@ -97,6 +103,13 @@ unsafe fn set_playback_status(playback: MediaPlayback) {
         MediaPlayback::Playing { .. } => MPNowPlayingPlaybackStatePlaying,
     };
     let _: () = msg_send!(media_center, setPlaybackState: state);
+    // ytm-rs: on iOS the song shows for as long as there's info.
+    #[cfg(target_os = "ios")]
+    if matches!(playback, MediaPlayback::Stopped) {
+        GLOBAL_METADATA_COUNTER.fetch_add(1, Ordering::SeqCst);
+        let _: () = msg_send!(media_center, setNowPlayingInfo: nil);
+        return;
+    }
     // ytm-rs: iOS ignores the state and goes by the rate.
     #[cfg(target_os = "ios")]
     {
@@ -142,6 +155,24 @@ unsafe fn set_playback_metadata(metadata: MediaMetadata) {
         let _: () = msg_send!(now_playing, setObject: ns_number(duration.as_secs_f64())
                                               forKey: MPMediaItemPropertyPlaybackDuration);
     }
+    // ytm-rs: the rate stays till the next `set_playback`, or the song shows as paused for a
+    // moment, and a cover that's loaded already goes along at once.
+    #[cfg(target_os = "ios")]
+    {
+        let before: id = msg_send!(media_center, nowPlayingInfo);
+        if before != nil {
+            let rate: id = msg_send!(before, objectForKey: MPNowPlayingInfoPropertyPlaybackRate);
+            if rate != nil {
+                let _: () = msg_send!(now_playing, setObject: rate forKey: MPNowPlayingInfoPropertyPlaybackRate);
+            }
+        }
+        let _: () = msg_send!(now_playing, setObject: ns_number(MPNowPlayingInfoMediaTypeAudio) forKey: MPNowPlayingInfoPropertyMediaType);
+        if let Some(artwork) = metadata.cover_url.and_then(cached_artwork) {
+            let _: () = msg_send!(now_playing, setObject: artwork forKey: MPMediaItemPropertyArtwork);
+            let _: () = msg_send!(media_center, setNowPlayingInfo: now_playing);
+            return;
+        }
+    }
     if let Some(cover_url) = metadata.cover_url {
         let cover_url = cover_url.to_owned();
         Queue::global(QueuePriority::Default).exec_async(move || {
@@ -151,6 +182,41 @@ unsafe fn set_playback_metadata(metadata: MediaMetadata) {
     let _: () = msg_send!(media_center, setNowPlayingInfo: now_playing);
 }
 
+// ytm-rs: the last cover, by its URL. An `MPMediaItemArtwork` this holds on to.
+#[cfg(target_os = "ios")]
+static ARTWORK: std::sync::Mutex<Option<(String, usize)>> = std::sync::Mutex::new(None);
+
+#[cfg(target_os = "ios")]
+fn cached_artwork(url: &str) -> Option<id> {
+    let cached = ARTWORK.lock().unwrap();
+    cached.as_ref().filter(|(of, _)| of == url).map(|(_, artwork)| *artwork as id)
+}
+
+// ytm-rs: the info is read, changed and put back, so on iOS that's all done on the main
+// thread, as the app's own changes are: one from here could undo a pause.
+#[cfg(target_os = "ios")]
+unsafe fn load_and_set_playback_artwork(url: String, for_counter: usize) {
+    let artwork = objc::rc::autoreleasepool(|| {
+        let (image, size) = load_image_from_url(&url);
+        if image == nil { 0 } else { mp_artwork(image, size) as usize }
+    });
+    if artwork == 0 {
+        return;
+    }
+    Queue::main().exec_async(move || {
+        let artwork = artwork as id;
+        if GLOBAL_METADATA_COUNTER.load(Ordering::SeqCst) != for_counter {
+            let _: () = msg_send!(artwork, release);
+            return;
+        }
+        set_playback_artwork(artwork);
+        if let Some((_, old)) = ARTWORK.lock().unwrap().replace((url, artwork as usize)) {
+            let _: () = msg_send!(old as id, release);
+        }
+    });
+}
+
+#[cfg(target_os = "macos")]
 unsafe fn load_and_set_playback_artwork(url: String, for_counter: usize) {
     let (image, size) = load_image_from_url(&url);
     // ytm-rs: no picture, no artwork.
@@ -342,6 +408,31 @@ unsafe fn load_image_from_url(url: &str) -> (id, CGSize) {
     (image, CGSize::new(size.width, size.height))
 }
 
+// ytm-rs: takes over `image`, which goes with the artwork.
+#[cfg(target_os = "ios")]
+unsafe fn mp_artwork(image: id, bounds: CGSize) -> id {
+    struct Image(id);
+    impl Drop for Image {
+        fn drop(&mut self) {
+            unsafe {
+                let _: () = msg_send!(self.0, release);
+            }
+        }
+    }
+    let image = Image(image);
+    let handler = ConcreteBlock::new(move |_size: CGSize| -> id {
+        // All of it, not only the pointer: dropped here, it would be released too early.
+        let image: &Image = &image;
+        image.0
+    })
+    .copy();
+    let artwork: id = msg_send!(class!(MPMediaItemArtwork), alloc);
+    let artwork: id = msg_send!(artwork, initWithBoundsSize: bounds
+                                         requestHandler: &*handler);
+    artwork
+}
+
+#[cfg(target_os = "macos")]
 unsafe fn mp_artwork(image: id, bounds: CGSize) -> id {
     let handler = ConcreteBlock::new(move |_size: CGSize| -> id { image }).copy();
     let artwork: id = msg_send!(class!(MPMediaItemArtwork), alloc);

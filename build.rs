@@ -7,7 +7,8 @@ fn main() {
     lastfm_key();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
         println!("cargo:rerun-if-changed=ios/native.m");
-        cc::Build::new().file("ios/native.m").flag("-fobjc-arc").flag("-Wno-deprecated-declarations").compile("aeri_native");
+        println!("cargo:rerun-if-changed=ios/media.m");
+        cc::Build::new().files(["ios/native.m", "ios/media.m"]).flag("-fobjc-arc").flag("-Wno-deprecated-declarations").compile("aeri_native");
         for framework in ["AVFoundation", "Foundation", "UIKit", "UniformTypeIdentifiers", "WebKit"] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
