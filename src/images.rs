@@ -310,6 +310,12 @@ impl TextureLoader for Textures {
                     image
                 };
                 let size = image.source_size;
+                // Its pixels are only here now: a banner's side bars, for `inside_bars`.
+                if image.size[0] >= image.size[1] * 2
+                    && let Some(inside) = side_bars(&image)
+                {
+                    ctx.data_mut(|d| d.insert_temp(bars_id(uri), inside));
+                }
                 let handle = ctx.load_texture(uri, image, options);
                 let texture = SizedTexture::new(handle.id(), size);
                 let bytes = handle.byte_size();
@@ -469,6 +475,64 @@ mod cache_tests {
             black_box(total);
         }
         eprintln!("images::end_pass cache=10k passes=1k: cached={cached:?}, legacy full scan={:?}", start.elapsed());
+    }
+}
+
+fn bars_id(uri: &str) -> egui::Id {
+    egui::Id::unique(("side-bars", uri))
+}
+
+/// The part across, from 0 to 1, of the wide picture at `uri` that's inside the plain bars at
+/// its sides (see [`side_bars`]): all of it when it has none, or hasn't loaded yet.
+pub fn inside_bars(ctx: &egui::Context, uri: &str) -> egui::Rangef {
+    ctx.data(|d| d.get_temp(bars_id(uri))).unwrap_or(egui::Rangef::new(0.0, 1.0))
+}
+
+/// Some artists' banners are a squarer picture on a wide canvas, with a plain bar at each
+/// side. Where the picture in it is, across, when both bars are one flat colour and end in a
+/// straight edge: a plain backdrop someone stands in front of has no such edge, and stays.
+fn side_bars(image: &egui::ColorImage) -> Option<egui::Rangef> {
+    let [w, h] = image.size;
+    // Rows enough to tell, and columns up to the middle fifth.
+    let rows: Vec<usize> = (0..64).map(|i| (i * h + h / 2) / 64).collect();
+    let pixel = |x: usize, y: usize| image.pixels[y * w + x];
+    let bar = |column: &dyn Fn(usize) -> usize| {
+        let flat = pixel(column(0), rows[0]);
+        let off = |x: usize| rows.iter().filter(|&&y| (0..3).any(|c| pixel(column(x), y)[c].abs_diff(flat[c]) > 14)).count();
+        let end = (0..w * 2 / 5).find(|&x| off(x) > 0)?;
+        // A few pixels on, past the edge's blur, nearly all of the column is picture.
+        (end * 50 >= w && off(end + 4) * 10 >= rows.len() * 9).then_some(end + 4)
+    };
+    let (left, right) = (bar(&|x| x)?, bar(&|x| w - 1 - x)?);
+    // The picture is in the middle.
+    (left.abs_diff(right) * 20 <= w).then(|| egui::Rangef::new(left as f32 / w as f32, 1.0 - right as f32 / w as f32))
+}
+
+#[cfg(test)]
+mod side_bar_tests {
+    use super::side_bars;
+    use egui::{Color32, ColorImage};
+
+    fn banner(pixel: impl Fn(usize, usize) -> Color32) -> ColorImage {
+        ColorImage::new([1000, 400], (0..400 * 1000).map(|i| pixel(i % 1000, i / 1000)).collect())
+    }
+
+    #[test]
+    fn bars_beside_a_picture_are_found() {
+        for bar in [Color32::WHITE, Color32::BLACK] {
+            let inside = side_bars(&banner(|x, y| if (220..780).contains(&x) { Color32::from_rgb(20, 60, (y / 4) as u8 + 40) } else { bar })).unwrap();
+            assert!((inside.min - 0.224).abs() < 1e-3 && (inside.max - 0.776).abs() < 1e-3, "{inside:?}");
+        }
+    }
+
+    #[test]
+    fn plain_backdrops_and_whole_pictures_stay() {
+        // Someone in front of a white wall: a round edge, not a straight one.
+        assert!(side_bars(&banner(|x, y| if (x as i32 - 500).pow(2) + (y as i32 - 200).pow(2) < 150 * 150 { Color32::DARK_BLUE } else { Color32::WHITE })).is_none());
+        // One colour throughout, a picture to its edges, and a bar at one side alone.
+        assert!(side_bars(&banner(|_, _| Color32::WHITE)).is_none());
+        assert!(side_bars(&banner(|x, y| Color32::from_rgb((x / 4) as u8, (y / 2) as u8, 90))).is_none());
+        assert!(side_bars(&banner(|x, y| if x < 200 { Color32::WHITE } else { Color32::from_rgb((x / 5) as u8, 0, (y / 2) as u8) })).is_none());
     }
 }
 

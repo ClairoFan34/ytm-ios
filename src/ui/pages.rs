@@ -1977,7 +1977,13 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let (hero, _) = ui.allocate_exact_size(vec2(w, hero_h), Sense::hover());
     if let Some(t) = a.banner.iter().max_by_key(|t| t.width) {
         ui.painter().rect_filled(hero, theme::corner(14.0), theme::glass_panel(0.07));
-        widgets::paint_remote_fit(ui, &t.url, hero, theme::corner(14.0), Color32::WHITE, |size| widgets::banner_uv(size, hero.size()));
+        widgets::paint_remote_fit(ui, &t.url, hero, theme::corner(14.0), Color32::WHITE, |size| {
+            // Without the plain bars some have at their sides.
+            let inside = crate::images::inside_bars(ui.ctx(), &t.url);
+            let uv = widgets::banner_uv(vec2(size.x * inside.span(), size.y), hero.size());
+            let across = |x: f32| egui::lerp(inside.min..=inside.max, x);
+            Rect::from_min_max(pos2(across(uv.min.x), uv.min.y), pos2(across(uv.max.x), uv.max.y))
+        });
     } else {
         ui.painter().rect_filled(hero, theme::corner(14.0), theme::with_alpha(accent, 0.25));
     }
