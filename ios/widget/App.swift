@@ -110,6 +110,19 @@ import WidgetKit
     MainActor.assumeIsolated { Player.cover(uri, data) }
 }
 
+/// The app was opened by a widget's `Opens` instead of its button being run: does the same.
+/// Other apps and pages can open these links too, so there are only these two.
+@_cdecl("aeri_widget_opened") public func aeriWidgetOpened(_ what: UnsafePointer<CChar>) {
+    let event: String? = switch Opens(rawValue: String(cString: what)) {
+    case .toggle: "\"Toggle\""
+    case .liked: Shared.read()?.liked.map { "{\"Tap\":\($0)}" }
+    case nil: nil
+    }
+    guard let event else { return }
+    NSLog("aeri: widget: opened the app: %@", event)
+    event.withCString(aeri_car_event)
+}
+
 /// Whether the widgets have this cover from before.
 @_cdecl("aeri_widget_has_cover") public func aeriWidgetHasCover(_ uri: UnsafePointer<CChar>) -> Bool {
     Shared.coverFile(String(cString: uri)).map { FileManager.default.fileExists(atPath: $0.path) } ?? true

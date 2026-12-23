@@ -1,15 +1,20 @@
 //! The home screen's widgets, which a car shows too, CarPlay app or not (ios/widget): what's
-//! playing and a few playlists. Their buttons come in as the car's do (`Event`).
+//! playing, and Liked Music with the playlists played last. Their buttons come in as the
+//! car's do (`Event`).
 
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use super::{App, EVERY, Row, Screen, card_row, cover, json};
-use crate::model::{ShelfKind, Target};
+use super::{App, EVERY, LIBRARY_SONGS, LIKED_MUSIC, QueueList, Row, Screen, Tap, card_row, cover, json};
+use crate::model::{Card, ShelfKind, Target};
 
-/// How many playlists the widget has room for.
-const LISTS: usize = 4;
+/// How many playlists the larger widget has room for; the small one shows the first four.
+const LISTS: usize = 8;
+/// How many played lately are looked at: not all of them may be shown.
+const RECENT: usize = 12;
+/// The names of those, for the ones neither the library nor Home has. In the data folder.
+const NAMES: &str = "widget-playlists.json";
 
 #[derive(Serialize)]
 struct State {
@@ -18,22 +23,41 @@ struct State {
     cover: Option<String>,
     playing: bool,
     playlists: Vec<Playlist>,
+    /// The `Tap` that plays Liked Music. `None`: signed out.
+    liked: Option<String>,
     /// How many events were done, and whether what they asked for is still loading: a button
     /// waits for its answer.
     done: u32,
     busy: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug, PartialEq)]
 struct Playlist {
+    #[serde(skip)]
+    id: String,
     title: String,
     cover: Option<String>,
+    /// Drawn in place of a cover.
+    symbol: Option<&'static str>,
     /// A `Tap` on all of it.
     tap: String,
 }
 
+/// What a playlist played lately is called.
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+struct Named {
+    id: String,
+    title: String,
+    cover: Option<String>,
+}
+
 #[derive(Default)]
 pub(super) struct Widget {
+    /// The playlists played lately, the latest first, and the account they're of. `None`:
+    /// not looked up yet.
+    recent: Vec<String>,
+    of: Option<Option<String>>,
+    named: Vec<Named>,
     done: u32,
     sent: String,
     made: Option<Instant>,
@@ -45,10 +69,40 @@ pub(super) struct Widget {
 const COVER_WAIT: Duration = Duration::from_secs(120);
 const COVER_RETRY: Duration = Duration::from_secs(5);
 
-/// A row that opens a list, as the widget's tile that plays it.
+/// The tile that plays all of `screen`.
+fn list_tile(id: &str, title: String, cover: Option<String>, screen: Screen) -> Playlist {
+    Playlist { id: id.to_owned(), title, cover, symbol: None, tap: json(&Tap::All { screen, shuffle: false }) }
+}
+
+/// A row that opens a playlist, as the widget's tile that plays it.
 fn tile(row: Row) -> Option<Playlist> {
     let screen: Screen = serde_json::from_str(row.opens.as_deref()?).ok()?;
-    Some(Playlist { title: row.title, cover: row.cover, tap: json(&super::Tap::All { screen, shuffle: false }) })
+    let id = match &screen {
+        Screen::List(Target::Playlist(id)) | Screen::Kept(id) => id.clone(),
+        _ => return None,
+    };
+    Some(list_tile(&id, row.title, row.cover, screen))
+}
+
+/// The first of them, each playlist once.
+fn first_of(tiles: impl IntoIterator<Item = Playlist>) -> Vec<Playlist> {
+    let mut lists: Vec<Playlist> = Vec::new();
+    for t in tiles {
+        if lists.len() == LISTS {
+            break;
+        }
+        if !lists.iter().any(|l| l.id == t.id) {
+            lists.push(t);
+        }
+    }
+    lists
+}
+
+/// `id` was played last.
+fn to_front(recent: &mut Vec<String>, id: &str) {
+    recent.retain(|r| r != id);
+    recent.insert(0, id.to_owned());
+    recent.truncate(RECENT);
 }
 
 impl App {
@@ -63,6 +117,7 @@ impl App {
             return ctx.request_repaint_after(wait.max(Duration::from_millis(1)));
         }
         self.car.widget.made = Some(Instant::now());
+        self.sync_recents();
         let state = self.widget_state();
         let text = json(&state);
         if text == self.car.widget.sent {
@@ -77,25 +132,87 @@ impl App {
         self.car.widget.sent = text;
     }
 
+    /// Keeps up with the playlists played, from the listening history: with that turned off,
+    /// none are remembered.
+    fn sync_recents(&mut self) {
+        let account = self.backend.history_account();
+        if self.car.widget.of.as_ref() != Some(&account) {
+            let dir = self.backend.data_dir();
+            self.car.widget.recent = crate::history::recent_playlists(dir, account.as_deref(), RECENT);
+            self.car.widget.named = std::fs::read(dir.join(NAMES)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            self.car.widget.of = Some(account);
+        }
+        if self.listening_on
+            && self.playing()
+            && !self.queue.plays_elsewhere()
+            && let Some(QueueList::Playlist(id) | QueueList::Offline(id)) = &self.queue_list
+            && self.car.widget.recent.first() != Some(id)
+        {
+            to_front(&mut self.car.widget.recent, id);
+        }
+        let known = |id: &String| self.playlist_named(id).or_else(|| self.car.widget.named.iter().find(|n| n.id == *id).cloned());
+        let named: Vec<Named> = self.car.widget.recent.iter().filter_map(known).collect();
+        if named != self.car.widget.named {
+            if let Err(e) = std::fs::write(self.backend.data_dir().join(NAMES), json(&named)) {
+                log::info!("widget: {NAMES}: {e}");
+            }
+            self.car.widget.named = named;
+        }
+    }
+
+    /// The listening history was cleared.
+    pub(in crate::ui) fn forget_widget_recents(&mut self) {
+        self.car.widget.recent.clear();
+        self.car.widget.named.clear();
+        let _ = std::fs::remove_file(self.backend.data_dir().join(NAMES));
+    }
+
+    /// What playlist `id` is called, from wherever it's listed now.
+    fn playlist_named(&self, id: &str) -> Option<Named> {
+        let is = |c: &&Card| matches!(&c.target, Target::Playlist(p) if p == id);
+        let library = self.library.as_ref().map(|l| l.playlists.as_slice()).or(self.sidebar_cache.as_deref()).unwrap_or_default();
+        let (title, thumbs) = library
+            .iter()
+            .chain(self.home_cards())
+            .find(is)
+            .map(|c| (&*c.title, c.thumbs.as_slice()))
+            .or_else(|| self.opened(id).map(|o| (&*o.c.title, o.c.thumbs.as_slice())))
+            .or_else(|| self.kept_playlists().find(|k| k.id == id).map(|k| (k.title, k.thumbs)))?;
+        (!title.is_empty()).then(|| Named { id: id.to_owned(), title: title.to_owned(), cover: cover(thumbs) })
+    }
+
+    fn home_cards(&self) -> impl Iterator<Item = &Card> {
+        self.home.iter().flat_map(|h| &h.shelves).flat_map(|s| match &s.kind {
+            ShelfKind::Cards(cards) => cards.as_slice(),
+            ShelfKind::Songs { .. } => &[],
+        })
+    }
+
+    /// Liked Music, the playlists played last, then the library's, which YouTube Music lists
+    /// by their latest use.
+    fn widget_lists(&self) -> Vec<Playlist> {
+        // With no connection, a playlist kept downloaded plays from its files.
+        let screen = |id: &str| {
+            if self.offline && self.kept_playlists().any(|k| k.id == id) { Screen::Kept(id.to_owned()) } else { Screen::List(Target::Playlist(id.to_owned())) }
+        };
+        let liked = self.logged_in.then(|| Playlist { symbol: Some("heart.fill"), ..list_tile(LIKED_MUSIC, crate::tr!("nav-liked-songs").to_owned(), None, screen(LIKED_MUSIC)) });
+        let recent = self.car.widget.named.iter().filter(|n| n.id != LIKED_MUSIC && n.id != LIBRARY_SONGS);
+        let recent = recent.map(|n| list_tile(&n.id, n.title.clone(), n.cover.clone(), screen(&n.id)));
+        let library = self.car_playlists().into_iter().chain(self.car_kept()).filter_map(tile);
+        // Signed out there may be few: Home's too, so there's something to tap.
+        let home = self.home_cards().filter(|_| !self.logged_in).map(card_row).filter_map(tile);
+        first_of(liked.into_iter().chain(recent).chain(library).chain(home))
+    }
+
     fn widget_state(&self) -> State {
         let song = self.current();
-        // The library's, and for someone signed out the ones kept downloaded.
-        let mut lists = self.car_playlists();
-        lists.extend(self.car_kept());
-        let mut lists: Vec<Playlist> = lists.into_iter().filter_map(tile).take(LISTS).collect();
-        // None at all: Home's, so there's something to tap.
-        if lists.is_empty() {
-            let cards = self.home.iter().flat_map(|h| &h.shelves).flat_map(|s| match &s.kind {
-                ShelfKind::Cards(cards) => cards.as_slice(),
-                ShelfKind::Songs { .. } => &[],
-            });
-            lists.extend(cards.filter(|c| matches!(c.target, Target::Playlist(_))).map(card_row).filter_map(tile).take(LISTS));
-        }
+        let lists = self.widget_lists();
         State {
             title: song.map(|t| t.title.clone()).unwrap_or_default(),
             artist: song.map(|t| t.artist_line()).unwrap_or_default(),
             cover: song.and_then(|t| if crate::downloads::indexed(&t.id) { Some(format!("{}{}", crate::images::FILE_COVER, t.id)) } else { cover(&t.thumbs) }),
             playing: self.playing() || self.buffering,
+            liked: lists.iter().find(|l| l.id == LIKED_MUSIC).map(|l| l.tap.clone()),
             playlists: lists,
             done: self.car.widget.done,
             busy: self.buffering || self.play_pending.is_some() || self.offline_play_pending.is_some(),
@@ -169,7 +286,7 @@ mod native {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Event, Tap};
+    use super::super::Event;
     use super::*;
 
     /// A playlist's tile plays all of it, by an event the car's side understands.
@@ -180,6 +297,25 @@ mod tests {
         let event: Event = serde_json::from_str(&format!("{{\"Tap\":{}}}", made.tap)).unwrap();
         assert!(matches!(event, Event::Tap(Tap::All { screen: s, shuffle: false }) if s == screen));
         assert!(tile(Row::default()).is_none(), "a row that opens nothing");
+    }
+
+    /// Each playlist once, where it comes first, and no more than there's room for.
+    #[test]
+    fn a_playlist_shows_once() {
+        let made = |id: &str| list_tile(id, id.to_owned(), None, Screen::List(Target::Playlist(id.into())));
+        let ids = |lists: Vec<Playlist>| lists.into_iter().map(|l| l.id).collect::<Vec<_>>();
+        assert_eq!(ids(first_of(["LM", "PL2", "PL1", "PL2", "LM"].map(made))), ["LM", "PL2", "PL1"]);
+        let many: Vec<String> = (0..20).map(|n| format!("PL{n}")).collect();
+        assert_eq!(ids(first_of(many.iter().map(|m| made(m)))), many[..LISTS]);
+    }
+
+    #[test]
+    fn the_one_played_last_comes_first() {
+        let mut recent = vec!["PL1".to_owned(), "PL2".to_owned()];
+        to_front(&mut recent, "PL2");
+        assert_eq!(recent, ["PL2", "PL1"]);
+        (0..30).for_each(|n| to_front(&mut recent, &format!("PX{n}")));
+        assert_eq!((recent.len(), recent[0].as_str()), (RECENT, "PX29"));
     }
 
     #[test]

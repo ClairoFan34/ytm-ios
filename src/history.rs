@@ -274,6 +274,22 @@ impl History {
     }
 }
 
+/// The playlists played last under `account`, the latest first. None if nothing can be read.
+pub fn recent_playlists(dir: &Path, account: Option<&str>, most: usize) -> Vec<String> {
+    let read = || -> rusqlite::Result<Vec<String>> {
+        let db = Connection::open_with_flags(dir.join(FILE), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let mut q = db.prepare(
+            "SELECT context_id FROM plays WHERE context = 'playlist' AND context_id IS NOT NULL AND account IS ?1
+             GROUP BY context_id ORDER BY max(started_ms) DESC LIMIT ?2",
+        )?;
+        q.query_map(params![account, most as i64], |r| r.get(0))?.collect()
+    };
+    read().unwrap_or_else(|e| {
+        log::info!("history: no recent playlists: {e}");
+        Vec::new()
+    })
+}
+
 /// The writer's play going on.
 struct Row {
     id: i64,
@@ -728,6 +744,30 @@ mod tests {
         assert_eq!(rows.iter().map(|r| (r.0.as_str(), r.2.as_str())).collect::<Vec<_>>(), vec![("a", "done"), ("a", "changed"), ("b", "stopped")]);
         let account: Option<String> = db.query_row("SELECT account FROM plays ORDER BY id LIMIT 1", [], |r| r.get(0)).unwrap();
         assert_eq!(account.as_deref(), Some("acct"));
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recent_playlists_come_latest_first_and_only_the_accounts() {
+        let dir = temp_dir();
+        assert!(recent_playlists(&dir, None, 9).is_empty(), "no history yet");
+        let mut db = open(&dir).unwrap();
+        let from = |kind, id: &str| Some(Context { kind, id: Some(id.into()) });
+        for (at, account, context) in [
+            (1, Some("me"), from("playlist", "PL1")),
+            (2, Some("me"), from("playlist", "PL2")),
+            (3, Some("me"), from("album", "MPRE1")),
+            (4, Some("you"), from("playlist", "PL3")),
+            (5, Some("me"), from("playlist", "PL1")),
+            (6, None, from("playlist", "PL4")),
+            (7, Some("me"), Some(Context { kind: "queue", id: None })),
+        ] {
+            begin(&mut db, &song("a"), account, context.as_ref(), at).unwrap();
+        }
+        assert_eq!(recent_playlists(&dir, Some("me"), 9), ["PL1", "PL2"]);
+        assert_eq!(recent_playlists(&dir, Some("me"), 1), ["PL1"]);
+        assert_eq!(recent_playlists(&dir, None, 9), ["PL4"], "signed out");
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
     }

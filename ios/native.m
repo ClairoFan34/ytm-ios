@@ -325,9 +325,16 @@ void aeri_open_url(const char *url) {
 
 // src/deeplink.rs
 void aeri_opened_link(const char *url);
+// ios/widget/App.swift
+void aeri_widget_opened(const char *what);
 
 static void opened(NSSet<UIOpenURLContext *> *links) {
-    for (UIOpenURLContext *c in links) if (!c.URL.isFileURL) aeri_opened_link(c.URL.absoluteString.UTF8String);
+    for (UIOpenURLContext *c in links) {
+        if (c.URL.isFileURL) continue;
+        // A lock screen button that iOS opened the app for (ios/widget/Widgets.swift).
+        if ([c.URL.host isEqualToString:@"widget"]) aeri_widget_opened(c.URL.lastPathComponent.UTF8String ?: "");
+        else aeri_opened_link(c.URL.absoluteString.UTF8String);
+    }
 }
 
 @implementation AeriSceneDelegate

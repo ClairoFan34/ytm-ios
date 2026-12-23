@@ -9,6 +9,8 @@ struct WidgetState: Codable, Equatable {
     struct Playlist: Codable, Equatable {
         var title: String
         var cover: String?
+        /// Drawn in place of a cover: Liked Music's heart.
+        var symbol: String?
         /// A `Tap` of src/ui/car.rs, as JSON.
         var tap: String
     }
@@ -18,6 +20,8 @@ struct WidgetState: Codable, Equatable {
     var cover: String?
     var playing = false
     var playlists: [Playlist] = []
+    /// The `Tap` that plays Liked Music. None signed out.
+    var liked: String?
 
     var covers: [String] { ([cover] + playlists.map(\.cover)).compactMap { $0 } }
 }
@@ -61,6 +65,13 @@ enum Shared {
         guard let file = stateFile, let data = try? Data(contentsOf: file) else { return nil }
         return try? JSONDecoder().decode(WidgetState.self, from: data)
     }
+}
+
+/// What a lock screen button does if the system opens the app for it instead of running it.
+enum Opens: String {
+    case toggle, liked
+
+    var url: URL { URL(string: "aeri://widget/\(rawValue)")! }
 }
 
 // ---- The buttons ----
