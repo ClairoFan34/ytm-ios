@@ -184,7 +184,7 @@ mod tests {
 
     #[test]
     fn the_buttons_are_events() {
-        for (text, wanted) in [("\"Toggle\"", "Toggle"), ("\"Next\"", "Next"), ("\"Previous\"", "Previous")] {
+        for (text, wanted) in [("\"Toggle\"", "Toggle"), ("\"Play\"", "Play"), ("\"Next\"", "Next"), ("\"Previous\"", "Previous")] {
             assert_eq!(format!("{:?}", serde_json::from_str::<Event>(text).unwrap()), wanted);
         }
     }

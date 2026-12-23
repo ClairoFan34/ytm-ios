@@ -9,6 +9,7 @@ import WidgetKit
     var body: some Widget {
         NowPlayingWidget()
         PlaylistsWidget()
+        if #available(iOS 18.0, *) { PlayControl() }
     }
 }
 

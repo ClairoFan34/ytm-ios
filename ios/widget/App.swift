@@ -20,6 +20,9 @@ import WidgetKit
     private static var state: WidgetState?
     private static var watching = false
 
+    static var hasSong: Bool { state?.title.isEmpty == false }
+    static var isPlaying: Bool { state?.playing == true }
+
     /// Does `event`, and returns once it shows: the widgets are drawn again right after.
     static func send(_ event: String) async {
         NSLog("aeri: widget: %@%@", event, progress == nil ? " (starting)" : "")
@@ -70,6 +73,7 @@ import WidgetKit
             for f in files where !used.contains(f.lastPathComponent) { try? FileManager.default.removeItem(at: f) }
         }
         WidgetCenter.shared.reloadAllTimelines()
+        if #available(iOS 18.0, *) { ControlCenter.shared.reloadAllControls() }
     }
 
     /// Saved small: a widget has little memory.

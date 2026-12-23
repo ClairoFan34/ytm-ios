@@ -43,11 +43,11 @@ intents() { # <module> <bundle> <sources…>
 # The simulator reads entitlements from the program itself (see build.rs).
 sim=
 [ "$sdk" = iphonesimulator ] && sim="-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker $tmp/groups.entitlements"
-swift AeriWidgets -application-extension Shared.swift Widgets.swift -o "$appex/AeriWidgets" -Xlinker -e -Xlinker _NSExtensionMain $sim
-intents AeriWidgets "$appex" Shared.swift Widgets.swift
+swift AeriWidgets -application-extension Shared.swift Widgets.swift Control.swift -o "$appex/AeriWidgets" -Xlinker -e -Xlinker _NSExtensionMain $sim
+intents AeriWidgets "$appex" Shared.swift Widgets.swift Control.swift
 
 # The app's side is compiled into it by build.rs; here only what it declares is looked at.
-swift AeriApp -D AERI_APP -c Shared.swift App.swift -o "$tmp/app.o"
-intents AeriApp "$app" Shared.swift App.swift
+swift AeriApp -D AERI_APP -c Shared.swift App.swift Resume.swift -o "$tmp/app.o"
+intents AeriApp "$app" Shared.swift App.swift Resume.swift
 
 codesign --force --sign - --entitlements "$tmp/groups.entitlements" "$appex"

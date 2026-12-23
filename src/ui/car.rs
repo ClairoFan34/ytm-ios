@@ -91,6 +91,8 @@ enum Event {
     Like,
     /// A widget's buttons (ios/widget).
     Toggle,
+    /// Goes on with the music, and never pauses it (ios/widget/Resume.swift).
+    Play,
     Next,
     Previous,
 }
@@ -393,6 +395,9 @@ impl App {
             Event::Cover(uri) => self.car.covers.push(uri),
             Event::Shuffle => self.toggle_shuffle(),
             Event::Toggle => self.toggle(),
+            // Buffering, it's on its way: a second start would begin the song again.
+            Event::Play if self.playing() || self.buffering => {}
+            Event::Play => self.toggle(),
             Event::Next => self.next(),
             Event::Previous => {
                 self.prev();
