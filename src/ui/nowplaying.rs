@@ -317,9 +317,9 @@ fn paint_fullbleed(ui: &Ui, area: Rect, song: &crate::model::Track, tint: Color3
     let (texture, uv) = if let Some(file) = widgets::file_cover_for(ui, song, url.as_deref(), px) {
         file
     } else {
-        let (Some(t), Some(url)) = (thumb, url) else { return };
+        let Some(url) = url else { return };
         let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), area.size()) else { return };
-        (texture, t.square_uv())
+        (texture, widgets::square_uv(texture.size))
     };
     let mut mesh = egui::Mesh::with_texture(texture.id);
     for (i, (f, a)) in [(0.0f32, 1.0f32), (from, 1.0), (to, 0.0), (1.0, 0.0)].into_iter().enumerate() {
@@ -1010,7 +1010,8 @@ fn portrait_panel(look: &crate::preset::Preset, content: Rect, fullscreen: bool)
     // Up to about half the height, but the panel under it keeps 600 points at least: a few
     // lines even in a theme with large lyrics, in a window only just tall enough to stack.
     // A phone hasn't that much: two or three lines there, for a cover worth looking at.
-    let lines = if super::phone::on() { 260.0 } else { 600.0 };
+    // Fewer on a short one, whose cover would be a stamp otherwise.
+    let lines = if super::phone::on() { (content.height() * 0.38).min(260.0) } else { 600.0 };
     let column = (content.height() * if super::phone::on() { 0.62 } else { 0.48 }).min(content.height() - lines);
     let max_h = (column - top_pad - above - below - 16.0).max(100.0);
     let cs = &look.cover;
@@ -1998,16 +1999,14 @@ fn quality_rows(app: &mut App, ui: &mut Ui) {
 pub(super) fn video_placeholder(ui: &Ui, picture: Rect, track: &crate::model::Track, radius: f32) {
     ui.painter().rect_filled(picture, radius, Color32::BLACK);
     if let Some(t) = track.thumbs.iter().max_by_key(|t| t.width) {
-        let ratio = t.width as f32 / t.height.max(1) as f32;
-        // 16:9 inside a 4:3 frame, as the smaller ones are: the middle three quarters.
-        let uv = if (1.2..1.6).contains(&ratio) { Rect::from_min_max(pos2(0.0, 0.125), pos2(1.0, 0.875)) } else { Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)) };
         // Offline, a downloaded one's cover from its file: the 16:9 of that.
         if let Some((texture, _)) = widgets::file_cover_for(ui, track, Some(&t.url), (picture.height() * ui.ctx().pixels_per_point()) as u32) {
-            let wide = crate::model::Thumb::wide_uv_for(texture.size.x.round() as u32, texture.size.y.round() as u32);
+            let wide = widgets::wide_uv(texture.size);
             egui::Image::from_texture(texture).uv(wide).corner_radius(radius).paint_at(ui, picture);
             return;
         }
-        widgets::paint_remote(ui, &t.url, picture, radius, uv, Color32::WHITE);
+        // A song's square cover loses its top and bottom, a 4:3 thumbnail its bars.
+        widgets::paint_remote_fit(ui, &t.url, picture, radius, Color32::WHITE, widgets::wide_uv);
         if let Some(big) = crate::model::ytimg_max(&t.url) {
             widgets::paint_when_ready(ui, &big, picture, radius, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)));
         }

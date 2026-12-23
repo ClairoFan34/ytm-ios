@@ -879,7 +879,7 @@ pub fn paint_preview_cover(ui: &Ui, rect: Rect, thumbs: &[Thumb], side: f32, rad
         paint_cover_px(ui, rect, thumbs, radius, 1.0, px);
         return;
     };
-    let uv = thumb.square_uv();
+    let uv = square_uv(texture.size);
     let half = rect.width() * 0.5;
     let (sin_x, cos_x) = tilt.y.sin_cos();
     let (sin_y, cos_y) = tilt.x.sin_cos();
@@ -1068,15 +1068,29 @@ pub fn file_cover_for(ui: &Ui, t: &Track, url: Option<&str>, px: u32) -> Option<
     // fixed size: every new size of it is scaled down again from the file's.
     let size = vec2(f32::INFINITY, fetch_px(px) as f32 / ctx.pixels_per_point());
     match egui::Image::new(format!("{}{}", crate::images::FILE_COVER, t.id)).load_for_size(ctx, size) {
-        Ok(egui::load::TexturePoll::Ready { texture }) => Some((texture, file_cover_uv(texture.size))),
+        Ok(egui::load::TexturePoll::Ready { texture }) => Some((texture, square_uv(texture.size))),
         _ => None,
     }
 }
 
-/// The centered square of a file's cover `size` pixels, which may be a video's wide or
-/// letterboxed thumbnail: cropped like a fetched one, never stretched.
-fn file_cover_uv(size: Vec2) -> Rect {
-    Thumb { url: String::new(), width: size.x.round() as u32, height: size.y.round() as u32 }.square_uv()
+/// The centered square of a loaded picture `size` pixels, which may be a video's wide or
+/// letterboxed thumbnail, or a portrait: by its own shape, not the one it was listed with,
+/// so it's cropped, never stretched.
+pub fn square_uv(size: Vec2) -> Rect {
+    Thumb::square_uv_for(size.x.round() as u32, size.y.round() as u32)
+}
+
+/// The centered 16:9 part of a loaded picture `size` pixels (see [`Thumb::wide_uv_for`]).
+pub fn wide_uv(size: Vec2) -> Rect {
+    Thumb::wide_uv_for(size.x.round() as u32, size.y.round() as u32)
+}
+
+/// The part of a picture `size` pixels that fills a rect of `room`: all its width from the
+/// top down, or for one wider than the rect, the middle of it. Never stretched.
+pub fn banner_uv(size: Vec2, room: Vec2) -> Rect {
+    let k = (size.x / size.y.max(1.0)) / (room.x / room.y.max(1.0)).max(1e-3);
+    let (w, h) = ((1.0 / k.max(1e-3)).min(1.0), k.min(1.0));
+    Rect::from_min_size(pos2(0.5 - w / 2.0, 0.0), vec2(w, h))
 }
 
 /// Whether a cover drawn `px` across needs YouTube's 720 thumbnail rather than `t`. A
@@ -1111,9 +1125,8 @@ fn cover_px_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32,
     };
     let url = steady_url_for(ui.ctx(), &t.url, px, wide);
     let shown = remote_shown_with(ui, &url, rect, radius, Color32::WHITE, |size| {
-        // Use the loaded texture's actual dimensions for widescreen so Google hosts never stretch.
-        let uv = if wide { Thumb::wide_uv_for(size.x.round() as u32, size.y.round() as u32) } else { t.square_uv() };
-        zoom_uv(uv)
+        // The loaded texture's actual dimensions, so Google hosts never stretch.
+        zoom_uv(if wide { wide_uv(size) } else { square_uv(size) })
     });
     if wants_bigger(px, t, wide)
         && let Some(big) = crate::model::ytimg_max(&t.url)
@@ -1144,7 +1157,7 @@ pub fn paint_cover_corners(ui: &Ui, rect: Rect, song: &Track, corners: CornerRad
     let Some(t) = pick_thumb(&song.thumbs, px.min(544)) else { return false };
     let url = steady_url(ui.ctx(), &t.url, px);
     if let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), rect.size()) {
-        egui::Image::from_texture(texture).uv(t.square_uv()).corner_radius(corners).paint_at(ui, rect);
+        egui::Image::from_texture(texture).uv(square_uv(texture.size)).corner_radius(corners).paint_at(ui, rect);
         return true;
     }
     false
@@ -1168,8 +1181,8 @@ fn cover_fill(ui: &Ui, rect: Rect, thumbs: &[Thumb], song: Option<&Track>, tint:
     let url = thumb.map(|t| steady_url(ui.ctx(), &t.url, px));
     if let Some((texture, uv)) = song.and_then(|song| file_cover_for(ui, song, url.as_deref(), px)) {
         egui::Image::from_texture(texture).uv(fill_uv(uv, rect.size())).tint(tint).paint_at(ui, rect);
-    } else if let (Some(t), Some(url)) = (thumb, url) {
-        paint_remote(ui, &url, rect, 0.0, fill_uv(t.square_uv(), rect.size()), tint);
+    } else if let Some(url) = url {
+        paint_remote_fit(ui, &url, rect, 0.0, tint, |size| fill_uv(square_uv(size), rect.size()));
     }
 }
 
@@ -1202,7 +1215,7 @@ pub fn paint_disc(ui: &Ui, center: Pos2, r: f32, song: &Track, angle: f32, tint:
         let url = steady_url(ui.ctx(), &t.url, px);
         // While it loads, the loader wakes the UI once it's ready.
         let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), Vec2::splat(r * 2.0)) else { return false };
-        (texture, t.square_uv())
+        (texture, square_uv(texture.size))
     };
     let (uc, uh) = (uv.center(), uv.width() / 2.0);
     let mut mesh = egui::Mesh::with_texture(texture.id);
@@ -2803,7 +2816,7 @@ pub fn shelf_header_buttons(ui: &mut Ui, title: &str, strap: Option<&str>, strap
         if let Some(url) = strap_thumb {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
             ui.painter().circle_filled(r.center(), 20.0, theme::glass(0.1));
-            paint_remote(ui, url, r, 20.0, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            paint_avatar(ui, url, r, 20.0);
             ui.add_space(4.0);
         }
         // The buttons' room is kept free, so a long title wraps before it: 34 per icon
@@ -3243,6 +3256,18 @@ pub fn paint_remote(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect, tint:
     remote_shown(ui, url, rect, radius, uv, tint);
 }
 
+/// A person's or channel's small picture, fetched at the size it's drawn: they're listed at
+/// 88 px or less, which a phone's screen has more than.
+pub fn paint_avatar(ui: &Ui, url: &str, rect: Rect, radius: f32) {
+    let px = fetch_px((rect.width() * ui.ctx().pixels_per_point()) as u32);
+    paint_remote_fit(ui, &sized(url, px), rect, radius, Color32::WHITE, square_uv);
+}
+
+/// [`paint_remote`] showing the part `uv_for` gives for the picture's own size in pixels.
+pub fn paint_remote_fit(ui: &Ui, url: &str, rect: Rect, radius: f32, tint: Color32, uv_for: impl FnOnce(Vec2) -> Rect) {
+    remote_shown_with(ui, url, rect, radius, tint, uv_for);
+}
+
 /// [`paint_remote`], false when the image couldn't be had.
 fn remote_shown(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect, tint: Color32) -> bool {
     remote_shown_with(ui, url, rect, radius, tint, |_| uv)
@@ -3398,7 +3423,7 @@ mod wide_cover_tests {
 
 #[cfg(test)]
 mod file_cover_tests {
-    use super::{cover_failed, file_cover_uv, fill_uv, CoverLoad};
+    use super::{banner_uv, cover_failed, fill_uv, square_uv, CoverLoad};
 
     /// A cover that can't be fetched stays so through each retry and at a size it's first
     /// drawn at, and a first load with nothing failed never counts as one.
@@ -3427,7 +3452,7 @@ mod file_cover_tests {
     /// as the window is, so a wide picture's square isn't squeezed into it.
     #[test]
     fn file_cover_fills_a_rect_from_the_middle_of_its_square() {
-        let square = file_cover_uv(egui::vec2(1280.0, 720.0));
+        let square = square_uv(egui::vec2(1280.0, 720.0));
         let wide = fill_uv(square, egui::vec2(1600.0, 900.0));
         assert_eq!(wide.center(), square.center());
         assert!((wide.width() - square.width()).abs() < 1e-6);
@@ -3439,18 +3464,33 @@ mod file_cover_tests {
         assert_eq!(fill_uv(square, egui::vec2(500.0, 500.0)), square);
     }
 
+    /// An artist's banner has the banner's shape whichever of the two is wider: on a phone
+    /// it's the picture, which loses its sides.
+    #[test]
+    fn banners_are_cropped_not_squashed() {
+        for (size, room) in [((2880.0, 1200.0), (347.0, 260.0)), ((2880.0, 1200.0), (1200.0, 380.0)), ((544.0, 544.0), (347.0, 260.0)), ((600.0, 900.0), (412.0, 309.0))] {
+            let (size, room) = (egui::Vec2::from(size), egui::Vec2::from(room));
+            let uv = banner_uv(size, room);
+            let shown = uv.size() * size;
+            assert!((shown.x / shown.y - room.x / room.y).abs() < 1e-2, "{size:?} in {room:?} shows {shown:?}");
+            assert!((uv.center().x - 0.5).abs() < 1e-4 && uv.min.y == 0.0);
+            assert!(uv.min.x >= 0.0 && uv.max.x <= 1.0 && uv.max.y <= 1.0);
+            assert!((uv.width() - 1.0).abs() < 1e-4 || (uv.height() - 1.0).abs() < 1e-4, "smaller than it could be");
+        }
+    }
+
     /// The part of a file's cover that's shown is a centered square of its pixels,
     /// whatever its shape: a wide one loses its sides rather than being squeezed.
     #[test]
     fn file_covers_are_cropped_square_not_stretched() {
-        let square = file_cover_uv(egui::vec2(1200.0, 1200.0));
+        let square = square_uv(egui::vec2(1200.0, 1200.0));
         assert_eq!(square, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)));
-        let wide = file_cover_uv(egui::vec2(1280.0, 720.0));
+        let wide = square_uv(egui::vec2(1280.0, 720.0));
         assert!((wide.center().x - 0.5).abs() < 1e-4 && (wide.center().y - 0.5).abs() < 1e-4);
         assert!((wide.width() * 1280.0 - wide.height() * 720.0).abs() < 0.5);
         assert!((wide.height() - 1.0).abs() < 1e-4);
         // A 4:3 video thumbnail: its bars go too, and what's left is square.
-        let boxed = file_cover_uv(egui::vec2(480.0, 360.0));
+        let boxed = square_uv(egui::vec2(480.0, 360.0));
         assert!((boxed.width() * 480.0 - boxed.height() * 360.0).abs() < 0.5);
         assert!((boxed.min.y - 0.125).abs() < 1e-4);
     }

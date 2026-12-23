@@ -21,7 +21,18 @@ const CARD_WIDE: f32 = 320.0;
 
 /// `CARD`, or on a phone what puts two beside each other.
 fn card_side() -> f32 {
-    super::phone::card_side().map_or(CARD, |side| side.min(CARD))
+    super::phone::card_side().unwrap_or(CARD)
+}
+
+/// A widescreen card's width: 16:9 of `card_side`, which on a phone isn't `CARD`.
+fn card_wide() -> f32 {
+    super::phone::card_side().map_or(CARD_WIDE, |side| (side * CARD_WIDE / CARD).round())
+}
+
+/// The side of the cover at the top of an album or playlist: about two thirds of a phone's
+/// width.
+fn header_side(room: f32) -> f32 {
+    if super::phone::on() { (room * 0.66).round().clamp(180.0, 300.0) } else { 232.0 }
 }
 
 pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
@@ -761,10 +772,10 @@ pub(super) fn same_home_section(a: &str, b: &str) -> bool {
     a == b || (listen_again(a) && listen_again(b))
 }
 
-/// Card width for a shelf entry: 16:9 widescreen (`CARD_WIDE`) for videos when enabled,
-/// otherwise square (`CARD`).
+/// Card width for a shelf entry: 16:9 widescreen (`card_wide`) for videos when enabled,
+/// otherwise square (`card_side`).
 fn card_width(c: &Card, widescreen: bool) -> f32 {
-    if widescreen && matches!(&c.target, Target::Song(t) if t.has_video()) { CARD_WIDE } else { card_side() }
+    if widescreen && matches!(&c.target, Target::Song(t) if t.has_video()) { card_wide() } else { card_side() }
 }
 
 fn draw_card_row(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, g: Option<f64>, row: &[(usize, &Card, f32)]) {
@@ -776,7 +787,7 @@ fn draw_card_row(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, g
 }
 
 /// Cards scrolling sideways under a shelf's title. When `widescreen` is true, video
-/// cards render in 16:9 (`CARD_WIDE × CARD`) alongside square `CARD × CARD` cards.
+/// cards render in 16:9 (`card_wide × card_side`) alongside square ones.
 #[allow(clippy::too_many_arguments)]
 fn cards_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], widescreen: bool, hide: Option<&mut bool>) {
     cards_shelf_buttons(ui, liked, acts, id, title, strap, thumb, cards, widescreen, &[], hide);
@@ -1581,7 +1592,8 @@ fn collection_duration(seconds: u64) -> String {
 
 fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     if app.opened(id).is_none() {
-        placeholder(app, ui, now, 1, 232.0);
+        let side = header_side(ui.available_width());
+        placeholder(app, ui, now, 1, side);
         return;
     }
     let rows = Rows::new(app, now);
@@ -1630,10 +1642,11 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let header = |ui: &mut Ui| {
         let sense = if editable || preview { Sense::click() } else { Sense::hover() };
         let (img, img_resp) = if phone {
-            let side = (ui.available_width() - 232.0) / 2.0;
+            let room = ui.available_width();
+            let cover = header_side(room);
             ui.horizontal(|ui| {
-                ui.add_space(side.max(0.0));
-                ui.allocate_exact_size(Vec2::splat(232.0), sense)
+                ui.add_space(((room - cover) / 2.0).max(0.0));
+                ui.allocate_exact_size(Vec2::splat(cover), sense)
             })
             .inner
         } else {
@@ -1959,15 +1972,12 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let uploaded = crate::ytm::uploaded(id);
     // Hero banner fading into the page.
     let w = ui.available_width();
-    let hero_h = (w * 0.34).clamp(240.0, 380.0);
+    // On a phone nearer square: a wide strip that narrow would show little of the picture.
+    let hero_h = if super::phone::on() { (w * 0.75).round() } else { (w * 0.34).clamp(240.0, 380.0) };
     let (hero, _) = ui.allocate_exact_size(vec2(w, hero_h), Sense::hover());
     if let Some(t) = a.banner.iter().max_by_key(|t| t.width) {
-        let img_ratio = if t.height > 0 { t.width as f32 / t.height as f32 } else { 16.0 / 9.0 };
-        // Cover-fit: crop the image's top band to the hero's aspect.
-        let vis_h = (img_ratio / (w / hero_h)).min(1.0);
-        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, vis_h));
         ui.painter().rect_filled(hero, theme::corner(14.0), theme::glass_panel(0.07));
-        widgets::paint_remote(ui, &t.url, hero, theme::corner(14.0), uv, Color32::WHITE);
+        widgets::paint_remote_fit(ui, &t.url, hero, theme::corner(14.0), Color32::WHITE, |size| widgets::banner_uv(size, hero.size()));
     } else {
         ui.painter().rect_filled(hero, theme::corner(14.0), theme::with_alpha(accent, 0.25));
     }

@@ -11,18 +11,16 @@ impl Thumb {
     /// UV rect that shows a centred square of this image, trimming the letterboxing of
     /// 4:3 video thumbnails and the sides of 16:9 ones.
     pub fn square_uv(&self) -> egui::Rect {
-        use egui::{pos2, Rect};
-        let ratio = if self.height > 0 { self.width as f32 / self.height as f32 } else { 1.0 };
-        if ratio > 1.6 {
-            let w = 1.0 / ratio;
-            Rect::from_min_max(pos2(0.5 - w / 2.0, 0.0), pos2(0.5 + w / 2.0, 1.0))
-        } else if ratio > 1.2 {
-            // 16:9 picture inside a 4:3 frame: content is the middle 75% vertically.
-            let w = 0.75 / ratio;
-            Rect::from_min_max(pos2(0.5 - w / 2.0, 0.125), pos2(0.5 + w / 2.0, 0.875))
-        } else {
-            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))
-        }
+        Self::square_uv_for(self.width, self.height)
+    }
+
+    /// [`Thumb::square_uv`] of an image `width × height` pixels, from its own shape: always
+    /// a square of its pixels, so it's never stretched.
+    pub fn square_uv_for(width: u32, height: u32) -> egui::Rect {
+        let (w, h) = (width.max(1) as f32, height.max(1) as f32);
+        // No size known yet: drawn whole.
+        let size = if width == 0 || height == 0 { egui::Vec2::splat(1.0) } else { egui::Vec2::splat(square_side(w, h)) / egui::vec2(w, h) };
+        egui::Rect::from_center_size(egui::pos2(0.5, 0.5), size)
     }
 
     /// UV rect of the centered 16:9 part of an image `width × height` pixels, from its own
@@ -106,23 +104,24 @@ pub fn pick_thumb(thumbs: &[Thumb], min_px: u32) -> Option<&Thumb> {
     thumbs.iter().filter(|t| square_side(t) >= min_px).min_by_key(square_side).or_else(|| thumbs.iter().max_by_key(square_side))
 }
 
+/// The side of the square shown of a `w × h` image.
+fn square_side(w: f32, h: f32) -> f32 {
+    let ratio = w / h;
+    // 1.2 to 1.6 is a 16:9 picture inside a 4:3 frame: its content is the middle 75%
+    // vertically. A wider one loses its sides, and a taller one its top and bottom.
+    if ratio > 1.2 && ratio <= 1.6 { h * 0.75 } else { w.min(h) }
+}
+
 /// The square region of a `w × h` image that [`Thumb::square_uv`] shows, as
-/// `(x, y, side)` in pixels: `None` when the image already is that square (or close
-/// enough that nothing shows). Image work that doesn't run through a texture's UV —
-/// the backdrop's colours — crops with this first, so what it reads matches the
-/// sleeve the sleeve crops in flight.
+/// `(x, y, side)` in pixels: `None` when the image already is that square. Image work that
+/// doesn't run through a texture's UV — the backdrop's colours — crops with this first, so
+/// what it reads matches what the sleeve shows.
 pub fn square_crop_px(w: u32, h: u32) -> Option<(u32, u32, u32)> {
-    let ratio = if h > 0 { w as f32 / h as f32 } else { 1.0 };
-    let side = if ratio > 1.6 {
-        // A 16:9 picture: its middle square, the sides off.
-        h
-    } else if ratio > 1.2 {
-        // 16:9 picture inside a 4:3 frame: content is the middle 75% vertically.
-        (h as f32 * 0.75) as u32
-    } else {
+    if w == h || w == 0 || h == 0 {
         return None;
-    };
-    Some(((w - side) / 2, (h - side) / 2, side.max(1)))
+    }
+    let side = (square_side(w as f32, h as f32) as u32).max(1);
+    Some(((w - side) / 2, (h - side) / 2, side))
 }
 
 pub fn pick(thumbs: &[Thumb], min_px: u32) -> Option<&str> {
@@ -201,6 +200,21 @@ mod sized_tests {
         assert!((banner.height() - 1.0).abs() < 1e-4 && banner.width() < 1.0);
         // An image with no size known yet is drawn whole.
         assert_eq!(Thumb::wide_uv_for(0, 0), Thumb::wide_uv_for(16, 9));
+    }
+
+    /// The part a square cover shows is a centered square of pixels for any shape, a little
+    /// off square and portrait ones too.
+    #[test]
+    fn square_uv_is_an_exact_centered_square() {
+        for (w, h, side) in [(544u32, 544u32, 544.0f32), (1280, 720, 720.0), (480, 360, 270.0), (600, 540, 540.0), (540, 600, 540.0), (300, 450, 300.0), (1440, 600, 600.0)] {
+            let uv = Thumb::square_uv_for(w, h);
+            let (pw, ph) = (uv.width() * w as f32, uv.height() * h as f32);
+            assert!((pw - side).abs() < 0.1 && (ph - side).abs() < 0.1, "{w}x{h} shows {pw}x{ph}");
+            assert!((uv.center().x - 0.5).abs() < 1e-4 && (uv.center().y - 0.5).abs() < 1e-4, "{w}x{h} off center");
+            let crop = super::square_crop_px(w, h).map_or(w, |(_, _, s)| s);
+            assert!((crop as f32 - side).abs() <= 1.0, "{w}x{h}: colours read {crop}");
+        }
+        assert_eq!(Thumb::square_uv_for(0, 0), Thumb::square_uv_for(1, 1));
     }
 
     #[test]

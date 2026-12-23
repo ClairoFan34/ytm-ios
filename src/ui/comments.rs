@@ -853,7 +853,7 @@ fn composer(ui: &mut Ui, st: &mut State, signed_in: bool, photo: Option<&str>, r
     ui.painter().circle_filled(avatar.center(), 16.0, theme::glass(0.14));
     // Signed in: the account's own picture, as beside YouTube's box.
     if let Some(url) = photo.filter(|_| signed_in) {
-        widgets::paint_remote(ui, url, avatar, 16.0, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        widgets::paint_avatar(ui, url, avatar, 16.0);
     }
     let x = avatar.right() + 12.0;
     let mut h = 40.0;
@@ -932,7 +932,7 @@ fn comment_row(ui: &mut Ui, st: &mut RowState<'_>, c: &Comment, thread: &str, de
     }
     ui.painter().circle_filled(avatar.center(), size / 2.0, theme::glass(0.12));
     if !c.avatar.is_empty() {
-        widgets::paint_remote(ui, &c.avatar, avatar, size / 2.0, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        widgets::paint_avatar(ui, &c.avatar, avatar, size / 2.0);
     }
     // @handle · time; the uploader's own handle on a pill, as YouTube marks it.
     let y = top + pad;
