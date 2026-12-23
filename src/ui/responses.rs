@@ -278,6 +278,11 @@ impl App {
                 self.loading = false;
             }
             Resp::Mood(m) => {
+                self.car_mood(&m);
+                // One the car asked for, or a slow answer, doesn't replace the one on screen.
+                if matches!(&self.page, Page::Mood(p) if *p != m.params) {
+                    return;
+                }
                 if self.page == Page::Mood(m.params.clone()) {
                     self.loading = false;
                 }
@@ -383,6 +388,7 @@ impl App {
                 self.collection_more(id, load, tracks, set_ids, more, failed);
             }
             Resp::Artist(mut a) => {
+                self.car_artist(&a);
                 // A slow answer for an artist left meanwhile doesn't replace the one on screen.
                 if matches!(&self.page, Page::Artist(id) if *id != a.id) {
                     return;

@@ -1,4 +1,5 @@
-//! CarPlay: Home, the library, the downloads and the queue as lists on the car's screen.
+//! CarPlay: Home, Explore, the library and the downloads as on the phone, on the car's screen:
+//! shelves of covers, an album under its cover, an artist's page, the queue.
 //! ios/carplay.m draws them with the system's templates. This side says what's in them,
 //! as JSON, whenever that changes, and does what's tapped. What's playing and its
 //! play and skip buttons there are the system's Now Playing (`media.rs`).
@@ -17,7 +18,10 @@ use super::collections::pinned_first;
 use super::lists::{LIBRARY_SONGS, LIKED_MUSIC};
 use super::queue::{QueueFill, QueueList};
 use super::{Action, App, Repeat};
-use crate::model::{Card, ShelfKind, Target, Thumb, Track};
+use super::pages::browse_label;
+use crate::backend::{ArtistPage, Req};
+use crate::model::{Card, Shelf, ShelfKind, Target, Thumb, Track};
+use crate::ytm::MoodPage;
 
 /// The lists are made again this often at most; a tap answers at once.
 const EVERY: Duration = Duration::from_millis(400);
@@ -25,21 +29,34 @@ const EVERY: Duration = Duration::from_millis(400);
 const LIBRARY_AGE: Duration = Duration::from_secs(300);
 /// The most rows in one list. The car shows fewer still, and says how many (carplay.m).
 const ROWS: usize = 500;
-/// The most of one Home shelf: a glance, not a page.
+/// The most of one shelf: as many as fit beside each other are drawn, the rest is under its title.
 const SHELF: usize = 12;
+/// The song rows of a shelf, as in Home's Quick picks on the phone.
+const SHELF_SONGS: usize = 4;
+/// Explore is asked for again when it's shown after this long.
+const EXPLORE_AGE: Duration = Duration::from_secs(900);
+/// A page asked for that hasn't come by then isn't coming.
+const PAGE_WAIT: Duration = Duration::from_secs(20);
 /// Songs shown after the one playing.
 const UP_NEXT: usize = 100;
-const COVER_PX: u32 = 240;
+const COVER_PX: u32 = 320;
+/// The large one over an album.
+const TOP_PX: u32 = 544;
 
 /// One list on the car's screen. Its JSON is its name on the other side.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 enum Screen {
     Home,
+    Explore,
     Library,
     Downloads,
     Queue,
-    /// An album or a playlist.
+    /// An album, a playlist or an artist.
     List(Target),
+    /// A Moods & genres category, by its browse params.
+    Mood(String),
+    /// All of the shelf with this title on that page.
+    Shelf(Box<Screen>, String),
     /// A playlist kept downloaded, played from its files.
     Kept(String),
 }
@@ -51,9 +68,7 @@ enum Tap {
     Row { screen: Screen, at: usize, id: String },
     /// All of this list.
     All { screen: Screen, shuffle: bool },
-    /// An artist's songs.
-    Artist(String),
-    /// A song on Home: its radio, as on the phone.
+    /// A song on a shelf: its radio, as on the phone.
     Radio(String),
 }
 
@@ -69,6 +84,8 @@ enum Event {
     Tap(Tap),
     /// A cover to send over.
     Cover(String),
+    /// One of Home's moods, by its browse params; `None` for all of Home again.
+    Chip(Option<String>),
     Shuffle,
     Repeat,
     Like,
@@ -84,6 +101,9 @@ struct Row {
     cover: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     symbol: Option<&'static str>,
+    /// A category's own color, 0xRRGGBB.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    color: Option<u32>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     round: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -103,13 +123,61 @@ struct Row {
 struct Section {
     #[serde(skip_serializing_if = "String::is_empty")]
     title: String,
+    /// How its rows are drawn; a car too old for that has them as a list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    look: Option<Look>,
+    /// The `Screen` with all of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    more: Option<String>,
     rows: Vec<Row>,
+}
+
+#[derive(Serialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "lowercase")]
+enum Look {
+    /// Covers beside each other, one row of them.
+    Shelf,
+    /// Covers in as many rows as it takes.
+    Grid,
+    /// Small ones, a color and a name.
+    Colors,
+}
+
+/// A list's own cover and name over its rows, with Play and Shuffle.
+#[derive(Serialize)]
+struct Top {
+    title: String,
+    detail: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cover: Option<String>,
+    play: String,
+    shuffle: String,
+    /// What Play and Shuffle are called.
+    names: [&'static str; 2],
+}
+
+/// A button over a tab's rows.
+#[derive(Serialize)]
+struct Button {
+    title: String,
+    symbol: &'static str,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    on: bool,
+    /// The `Screen` it opens, or else the mood it picks, for `Event::Chip`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    opens: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chip: Option<String>,
 }
 
 #[derive(Serialize, Default)]
 struct List {
     name: String,
     title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    top: Option<Top>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    buttons: Vec<Button>,
     /// The tab's symbol.
     #[serde(skip_serializing_if = "Option::is_none")]
     symbol: Option<&'static str>,
@@ -131,6 +199,45 @@ struct State {
     /// `None`: nothing to like, or signed out.
     liked: Option<bool>,
     up_next: &'static str,
+    show_all: &'static str,
+    /// The cover's color, as on the phone: 0xRRGGBB.
+    accent: u32,
+}
+
+/// An artist's or a category's page, kept here: the phone keeps only the one it shows.
+struct Page {
+    screen: Screen,
+    title: String,
+    detail: String,
+    thumbs: Vec<Thumb>,
+    /// The artist's top songs, and the playlist with all of them.
+    songs: Vec<Track>,
+    all_songs: Option<String>,
+    shelves: Vec<Shelf>,
+}
+
+/// One shelf of a page, whichever it comes from.
+struct Part<'a> {
+    title: &'a str,
+    holds: Holds<'a>,
+}
+
+enum Holds<'a> {
+    Cards { first: &'a [Card], all: &'a [Card] },
+    Songs(&'a [Track]),
+}
+
+impl<'a> Part<'a> {
+    fn cards(title: &'a str, cards: &'a [Card]) -> Self {
+        Part { title, holds: Holds::Cards { first: cards, all: cards } }
+    }
+
+    fn of(s: &'a Shelf) -> Self {
+        match &s.kind {
+            ShelfKind::Cards(cards) => Part::cards(browse_label(&s.title), cards),
+            ShelfKind::Songs { tracks, .. } => Part { title: browse_label(&s.title), holds: Holds::Songs(tracks) },
+        }
+    }
 }
 
 /// The app's side of a connected car.
@@ -138,6 +245,9 @@ struct State {
 pub(super) struct Car {
     connected: bool,
     open: Vec<Screen>,
+    /// The pages of those open that the app itself doesn't keep.
+    pages: Vec<Page>,
+    asked: Vec<(Screen, Instant)>,
     covers: Vec<String>,
     sent: String,
     made: Option<Instant>,
@@ -176,23 +286,24 @@ fn card_row(c: &Card) -> Row {
     let row = Row { title: c.title.clone(), detail: c.subtitle.clone(), cover: cover(&c.thumbs), round: c.round, ..Row::default() };
     match &c.target {
         Target::Song(t) => Row { explicit: t.explicit, song: Some(t.id.clone()), tap: Some(json(&Tap::Radio(t.id.clone()))), ..row },
-        Target::Artist(id) => Row { tap: Some(json(&Tap::Artist(id.clone()))), ..row },
         list => Row { opens: Some(json(&Screen::List(list.clone()))), ..row },
     }
 }
 
-/// The two rows on top of a list of songs.
-fn play_rows(screen: &Screen) -> Section {
-    let row = |title: &str, symbol, shuffle| Row {
+/// Play and Shuffle for all of `screen`, under its name and cover.
+fn top(screen: &Screen, title: &str, detail: &str, thumbs: &[Thumb]) -> Top {
+    let all = |shuffle| json(&Tap::All { screen: screen.clone(), shuffle });
+    Top {
         title: title.to_owned(),
-        symbol: Some(symbol),
-        tap: Some(json(&Tap::All { screen: screen.clone(), shuffle })),
-        ..Row::default()
-    };
-    Section { title: String::new(), rows: vec![row(crate::tr!("ui-play"), "play.fill", false), row(crate::tr!("ui-shuffle"), "shuffle", true)] }
+        detail: detail.to_owned(),
+        cover: crate::model::pick(thumbs, 120).map(|u| crate::model::sized(u, TOP_PX)),
+        play: all(false),
+        shuffle: all(true),
+        names: [crate::tr!("ui-play"), crate::tr!("ui-shuffle")],
+    }
 }
 
-/// A list of songs: Play and Shuffle, then each song `shows` lets through, by its row in `tracks`.
+/// Each song `shows` lets through, by its row in `tracks`.
 fn songs(screen: &Screen, tracks: &[Track], shows: impl Fn(&Track) -> bool) -> Vec<Section> {
     let rows: Vec<Row> = tracks
         .iter()
@@ -201,7 +312,48 @@ fn songs(screen: &Screen, tracks: &[Track], shows: impl Fn(&Track) -> bool) -> V
         .take(ROWS)
         .map(|(at, t)| song_row(t, &Tap::Row { screen: screen.clone(), at, id: t.id.clone() }))
         .collect();
-    if rows.is_empty() { Vec::new() } else { vec![play_rows(screen), Section { title: String::new(), rows }] }
+    if rows.is_empty() { Vec::new() } else { vec![Section { rows, ..Section::default() }] }
+}
+
+/// `part` on its page `on`: what's first of it, and where the rest is. `whole`: all of it.
+fn part_section(on: &Screen, part: &Part, whole: bool, shows: impl Fn(&Track) -> bool) -> Section {
+    let (rows, look, fit): (Vec<Row>, _, _) = match &part.holds {
+        Holds::Cards { first, all } => {
+            let cards = if whole { all } else { first };
+            let rows = cards.iter().filter(|c| !matches!(&c.target, Target::Song(t) if !shows(t))).take(if whole { ROWS } else { SHELF });
+            (rows.map(card_row).collect(), Some(if whole { Look::Grid } else { Look::Shelf }), 0)
+        }
+        Holds::Songs(tracks) => {
+            let rows = tracks.iter().filter(|t| shows(t)).take(if whole { ROWS } else { SHELF_SONGS + 1 });
+            (rows.map(|t| song_row(t, &Tap::Radio(t.id.clone()))).collect(), None, SHELF_SONGS)
+        }
+    };
+    if whole {
+        return Section { rows, look, ..Section::default() };
+    }
+    let more = (rows.len() > fit).then(|| json(&Screen::Shelf(Box::new(on.clone()), part.title.to_owned())));
+    let keep = if fit == 0 { rows.len() } else { fit };
+    Section { title: part.title.to_owned(), look, more, rows: rows.into_iter().take(keep).collect() }
+}
+
+/// A mood's picture in the car, which wants one on every button. By YouTube Music's English
+/// name, before it's translated.
+fn mood_symbol(title: &str) -> &'static str {
+    match title {
+        "Sleep" => "moon.zzz.fill",
+        "Relax" | "Chill" => "leaf.fill",
+        "Feel good" => "sun.max.fill",
+        "Energize" => "bolt.fill",
+        "Workout" => "figure.run",
+        "Romance" => "heart.fill",
+        "Sad" => "cloud.rain.fill",
+        "Commute" => "car.fill",
+        "Party" => "party.popper.fill",
+        "Focus" => "scope",
+        "Podcasts" => "mic.fill",
+        "Gaming" => "gamecontroller.fill",
+        _ => "music.note",
+    }
 }
 
 impl App {
@@ -237,17 +389,26 @@ impl App {
                 self.car = Car { connected: on, ..Car::default() };
                 if on {
                     self.car_shown(&Screen::Home);
+                    self.car_shown(&Screen::Explore);
                     self.car_shown(&Screen::Library);
                     self.car_shown(&Screen::Downloads);
                 }
             }
             Event::Shown(screen) => {
                 self.car_shown(&screen);
-                if !matches!(screen, Screen::Home | Screen::Library | Screen::Downloads) && !self.car.open.contains(&screen) {
+                if !matches!(screen, Screen::Home | Screen::Explore | Screen::Library | Screen::Downloads) && !self.car.open.contains(&screen) {
                     self.car.open.push(screen);
                 }
             }
-            Event::Closed(screen) => self.car.open.retain(|s| *s != screen),
+            Event::Closed(screen) => {
+                self.car.open.retain(|s| *s != screen);
+                // A page stays while a shelf of it is open.
+                let open = &self.car.open;
+                let used = |p: &Screen| open.iter().any(|s| s == p || matches!(s, Screen::Shelf(on, _) if **on == *p));
+                self.car.pages.retain(|p| used(&p.screen));
+                self.car.asked.retain(|(s, _)| *s == Screen::Explore || used(s));
+            }
+            Event::Chip(params) => self.apply(Action::HomeChip(params)),
             Event::Tap(tap) => self.car_tap(tap),
             Event::Cover(uri) => self.car.covers.push(uri),
             Event::Shuffle => self.toggle_shuffle(),
@@ -276,10 +437,88 @@ impl App {
                     self.backend.request(crate::backend::Req::Library);
                 }
             }
+            Screen::Explore if self.explore.is_none() || self.car_asked(screen).is_none_or(|t| t.elapsed() > EXPLORE_AGE) => {
+                self.car_ask(screen, Req::Explore(self.preferred_artist_ids()));
+            }
+            Screen::List(Target::Artist(id)) if self.car_page(screen).is_none() => self.car_ask(screen, Req::Artist(id.clone())),
+            Screen::Mood(params) if self.car_page(screen).is_none() => self.car_ask(screen, Req::Mood(params.clone())),
             Screen::Downloads if self.downloads.is_none() => self.read_downloads(),
             Screen::List(Target::Album(id)) => self.visit_list(id, true),
             Screen::List(Target::Playlist(id)) => self.visit_list(id, false),
             _ => {}
+        }
+    }
+
+    fn car_asked(&self, screen: &Screen) -> Option<Instant> {
+        self.car.asked.iter().find(|(s, _)| s == screen).map(|(_, t)| *t)
+    }
+
+    /// Asks for a page, unless it's on its way.
+    fn car_ask(&mut self, screen: &Screen, req: Req) {
+        if self.car_asked(screen).is_some_and(|t| t.elapsed() < PAGE_WAIT) {
+            return;
+        }
+        self.car.asked.retain(|(s, _)| s != screen);
+        self.car.asked.push((screen.clone(), Instant::now()));
+        self.backend.request(req);
+    }
+
+    fn car_waits(&self, screen: &Screen) -> bool {
+        self.car_asked(screen).is_some_and(|t| t.elapsed() < PAGE_WAIT)
+    }
+
+    fn car_page(&self, screen: &Screen) -> Option<&Page> {
+        self.car.pages.iter().find(|p| p.screen == *screen)
+    }
+
+    /// An artist's page came, for the phone or the car.
+    pub(super) fn car_artist(&mut self, a: &ArtistPage) {
+        let cards = |title: &str, cards: &[Card]| Shelf {
+            title: title.to_owned(),
+            strapline: None,
+            strap_thumb: None,
+            own: false,
+            speed_dial: false,
+            kind: ShelfKind::Cards(cards.to_vec()),
+        };
+        let mut shelves: Vec<Shelf> =
+            a.releases.iter().map(|s| cards(if s.title.is_empty() { crate::tr!("nav-albums-singles") } else { &s.title }, &s.cards)).collect();
+        // As on the phone: videos stand in for songs where there are none.
+        if a.top.is_empty() {
+            shelves.push(cards(crate::tr!("nav-videos"), &a.videos));
+        }
+        shelves.push(cards(crate::tr!("nav-from-library"), &a.library));
+        shelves.push(cards(crate::tr!("nav-featured-on"), &a.playlists));
+        shelves.push(cards(crate::tr!("nav-similar-artists"), &a.similar));
+        let detail = a.subscribers.map(|s| crate::tr!("status-subscribers", count = s, shown = crate::i18n::count(s)));
+        self.car_came(Page {
+            screen: Screen::List(Target::Artist(a.id.clone())),
+            title: a.name.clone(),
+            detail: detail.unwrap_or_default(),
+            thumbs: a.banner.clone(),
+            songs: a.top.clone(),
+            all_songs: a.top_playlist.clone(),
+            shelves,
+        });
+    }
+
+    /// A Moods & genres category came.
+    pub(super) fn car_mood(&mut self, m: &MoodPage) {
+        self.car_came(Page {
+            screen: Screen::Mood(m.params.clone()),
+            title: browse_label(&m.title).to_owned(),
+            detail: String::new(),
+            thumbs: Vec::new(),
+            songs: Vec::new(),
+            all_songs: None,
+            shelves: m.shelves.clone(),
+        });
+    }
+
+    fn car_came(&mut self, page: Page) {
+        if self.car.open.contains(&page.screen) {
+            self.car.pages.retain(|p| p.screen != page.screen);
+            self.car.pages.push(page);
         }
     }
 
@@ -311,12 +550,11 @@ impl App {
                     }
                 }
             },
-            Tap::Artist(id) => self.apply(Action::PlayCollection(Target::Artist(id), false)),
             Tap::Radio(id) => {
                 if self.playing_song().is(&id) {
                     return self.car_resume();
                 }
-                if let Some(t) = self.home_song(&id) {
+                if let Some(t) = self.shelf_song(&id) {
                     self.apply(Action::Open(Target::Song(t)));
                 }
             }
@@ -329,14 +567,67 @@ impl App {
         }
     }
 
-    fn home_song(&self, id: &str) -> Option<Track> {
-        self.home.iter().flat_map(|h| &h.shelves).find_map(|s| match &s.kind {
-            ShelfKind::Songs { tracks, .. } => tracks.iter().find(|t| t.id == id).cloned(),
-            ShelfKind::Cards(cards) => cards.iter().find_map(|c| match &c.target {
+    /// Song `id` from whichever shelf it was tapped on.
+    fn shelf_song(&self, id: &str) -> Option<Track> {
+        let in_cards = |cards: &[Card]| {
+            cards.iter().find_map(|c| match &c.target {
                 Target::Song(t) if t.id == id => Some(t.clone()),
                 _ => None,
-            }),
-        })
+            })
+        };
+        let shelves = self.home.iter().flat_map(|h| &h.shelves).chain(self.car.pages.iter().flat_map(|p| &p.shelves));
+        shelves
+            .into_iter()
+            .find_map(|s| match &s.kind {
+                ShelfKind::Songs { tracks, .. } => tracks.iter().find(|t| t.id == id).cloned(),
+                ShelfKind::Cards(cards) => in_cards(cards),
+            })
+            .or_else(|| {
+                let e = self.explore.as_ref()?;
+                e.top.iter().find(|t| t.id == id).cloned().or_else(|| [&e.new_albums, &e.new_all, &e.charts].into_iter().find_map(|c| in_cards(c)))
+            })
+    }
+
+    /// The shelves of a page, as the phone's page has them.
+    fn car_parts(&self, screen: &Screen) -> Vec<Part<'_>> {
+        match screen {
+            Screen::Home => {
+                let shelves = self.home.iter().flat_map(|h| &h.shelves);
+                shelves.filter(|s| !self.hidden_home.iter().any(|t| super::pages::same_home_section(t, &s.title))).map(Part::of).collect()
+            }
+            Screen::Explore => {
+                let Some(e) = &self.explore else { return Vec::new() };
+                let new = if self.logged_in { crate::tr!("nav-new-releases-for-you") } else { crate::tr!("nav-new-releases") };
+                let all = if e.new_all.len() > e.new_albums.len() { &e.new_all } else { &e.new_albums };
+                vec![
+                    Part { title: new, holds: Holds::Cards { first: &e.new_albums, all } },
+                    Part { title: crate::tr!("nav-top-songs"), holds: Holds::Songs(&e.top) },
+                    Part::cards(crate::tr!("nav-charts"), &e.charts),
+                ]
+            }
+            Screen::Library if self.logged_in => {
+                let mut parts = Vec::new();
+                if let Some(l) = &self.library {
+                    parts.push(Part::cards(crate::tr!("nav-albums"), &l.albums));
+                    parts.push(Part::cards(crate::tr!("nav-artists"), &l.artists));
+                }
+                parts
+            }
+            page => self.car_page(page).iter().flat_map(|p| &p.shelves).map(Part::of).collect(),
+        }
+    }
+
+    /// The library's playlists, pinned ones first, and the ones kept downloaded.
+    fn car_playlists(&self) -> Vec<Row> {
+        let playlists = self.library.as_ref().map(|l| l.playlists.as_slice()).or(self.sidebar_cache.as_deref()).unwrap_or_default();
+        let own_row = |c: &&Card| !matches!(&c.target, Target::Playlist(id) if id == LIKED_MUSIC || id == LIBRARY_SONGS);
+        pinned_first(&self.pinned, playlists, 0..playlists.len()).into_iter().map(|i| &playlists[i]).filter(own_row).take(ROWS).map(card_row).collect()
+    }
+
+    fn car_kept(&self) -> Vec<Row> {
+        self.kept_playlists()
+            .map(|k| Row { title: k.title.to_owned(), detail: k.author.to_owned(), cover: cover(k.thumbs), opens: Some(json(&Screen::Kept(k.id.to_owned()))), ..Row::default() })
+            .collect()
     }
 
     /// Whether the queue plays from this list.
@@ -347,6 +638,7 @@ impl App {
     fn car_tracks(&self, screen: &Screen) -> Option<Vec<Track>> {
         match screen {
             Screen::List(Target::Album(id) | Target::Playlist(id)) => self.opened(id).map(|o| o.c.tracks.clone()),
+            Screen::List(Target::Artist(_)) => self.car_page(screen).filter(|p| !p.songs.is_empty()).map(|p| p.songs.clone()),
             Screen::Downloads => self.downloads.clone(),
             Screen::Kept(id) => self.kept_playlists().find(|k| k.id == id).map(|k| k.tracks.to_vec()),
             _ => None,
@@ -399,7 +691,7 @@ impl App {
     fn car_state(&self) -> State {
         let [listed, plays] = self.playing_song().0;
         State {
-            tabs: [Screen::Home, Screen::Library, Screen::Downloads].iter().map(|s| self.car_list(s)).collect(),
+            tabs: [Screen::Home, Screen::Explore, Screen::Library, Screen::Downloads].iter().map(|s| self.car_list(s)).collect(),
             open: self.car.open.iter().map(|s| self.car_list(s)).collect(),
             playing: listed.into_iter().chain(plays).collect(),
             shuffle: self.queue.shuffled(),
@@ -410,6 +702,11 @@ impl App {
             },
             liked: (self.logged_in && self.current().is_some()).then(|| self.heard_liked()),
             up_next: crate::tr!("ui-queue"),
+            show_all: crate::tr!("nav-show-all"),
+            accent: {
+                let c = self.accent_color();
+                u32::from_be_bytes([0, c.r(), c.g(), c.b()])
+            },
         }
     }
 
@@ -417,60 +714,102 @@ impl App {
         let list = List { name: json(screen), empty: crate::tr!("nav-empty").to_owned(), ..List::default() };
         let shows = |t: &Track| !(self.hide_explicit && t.explicit);
         let failed = || if self.offline { crate::tr!("nav-offline") } else { crate::tr!("nav-load-failed") }.to_owned();
+        let parts = || self.car_parts(screen).iter().map(|p| part_section(screen, p, false, shows)).filter(|s| !s.rows.is_empty()).collect::<Vec<_>>();
+        // One whose rows are made already.
+        let shelf = |title: &str, rows: Vec<Row>| {
+            let more = Some(json(&Screen::Shelf(Box::new(screen.clone()), title.to_owned())));
+            Section { title: title.to_owned(), look: Some(Look::Shelf), more, rows: rows.into_iter().take(SHELF).collect() }
+        };
         match screen {
             Screen::Home => {
-                let shelves = self.home.iter().flat_map(|h| &h.shelves);
-                let sections: Vec<Section> = shelves
-                    .filter(|s| !self.hidden_home.iter().any(|t| super::pages::same_home_section(t, &s.title)))
-                    .map(|s| Section {
-                        title: s.title.clone(),
-                        rows: match &s.kind {
-                            ShelfKind::Cards(cards) => cards.iter().filter(|c| !matches!(&c.target, Target::Song(t) if !shows(t))).take(SHELF).map(card_row).collect(),
-                            ShelfKind::Songs { tracks, .. } => tracks.iter().filter(|t| shows(t)).take(SHELF).map(|t| song_row(t, &Tap::Radio(t.id.clone()))).collect(),
-                        },
+                let chips = self.home.iter().flat_map(|h| &h.chips);
+                let buttons = chips
+                    .map(|c| Button {
+                        title: browse_label(&c.title).to_owned(),
+                        symbol: mood_symbol(&c.title),
+                        on: c.selected,
+                        opens: None,
+                        // The one picked again puts all of Home back.
+                        chip: Some(json(&c.params.as_ref().filter(|_| !c.selected))),
                     })
-                    .filter(|s| !s.rows.is_empty())
                     .collect();
-                List { title: crate::tr!("settings-home").to_owned(), symbol: Some("house.fill"), loading: self.home_loading, empty: failed(), sections, ..list }
+                List { title: crate::tr!("settings-home").to_owned(), symbol: Some("house.fill"), loading: self.home_loading, empty: failed(), buttons, sections: parts(), ..list }
             }
-            Screen::Library => {
-                let playlists = self.library.as_ref().map(|l| l.playlists.as_slice()).or(self.sidebar_cache.as_deref()).unwrap_or_default();
-                let section = |title: &str, rows: Vec<Row>| Section { title: title.to_owned(), rows };
-                let mut sections = Vec::new();
-                if self.logged_in {
-                    let own = |title: &str, symbol, id: &str| Row {
-                        title: title.to_owned(),
-                        symbol: Some(symbol),
-                        opens: Some(json(&Screen::List(Target::Playlist(id.to_owned())))),
+            Screen::Explore => {
+                let mut sections = parts();
+                for g in self.explore.iter().flat_map(|e| &e.moods) {
+                    let mood = |m: &crate::ytm::Mood| Row {
+                        title: browse_label(&m.title).to_owned(),
+                        color: Some(m.color & 0xff_ffff),
+                        opens: Some(json(&Screen::Mood(m.params.clone()))),
                         ..Row::default()
                     };
-                    sections.push(section("", vec![own(crate::tr!("nav-liked-songs"), "heart.fill", LIKED_MUSIC), own(crate::tr!("nav-songs"), "music.note", LIBRARY_SONGS)]));
-                    let order = pinned_first(&self.pinned, playlists, 0..playlists.len());
-                    let own_row = |c: &&Card| !matches!(&c.target, Target::Playlist(id) if id == LIKED_MUSIC || id == LIBRARY_SONGS);
-                    sections.push(section(crate::tr!("nav-playlists"), order.into_iter().map(|i| &playlists[i]).filter(own_row).take(ROWS).map(card_row).collect()));
-                    if let Some(l) = &self.library {
-                        sections.push(section(crate::tr!("nav-albums"), l.albums.iter().take(ROWS).map(card_row).collect()));
-                        sections.push(section(crate::tr!("nav-artists"), l.artists.iter().take(ROWS).map(card_row).collect()));
-                    }
+                    sections.push(Section { title: browse_label(&g.title).to_owned(), look: Some(Look::Colors), rows: g.moods.iter().map(mood).collect(), more: None });
+                }
+                let loading = self.explore.is_none() && self.car_waits(screen);
+                List { title: crate::tr!("nav-explore").to_owned(), symbol: Some("safari.fill"), loading, empty: failed(), sections, ..list }
+            }
+            Screen::Library => {
+                let mut buttons = Vec::new();
+                let mut sections = Vec::new();
+                if self.logged_in {
+                    let own = |title: &str, symbol, id: &str| Button {
+                        title: title.to_owned(),
+                        symbol,
+                        on: false,
+                        opens: Some(json(&Screen::List(Target::Playlist(id.to_owned())))),
+                        chip: None,
+                    };
+                    buttons = vec![own(crate::tr!("nav-liked-songs"), "heart.fill", LIKED_MUSIC), own(crate::tr!("nav-songs"), "music.note", LIBRARY_SONGS)];
+                    sections.push(shelf(crate::tr!("nav-playlists"), self.car_playlists()));
+                    sections.extend(parts());
                     sections.retain(|s| !s.rows.is_empty());
                 }
-                List { title: crate::tr!("nav-library").to_owned(), symbol: Some("books.vertical.fill"), empty: crate::tr!("nav-library-sign-in").to_owned(), sections, ..list }
+                List { title: crate::tr!("nav-library").to_owned(), symbol: Some("books.vertical.fill"), empty: crate::tr!("nav-library-sign-in").to_owned(), buttons, sections, ..list }
             }
             Screen::Downloads => {
-                let kept: Vec<Row> = self
-                    .kept_playlists()
-                    .map(|k| Row { title: k.title.to_owned(), detail: k.author.to_owned(), cover: cover(k.thumbs), opens: Some(json(&Screen::Kept(k.id.to_owned()))), ..Row::default() })
-                    .collect();
                 let mut sections = Vec::new();
+                let kept = self.car_kept();
                 if !kept.is_empty() {
-                    sections.push(Section { title: crate::tr!("nav-kept-playlists").to_owned(), rows: kept });
+                    sections.push(shelf(crate::tr!("nav-kept-playlists"), kept));
                 }
                 let mut all = songs(screen, self.downloads.as_deref().unwrap_or_default(), shows);
                 if let Some(first) = all.first_mut() {
                     first.title = crate::tr!("nav-all-downloads").to_owned();
+                    let row = |name: &str, symbol, shuffle| Row {
+                        title: name.to_owned(),
+                        symbol: Some(symbol),
+                        tap: Some(json(&Tap::All { screen: screen.clone(), shuffle })),
+                        ..Row::default()
+                    };
+                    first.rows.splice(0..0, [row(crate::tr!("ui-play"), "play.fill", false), row(crate::tr!("ui-shuffle"), "shuffle", true)]);
                 }
                 sections.extend(all);
                 List { title: crate::tr!("settings-downloads").to_owned(), symbol: Some("arrow.down.circle.fill"), empty: crate::tr!("nav-no-downloads").to_owned(), sections, ..list }
+            }
+            Screen::Shelf(on, title) => {
+                let whole = |rows| vec![Section { rows, look: Some(Look::Grid), ..Section::default() }];
+                let sections = match **on {
+                    Screen::Library if title == crate::tr!("nav-playlists") => whole(self.car_playlists()),
+                    Screen::Downloads => whole(self.car_kept()),
+                    _ => self.car_parts(on).iter().find(|p| p.title == title).map(|p| vec![part_section(on, p, true, shows)]).unwrap_or_default(),
+                };
+                List { title: title.clone(), sections, ..list }
+            }
+            Screen::Mood(_) => {
+                let page = self.car_page(screen);
+                List { title: page.map(|p| p.title.clone()).unwrap_or_default(), sections: parts(), loading: page.is_none() && self.car_waits(screen), empty: failed(), ..list }
+            }
+            Screen::List(Target::Artist(_)) => {
+                let Some(p) = self.car_page(screen) else { return List { loading: self.car_waits(screen), empty: failed(), ..list } };
+                let mut sections = songs(screen, &p.songs, shows);
+                if let Some(first) = sections.first_mut() {
+                    first.title = crate::tr!("nav-top-songs").to_owned();
+                    first.rows.truncate(SHELF_SONGS + 1);
+                    first.more = p.all_songs.as_ref().map(|id| json(&Screen::List(Target::Playlist(id.clone()))));
+                }
+                sections.extend(parts());
+                List { title: p.title.clone(), top: Some(top(screen, &p.title, &p.detail, &p.thumbs)), sections, ..list }
             }
             Screen::Queue => {
                 let from = self.queue.index.unwrap_or(0);
@@ -483,7 +822,7 @@ impl App {
                     .take(UP_NEXT + 1)
                     .map(|(at, e)| song_row(&e.track, &Tap::Row { screen: Screen::Queue, at, id: e.track.id.clone() }))
                     .collect();
-                let sections = if rows.is_empty() { Vec::new() } else { vec![Section { title: String::new(), rows }] };
+                let sections = if rows.is_empty() { Vec::new() } else { vec![Section { rows, ..Section::default() }] };
                 List { title: crate::tr!("ui-queue").to_owned(), sections, ..list }
             }
             Screen::List(Target::Album(id) | Target::Playlist(id)) => {
@@ -493,9 +832,23 @@ impl App {
                     LIBRARY_SONGS => Some(crate::tr!("nav-songs")),
                     _ => None,
                 };
+                let title = own.map(str::to_owned).or(opened.map(|o| o.c.title.clone())).unwrap_or_default();
+                let mut sections = opened.map(|o| songs(screen, &o.c.tracks, shows)).unwrap_or_default();
+                // Under an album's songs, whose it is: on the phone their name opens their page.
+                if let Some(o) = opened.filter(|o| o.c.is_album && !sections.is_empty()) {
+                    let artist = |a: &crate::model::Link| {
+                        let opens = Some(json(&Screen::List(Target::Artist(a.id.clone()?))));
+                        Some(Row { title: a.name.clone(), symbol: Some("person.fill"), opens, ..Row::default() })
+                    };
+                    let rows: Vec<Row> = o.c.artists.iter().filter_map(artist).collect();
+                    if !rows.is_empty() {
+                        sections.push(Section { title: crate::tr!("nav-artists").to_owned(), rows, ..Section::default() });
+                    }
+                }
                 List {
-                    title: own.map(str::to_owned).or(opened.map(|o| o.c.title.clone())).unwrap_or_default(),
-                    sections: opened.map(|o| songs(screen, &o.c.tracks, shows)).unwrap_or_default(),
+                    top: opened.filter(|_| !sections.is_empty()).map(|o| top(screen, &title, &o.c.subtitle, &o.c.thumbs)),
+                    title,
+                    sections,
                     loading: self.lists.loading(id),
                     empty: if opened.is_some() { list.empty.clone() } else { failed() },
                     ..list
@@ -506,7 +859,8 @@ impl App {
                 let (allow_song, clean) = (self.allows_song_versions(), self.hide_explicit);
                 let Some(k) = self.kept_playlists().find(|k| k.id == id) else { return list };
                 let sections = songs(screen, k.tracks, |t| shows(t) && crate::downloads::can_play(t, allow_song, clean));
-                List { title: k.title.to_owned(), sections, empty: crate::tr!("nav-offline-track-missing").to_owned(), ..list }
+                let top = (!sections.is_empty()).then(|| top(screen, k.title, k.author, k.thumbs));
+                List { title: k.title.to_owned(), top, sections, empty: crate::tr!("nav-offline-track-missing").to_owned(), ..list }
             }
         }
     }
@@ -640,8 +994,7 @@ mod tests {
     fn rows_know_their_place_in_the_whole_list() {
         let tracks = [track("a", false), track("b", true), track("c", false)];
         let made = songs(&Screen::Downloads, &tracks, |t| !t.explicit);
-        assert_eq!(made[0].rows.len(), 2, "Play and Shuffle");
-        let taps: Vec<Tap> = made[1].rows.iter().map(|r| serde_json::from_str(r.tap.as_deref().unwrap()).unwrap()).collect();
+        let taps: Vec<Tap> = made[0].rows.iter().map(|r| serde_json::from_str(r.tap.as_deref().unwrap()).unwrap()).collect();
         assert_eq!(
             taps,
             [
@@ -661,7 +1014,29 @@ mod tests {
         assert_eq!(find(&tracks, 0, "z"), None);
     }
 
-    /// Cards open their list; an artist plays, and a song starts its radio.
+    /// A shelf shows the first of it and its title opens the rest, by a name that comes back.
+    #[test]
+    fn a_shelf_opens_whole() {
+        let tracks: Vec<Track> = (0..9).map(|i| track(&format!("s{i}"), i == 1)).collect();
+        let part = Part { title: "Quick picks", holds: Holds::Songs(&tracks) };
+        let some = part_section(&Screen::Home, &part, false, |t| !t.explicit);
+        assert_eq!(some.rows.len(), SHELF_SONGS);
+        assert_eq!(some.rows[1].song.as_deref(), Some("s2"));
+        let all: Screen = serde_json::from_str(&some.more.unwrap()).unwrap();
+        assert_eq!(all, Screen::Shelf(Box::new(Screen::Home), "Quick picks".into()));
+        assert_eq!(part_section(&Screen::Home, &part, true, |t| !t.explicit).rows.len(), 8);
+        let few = Part { title: "Quick picks", holds: Holds::Songs(&tracks[..3]) };
+        assert!(part_section(&Screen::Home, &few, false, |_| true).more.is_none(), "nothing more to show");
+    }
+
+    #[test]
+    fn a_mood_comes_back_or_clears() {
+        let sent = |params: Option<&String>| serde_json::from_str::<Event>(&format!("{{\"Chip\":{}}}", json(&params))).unwrap();
+        assert!(matches!(sent(Some(&"ggM".to_owned())), Event::Chip(Some(p)) if p == "ggM"));
+        assert!(matches!(sent(None), Event::Chip(None)));
+    }
+
+    /// Cards open their page, and a song starts its radio.
     #[test]
     fn a_card_opens_or_plays() {
         let card = |target| Card { title: "T".into(), subtitle: String::new(), thumbs: vec![], target, round: false, links: vec![], album: None };
@@ -669,7 +1044,7 @@ mod tests {
         assert!(album.tap.is_none());
         assert_eq!(serde_json::from_str::<Screen>(&album.opens.unwrap()).unwrap(), Screen::List(Target::Album("MPRE1".into())));
         let artist = card_row(&card(Target::Artist("UC1".into())));
-        assert!(artist.opens.is_none() && artist.tap.is_some());
+        assert_eq!(serde_json::from_str::<Screen>(&artist.opens.unwrap()).unwrap(), Screen::List(Target::Artist("UC1".into())));
         let song = card_row(&card(Target::Song(track("a", true))));
         assert!(song.explicit && song.opens.is_none() && song.song.as_deref() == Some("a"));
     }
