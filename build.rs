@@ -18,6 +18,7 @@ fn main() {
         for framework in ["AVFoundation", "CarPlay", "Foundation", "UIKit", "UniformTypeIdentifiers", "WebKit"] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
+        widget_side();
         // The simulator reads entitlements from the program itself, as Xcode's builds have
         // them, and shows the car's screen by this one. A real iPhone goes by the signature.
         if std::env::var("CARGO_CFG_TARGET_ABI").as_deref() == Ok("sim") {
@@ -91,6 +92,33 @@ fn lastfm_key() {
         format!("Some((&{masked:?}, &{pad:?}))")
     };
     std::fs::write(std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("lastfm_key.rs"), out).unwrap();
+}
+
+// The app's half of its widgets, in Swift (ios/widget). ios/build.sh makes the other half,
+// and tells the system about the buttons in both.
+fn widget_side() {
+    let sources = ["ios/widget/Shared.swift", "ios/widget/App.swift"];
+    for s in sources {
+        println!("cargo:rerun-if-changed={s}");
+    }
+    let sim = std::env::var("CARGO_CFG_TARGET_ABI").as_deref() == Ok("sim");
+    let (sdk, target) = if sim { ("iphonesimulator", "arm64-apple-ios17.0-simulator") } else { ("iphoneos", "arm64-apple-ios17.0") };
+    let lib = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("libaeri_widget_side.a");
+    let made = std::process::Command::new("xcrun")
+        .args(["--sdk", sdk, "swiftc", "-target", target, "-swift-version", "5", "-O", "-wmo", "-parse-as-library", "-D", "AERI_APP"])
+        .args(["-module-name", "AeriApp", "-emit-library", "-static", "-o"])
+        .arg(&lib)
+        .args(sources)
+        .status()
+        .expect("xcrun swiftc");
+    assert!(made.success(), "swiftc failed");
+    // All of it: the system finds the buttons' types by name, and nothing else refers to them.
+    println!("cargo:rustc-link-arg=-Wl,-force_load,{}", lib.display());
+    let path = |args: &[&str]| String::from_utf8(std::process::Command::new("xcrun").args(args).output().expect("xcrun").stdout).unwrap().trim().to_owned();
+    println!("cargo:rustc-link-arg=-L{}/usr/lib/swift", path(&["--sdk", sdk, "--show-sdk-path"]));
+    let swiftc = path(&["--find", "swiftc"]);
+    println!("cargo:rustc-link-arg=-L{}/../lib/swift/{sdk}", swiftc.trim_end_matches("/swiftc"));
+    println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
 }
 
 // Embed every theme (assets/themes/presets/<id>.json) as a table of id and text.

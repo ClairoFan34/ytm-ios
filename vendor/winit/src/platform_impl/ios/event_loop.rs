@@ -156,6 +156,7 @@ pub struct EventLoop<T: 'static> {
     _did_finish_launching_observer: Retained<NSObject>,
     _scene_will_connect_observer: Retained<NSObject>,
     _did_become_active_observer: Retained<NSObject>,
+    _start_observer: Retained<NSObject>,
     _will_resign_active_observer: Retained<NSObject>,
     _did_activate_scene_observer: Retained<NSObject>,
     _did_enter_background_observer: Retained<NSObject>,
@@ -217,6 +218,15 @@ impl<T: 'static> EventLoop<T> {
             &center,
             // `applicationDidBecomeActive:`
             unsafe { UIApplicationDidBecomeActiveNotification },
+            move |_| {
+                app_state::handle_nonuser_event(mtm, EventWrapper::StaticEvent(Event::Resumed));
+            },
+        );
+        // Launched in the background for a widget's button, the application never becomes active,
+        // and what waits for that has to start without it. The app posts this (ios/widget/App.swift).
+        let _start_observer = create_observer(
+            &center,
+            objc2_foundation::ns_string!("AeriStart"),
             move |_| {
                 app_state::handle_nonuser_event(mtm, EventWrapper::StaticEvent(Event::Resumed));
             },
@@ -287,6 +297,7 @@ impl<T: 'static> EventLoop<T> {
             _did_finish_launching_observer,
             _scene_will_connect_observer,
             _did_become_active_observer,
+            _start_observer,
             _will_resign_active_observer,
             _did_activate_scene_observer,
             _did_enter_background_observer,

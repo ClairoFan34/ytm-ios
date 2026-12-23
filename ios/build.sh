@@ -43,10 +43,16 @@ xcrun actool "$tmp/Assets.xcassets" --compile "$app" --platform $sdk --minimum-d
 /usr/libexec/PlistBuddy -c "Merge $tmp/icon.plist" "$app/Info.plist"
 plutil -lint "$app/Info.plist" >/dev/null
 
+ios/widget/build.sh "$app" $sdk "$id"
+
 if [ "$kind" = sim ]; then
     codesign --force --sign - "$app"
     echo "Made $app"
 else
+    # Signed by nobody, but with what it asks for: a sideloading tool reads that from here, and
+    # without it the app and its widgets would get no App Group to share.
+    sed "s/@GROUP@/group.$id/" ios/widget/groups.entitlements > "$tmp/groups.entitlements"
+    codesign --force --sign - --entitlements "$tmp/groups.entitlements" "$app"
     (cd target/ios && rm -f ytm-ios.ipa && zip -qry ytm-ios.ipa Payload)
     echo "Made target/ios/ytm-ios.ipa ($(du -h target/ios/ytm-ios.ipa | cut -f1))"
 fi

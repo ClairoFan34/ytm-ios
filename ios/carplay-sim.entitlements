@@ -6,5 +6,7 @@
 	<string>SIMULATOR0.io.github.grapedjuice.aeri.ios</string>
 	<key>com.apple.developer.carplay-audio</key>
 	<true/>
+	<key>com.apple.security.application-groups</key>
+	<array><string>group.io.github.grapedjuice.aeri.ios</string></array>
 </dict>
 </plist>

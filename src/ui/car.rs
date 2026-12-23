@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+mod widget;
+
 use super::collections::pinned_first;
 use super::lists::{LIBRARY_SONGS, LIKED_MUSIC};
 use super::queue::{QueueFill, QueueList};
@@ -87,6 +89,10 @@ enum Event {
     Shuffle,
     Repeat,
     Like,
+    /// A widget's buttons (ios/widget).
+    Toggle,
+    Next,
+    Previous,
 }
 
 #[derive(Serialize, Default)]
@@ -242,6 +248,8 @@ pub(super) struct Car {
     covers: Vec<String>,
     sent: String,
     made: Option<Instant>,
+    /// The home screen's widgets, there without a car too.
+    widget: widget::Widget,
 }
 
 fn json(v: &impl Serialize) -> String {
@@ -331,11 +339,13 @@ impl App {
     /// Every frame, drawn or not: does what the car asked for and tells it what changed.
     pub(super) fn sync_car(&mut self, ctx: &egui::Context) {
         let events = native::events(ctx);
-        let asked = !events.is_empty();
+        let did = events.len();
+        let asked = did > 0;
         for e in events {
             log::debug!("car: {e:?}");
             self.car_event(e);
         }
+        self.sync_widget(ctx, did);
         if !self.car.connected {
             return;
         }
@@ -357,7 +367,7 @@ impl App {
         match e {
             Event::Connected(on) => {
                 log::info!("CarPlay {}", if on { "connected" } else { "left" });
-                self.car = Car { connected: on, ..Car::default() };
+                self.car = Car { connected: on, widget: std::mem::take(&mut self.car.widget), ..Car::default() };
                 if on {
                     self.car_shown(&Screen::Home);
                     self.car_shown(&Screen::Explore);
@@ -382,6 +392,9 @@ impl App {
             Event::Tap(tap) => self.car_tap(tap),
             Event::Cover(uri) => self.car.covers.push(uri),
             Event::Shuffle => self.toggle_shuffle(),
+            Event::Toggle => self.toggle(),
+            Event::Next => self.next(),
+            Event::Previous => self.prev(),
             Event::Repeat => self.queue.repeat = self.queue.repeat.next(),
             Event::Like => {
                 if let Some(id) = self.playing_id().map(str::to_owned) {

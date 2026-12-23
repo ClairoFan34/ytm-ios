@@ -31,6 +31,9 @@
 			<array><string>aeri</string><string>ytm-rs</string></array>
 		</dict>
 	</array>
+	<!-- Shared with the widgets (ios/widget). Whoever signs the app may rename it. -->
+	<key>AeriAppGroup</key>
+	<string>group.@BUNDLE_ID@</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>MinimumOSVersion</key>
