@@ -48,6 +48,52 @@ pub(super) fn bar(app: &mut App, ui: &mut Ui, now: f64) {
     }
 }
 
+/// What a touch feels like.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Tap {
+    /// A button.
+    Light,
+    /// A menu held open, or a song swiped to.
+    Firm,
+}
+
+/// Taps back at the finger. The iPhone's own Settings › Sounds & Haptics turns it off.
+pub(super) fn tap(kind: Tap) {
+    log::debug!("haptics: {kind:?}");
+    #[cfg(target_os = "ios")]
+    crate::ios::haptic(kind == Tap::Firm);
+}
+
+/// At the frame's end: a light tap if a finger pressed something in it. What only swallows
+/// a tap (an empty part of Now playing) says nothing of itself, so isn't something.
+pub(super) fn tapped(ctx: &egui::Context) {
+    let lifted = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Touch { phase: egui::TouchPhase::End, .. })));
+    if lifted && ctx.output(|o| o.events.iter().any(|e| matches!(e, egui::output::OutputEvent::Clicked(_)))) {
+        tap(Tap::Light);
+    }
+}
+
+/// Now playing's AirPlay button, lit while the sound goes to a speaker or TV: opens the
+/// system's list of them. Whether a finger or the pointer is on it. Nothing on a desktop,
+/// whose list is the player bar's Play on.
+#[cfg(target_os = "ios")]
+pub(super) fn airplay_button(app: &App, ui: &mut Ui) -> bool {
+    let on = crate::media::ios::on_airplay();
+    let resp = icon_button(ui, icon::AIRPLAY, 19.0, "AirPlay", on);
+    if on {
+        icon_at(ui, resp.rect.center(), icon::AIRPLAY, 19.0, app.accent_color());
+    }
+    if resp.clicked() {
+        crate::ios::pick_route(resp.rect * ui.ctx().zoom_factor());
+    }
+    resp.contains_pointer() || resp.is_pointer_button_down_on() || resp.clicked()
+}
+
+#[cfg(not(target_os = "ios"))]
+pub(super) fn airplay_button(_: &App, _: &mut Ui) -> bool {
+    false
+}
+
 /// How long the song is and where it is, seconds; where the seek line's being dragged to.
 fn times(app: &App) -> (f32, f32) {
     let status = &app.audio.status;

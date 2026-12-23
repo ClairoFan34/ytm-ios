@@ -1608,6 +1608,9 @@ pub fn right_click_menu<'a>(resp: &Response) -> egui::Popup<'a> {
 pub fn context_popup<'a>(resp: &Response) -> egui::Popup<'a> {
     let id = egui::Popup::default_response_id(resp);
     popup_extras(&resp.ctx, id, egui::Popup::is_id_open(&resp.ctx, id));
+    if resp.long_touched() {
+        super::phone::tap(super::phone::Tap::Firm);
+    }
     egui::Popup::context_menu(resp).frame(theme::menu_frame(&resp.ctx.global_style()))
 }
 

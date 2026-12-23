@@ -1,6 +1,7 @@
 // What Aeri needs from UIKit, WebKit and AVFoundation on iOS, as plain C functions
 // (src/ios.rs, ios/rfd). The blocking ones wait on their own thread, never the main one.
 #import <AVFoundation/AVFoundation.h>
+#import <AVKit/AVKit.h>
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <WebKit/WebKit.h>
@@ -242,6 +243,62 @@ bool aeri_audio_session(void) {
 
 void aeri_keep_screen_on(bool on) {
     dispatch_async(dispatch_get_main_queue(), ^{ UIApplication.sharedApplication.idleTimerDisabled = on; });
+}
+
+// A tap felt under the finger: light for a button, firmer for a menu held open or a swipe.
+void aeri_haptic(bool firm) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        static UIImpactFeedbackGenerator *light, *medium;
+        if (!light) {
+            light = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+            medium = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+        }
+        UIImpactFeedbackGenerator *g = firm ? medium : light;
+        [g impactOccurred];
+        // Ready for the next one, which then comes without a delay.
+        [g prepare];
+    });
+}
+
+// Says in the log that the list opened: the simulator never shows one.
+@interface AeriRoutes : NSObject <AVRoutePickerViewDelegate>
+@end
+@implementation AeriRoutes
+- (void)routePickerViewWillBeginPresentingRoutes:(AVRoutePickerView *)r { NSLog(@"aeri: the AirPlay list opens"); }
+@end
+
+static UIButton *buttonIn(UIView *view) {
+    if ([view isKindOfClass:UIButton.class]) return (UIButton *)view;
+    for (UIView *v in view.subviews) {
+        UIButton *b = buttonIn(v);
+        if (b) return b;
+    }
+    return nil;
+}
+
+// The system's list of AirPlay and Bluetooth speakers. It opens only from UIKit's own
+// button, so one stands unseen behind Aeri's and is pressed for it.
+void aeri_pick_route(double x, double y, double w, double h) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        static AVRoutePickerView *routes;
+        static AeriRoutes *told;
+        UIView *view = topController().view;
+        if (!view) return;
+        if (!routes) {
+            routes = [AVRoutePickerView new];
+            routes.delegate = told = [AeriRoutes new];
+            routes.prioritizesVideoDevices = NO;
+            routes.userInteractionEnabled = NO;
+            routes.accessibilityElementsHidden = YES;
+            routes.tintColor = routes.activeTintColor = UIColor.clearColor;
+        }
+        routes.frame = CGRectMake(x, y, w, h);
+        if (routes.superview != view) [view addSubview:routes];
+        [routes layoutIfNeeded];
+        UIButton *button = buttonIn(routes);
+        if (!button) NSLog(@"aeri: the AirPlay list has no button");
+        [button sendActionsForControlEvents:UIControlEventTouchUpInside];
+    });
 }
 
 void aeri_open_url(const char *url) {

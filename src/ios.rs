@@ -8,6 +8,8 @@ unsafe extern "C" {
     fn aeri_audio_session() -> bool;
     fn aeri_keep_screen_on(on: bool);
     fn aeri_open_url(url: *const c_char);
+    fn aeri_haptic(firm: bool);
+    fn aeri_pick_route(x: f64, y: f64, w: f64, h: f64);
 }
 
 fn c(s: &str) -> CString {
@@ -55,6 +57,19 @@ pub fn audio_session() -> bool {
 pub fn keep_screen_on(on: bool) {
     // SAFETY: a plain value; the native side goes to the main thread itself.
     unsafe { aeri_keep_screen_on(on) }
+}
+
+/// A small tap under the finger.
+pub fn haptic(firm: bool) {
+    // SAFETY: a plain value; the native side goes to the main thread itself.
+    unsafe { aeri_haptic(firm) }
+}
+
+/// Shows the system's list of speakers and TVs to play on, from the button at `from` (in
+/// UIKit's points): an iPad points at it.
+pub fn pick_route(from: egui::Rect) {
+    // SAFETY: as above.
+    unsafe { aeri_pick_route(from.left().into(), from.top().into(), from.width().into(), from.height().into()) }
 }
 
 /// Opens a link, or shows a file or folder of the app's in the Files app.

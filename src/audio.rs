@@ -280,7 +280,15 @@ impl AudioStatus {
 
     /// Delay that timed lyrics still need to allow for on the published clock.
     pub fn lyric_latency(&self) -> Duration {
-        if self.cast_clock.load(Ordering::Relaxed) { Duration::ZERO } else { self.output_latency() }
+        if self.cast_clock.load(Ordering::Relaxed) {
+            return Duration::ZERO;
+        }
+        // The system's own AirPlay and Bluetooth take their time after the app's buffer.
+        #[cfg(target_os = "ios")]
+        if *self.remote.lock().unwrap() != RemoteState::Playing {
+            return self.output_latency() + crate::media::ios::output_latency().mul_f32(self.speed());
+        }
+        self.output_latency()
     }
 
     fn playback_position(&self, decoded: Duration, from: Duration) -> Duration {

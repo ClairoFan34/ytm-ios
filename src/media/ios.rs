@@ -11,6 +11,8 @@ unsafe extern "C" {
     fn aeri_watch_audio(tell: extern "C" fn(c_int));
     fn aeri_audio_activate() -> bool;
     fn aeri_background_time();
+    fn aeri_on_airplay() -> bool;
+    fn aeri_output_latency_ms() -> c_int;
 }
 
 type Tell = Box<dyn Fn(Interruption) + Send + Sync>;
@@ -55,6 +57,18 @@ pub fn take_stopped() -> bool {
 pub fn activate() {
     // SAFETY: no arguments; AVAudioSession may be used from any thread.
     unsafe { aeri_audio_activate() };
+}
+
+/// Whether the system plays the app on an AirPlay speaker or TV.
+pub fn on_airplay() -> bool {
+    // SAFETY: reads a value the native side keeps, atomically.
+    unsafe { aeri_on_airplay() }
+}
+
+/// How long after the app hands sound over the system's speakers play it.
+pub fn output_latency() -> std::time::Duration {
+    // SAFETY: as above.
+    std::time::Duration::from_millis(unsafe { aeri_output_latency_ms() }.max(0) as u64)
 }
 
 /// Asks for time to act on a button in the background.

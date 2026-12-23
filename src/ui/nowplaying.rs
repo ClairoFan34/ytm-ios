@@ -92,6 +92,9 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
             let behind = behind_panel(app, ui.ctx(), area, now);
             backdrop(app, ui, sheet, shown, now, behind);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
+            if t >= 1.0 {
+                super::cover_swipe::update(app, ctx, sheet_id);
+            }
             body(app, &mut child, now);
             // A finger swiping down it closes it, as on the bar; not one dragging the
             // lyrics, the seek line or the window. After `body`, so those drags are known.
@@ -431,6 +434,7 @@ fn classic_header(app: &mut App, ui: &mut Ui, header: Rect, heard: &crate::model
         ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 0.0));
         let menu_right = ui.cursor().right();
         options_menu(app, ui, heard, lyrics_menu, false);
+        let airplay = super::phone::airplay_button(app, ui);
         // Just the ⋯ menu until the pointer comes near it; then Lyrics, Up next and full
         // screen slide out to its left, and stay while one of them has keyboard focus.
         // Their full width and whether one has focus, from the last frame they showed.
@@ -438,7 +442,7 @@ fn classic_header(app: &mut App, ui: &mut Ui, header: Rect, heard: &crate::model
         let (full_w, focused, open) = ui.ctx().data(|d| d.get_temp::<(f32, bool, bool)>(id)).unwrap_or((220.0, false, false));
         // Around the ⋯ button and where they'll show, a little below the header too.
         let near = Rect::from_min_max(pos2(ui.cursor().right() - full_w - 48.0, header.top()), pos2(menu_right + 24.0, header.bottom() + 24.0));
-        let hovered = extras_hovered(ui.input(|i| i.pointer.hover_pos()), near, switch_at, open);
+        let hovered = extras_hovered(ui.input(|i| i.pointer.hover_pos()), near, switch_at, open) && !airplay;
         let t = theme::anim_bool(ui.ctx(), "np-header-extras", hovered || focused, 0.2);
         if t <= 0.0 {
             ui.ctx().data_mut(|d| d.insert_temp(id, (full_w, false, false)));
@@ -1377,6 +1381,13 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let center_y = col.top() + side / 2.0 + (col.height() - side - 110.0).max(0.0) * 0.35 * free;
     let art = Rect::from_center_size(pos2(col.center().x, center_y), Vec2::splat(side)).translate(shift);
     let art = Rect::from_center_size(art.center(), art.size() * opening).translate(vec2(cs.open_slide * side * (1.0 - opened), settling * window_h));
+    // A finger may have it on its way to the next song or the one before.
+    let swiped = super::cover_swipe::place(ui.ctx(), art);
+    let beside = super::cover_swipe::neighbour(app, ui.ctx(), side);
+    let art = art.translate(swiped);
+    if super::phone::on() {
+        super::cover_swipe::preload(app, ui.ctx(), px);
+    }
     if cs.open_fade {
         ui.multiply_opacity(opened.clamp(0.0, 1.0));
     }
@@ -1420,7 +1431,14 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             }
         }
         let angle = if cs.shape == Shape::Record { app.record_angle as f32 } else { 0.0 };
-        super::cover_fade::show(ui, "np", track, |ui, t| widgets::paint_disc(ui, art.center(), side / 2.0, t, angle, tint, px));
+        if let Some((other, by)) = &beside {
+            widgets::paint_disc(ui, art.center() - swiped + *by, side / 2.0, other, 0.0, tint, px);
+        }
+        if swiped == Vec2::ZERO {
+            super::cover_fade::show(ui, "np", track, |ui, t| widgets::paint_disc(ui, art.center(), side / 2.0, t, angle, tint, px));
+        } else {
+            widgets::paint_disc(ui, art.center(), side / 2.0, track, angle, tint, px);
+        }
         if cs.shape == Shape::Record && cs.record_details {
             // Vinyl: faint grooves and a spindle hole.
             let p = ui.painter();
@@ -1431,7 +1449,23 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             p.circle_filled(art.center(), side * 0.022, Color32::from_rgb(10, 10, 12));
         }
     } else {
-        super::cover_fade::show(ui, "np", track, |ui, t| if top_only { widgets::paint_cover_corners(ui, art, t, cr, px) } else { widgets::paint_song_cover_shown(ui, art, t, radius, px) });
+        let paint = |ui: &mut Ui, art: Rect, t: &crate::model::Track| if top_only { widgets::paint_cover_corners(ui, art, t, cr, px) } else { widgets::paint_song_cover_shown(ui, art, t, radius, px) };
+        if let Some((other, by)) = &beside {
+            let at = art.translate(*by - swiped);
+            if shadow_a > 0.0 {
+                widgets::soft_shadow(ui, at, radius.min(255.0), cs.shadow_blur, shadow_a.min(1.0));
+            }
+            paint(ui, at, other);
+            if brightness < 0.99 {
+                ui.painter().rect_filled(at, cr, theme::shade(1.0 - brightness));
+            }
+        }
+        // Sliding, it's the slide that brings the new one in, not a fade.
+        if swiped == Vec2::ZERO {
+            super::cover_fade::show(ui, "np", track, |ui, t| paint(ui, art, t));
+        } else {
+            paint(ui, art, track);
+        }
         // The animated cover over the still one, faded in once it's moving. Sized to the
         // cover as drawn: `px` is the biggest it may glide to, which can be twice that.
         let drawn = (side * ui.ctx().pixels_per_point()) as u32;
@@ -1463,7 +1497,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let cover = if on_art { cover.on_hover_cursor(egui::CursorIcon::PointingHand) } else { cover };
     // Full screen has no player bar: the cover is the player there, its own buttons and dimming.
     let player = app.fullscreen && art.width() >= 280.0;
-    let hover = theme::anim_bool(ui.ctx(), ("cover-playback-hover", &track.id), !player && cover.hovered() && on_art, 0.16);
+    let hover = theme::anim_bool(ui.ctx(), ("cover-playback-hover", &track.id), !player && cover.hovered() && on_art && swiped == Vec2::ZERO, 0.16);
     if hover > 0.0 {
         if round {
             ui.painter().circle_filled(art.center(), art.width() / 2.0, theme::shade(cs.hover_dim * hover));
@@ -1701,6 +1735,7 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
     // window taller than the video is wide leaves room above and below, not all below.
     let top = stage.top() + ((stage.height() - 64.0 - fit.y) / 2.0).max(0.0);
     let picture = Rect::from_center_size(pos2(stage.center().x, top + fit.y / 2.0), fit);
+    let picture = picture.translate(super::cover_swipe::place(ui.ctx(), picture));
     let look = app.look();
     let radius = egui::CornerRadius::same(look.now_playing.video_radius.unwrap_or(look.cover.radius_pct.map_or(look.cover.radius, |p| p * fit.y)).clamp(0.0, 255.0) as u8);
     match &frame {

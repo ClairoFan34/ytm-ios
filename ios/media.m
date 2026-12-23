@@ -10,7 +10,27 @@ bool aeri_audio_session(void);
 // Must match `Interruption` in src/media.rs.
 enum { AeriBegan = 0, AeriEnded = 1, AeriEndedResume = 2, AeriOutputGone = 3 };
 
+// Where the sound goes, kept up to date for the interface to read each frame: asking the
+// session each time asks another process.
+static _Atomic bool onAirPlay;
+static _Atomic int latencyMs;
+
+static void readRoute(void) {
+    AVAudioSession *s = AVAudioSession.sharedInstance;
+    bool airplay = false;
+    for (AVAudioSessionPortDescription *port in s.currentRoute.outputs)
+        if ([port.portType isEqualToString:AVAudioSessionPortAirPlay]) airplay = true;
+    onAirPlay = airplay;
+    latencyMs = (int)(s.outputLatency * 1000);
+}
+
+bool aeri_on_airplay(void) { return onAirPlay; }
+
+// How far what's heard runs behind: about two seconds on AirPlay.
+int aeri_output_latency_ms(void) { return latencyMs; }
+
 void aeri_watch_audio(void (*tell)(int)) {
+    readRoute();
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     NSOperationQueue *main = NSOperationQueue.mainQueue;
     // A call, an alarm or another app's sound.
@@ -24,6 +44,9 @@ void aeri_watch_audio(void (*tell)(int)) {
     }];
     // Headphones unplugged, or the car left.
     [center addObserverForName:AVAudioSessionRouteChangeNotification object:nil queue:main usingBlock:^(NSNotification *n) {
+        readRoute();
+        // The delay is known only once sound has started there.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ readRoute(); });
         if ([n.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue] == AVAudioSessionRouteChangeReasonOldDeviceUnavailable) tell(AeriOutputGone);
     }];
     // The system's sound started over, and forgot the session's category.

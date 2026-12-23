@@ -543,6 +543,20 @@ impl Queue {
         entry.map(|e| &e.track)
     }
 
+    /// The song `advance_past` (`next`) or `back_past` would go to, without going.
+    pub fn beside(&self, next: bool, hidden: &std::collections::HashSet<String>) -> Option<&Track> {
+        let i = self.index?;
+        let plays = |e: &&Entry| !(self.hide_explicit && e.track.explicit) && !hidden.contains(&e.track.id);
+        let entry = if next {
+            let wraps = self.repeat == Repeat::All && self.fill.is_none();
+            let from_top = if wraps { &self.entries[..i.min(self.entries.len())] } else { &[] };
+            self.entries.iter().skip(i + 1).chain(from_top).find(plays)
+        } else {
+            self.entries.iter().take(i).rev().find(plays)
+        };
+        entry.map(|e| &e.track)
+    }
+
     /// A song started: it no longer waits for a playlist's next songs.
     pub fn started(&mut self) {
         if let Some(fill) = &mut self.fill {
@@ -1006,6 +1020,26 @@ mod tests {
         }
         for list in [QueueList::History, QueueList::Uploads, QueueList::Downloads, QueueList::Offline("PL1".into())] {
             assert_eq!(list.target(), None);
+        }
+    }
+
+    #[test]
+    fn beside_is_where_next_and_back_go() {
+        let hidden = |ids: &[&str]| ids.iter().map(|i| (*i).to_owned()).collect::<std::collections::HashSet<_>>();
+        for repeat in [Repeat::Off, Repeat::All, Repeat::One] {
+            for hide in [hidden(&[]), hidden(&["b"]), hidden(&["c", "a"]), hidden(&["a", "b", "c", "d"])] {
+                for at in 0..4 {
+                    let mut q = Queue::new(repeat);
+                    q.replace(vec![track("a"), track("b"), track("c"), track("d")], at, None);
+                    for next in [true, false] {
+                        let said = q.beside(next, &hide).map(|t| t.id.clone());
+                        let from = q.index;
+                        let went = if next { q.advance_past(&hide) } else { q.back_past(&hide) };
+                        assert_eq!(said, went.then(|| q.current().unwrap().id.clone()), "{hide:?} {at} {next}");
+                        q.index = from;
+                    }
+                }
+            }
         }
     }
 

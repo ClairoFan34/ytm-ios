@@ -15,6 +15,7 @@ mod collections;
 mod colorpick;
 mod comments;
 mod cover_fade;
+mod cover_swipe;
 mod related;
 mod suggested;
 mod theme_store;
@@ -3249,6 +3250,7 @@ impl eframe::App for App {
         }
         // Whether anything took the autoscroll's nudge, and its marker over everything.
         self.autoscroll.after_frame(&ctx);
+        phone::tapped(&ctx);
         // Last, so it wins over whatever pointer a hover asked for.
         pointer_hide::after_frame(&ctx, self.fullscreen, self.autoscroll.active(), now);
         // Next frame's root starts from the pages' mode.

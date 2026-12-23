@@ -15,7 +15,7 @@ fn main() {
             .flag("-Wno-deprecated-declarations")
             .flag("-Wno-unused-parameter")
             .compile("aeri_native");
-        for framework in ["AVFoundation", "CarPlay", "Foundation", "UIKit", "UniformTypeIdentifiers", "WebKit"] {
+        for framework in ["AVFoundation", "AVKit", "CarPlay", "Foundation", "UIKit", "UniformTypeIdentifiers", "WebKit"] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
         widget_side();
