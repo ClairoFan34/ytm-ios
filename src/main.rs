@@ -14,6 +14,7 @@ mod quality;
 mod renderer;
 mod rtss;
 mod airplay;
+mod album_art;
 mod chromecast;
 mod art;
 mod audio;
@@ -312,6 +313,7 @@ fn main() -> eframe::Result {
 
             egui_extras::install_image_loaders(&ctx);
             ctx.add_bytes_loader(Arc::new(images::HttpImages::new(backend.clone())));
+            album_art::start(&backend);
 
             // Which GL driver this is, for reports of drawing problems (Windows on ARM runs
             // GL through Mesa's D3D12 layer), and for the title bar's driver workaround, which

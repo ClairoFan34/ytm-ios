@@ -776,9 +776,9 @@ pub(super) fn same_home_section(a: &str, b: &str) -> bool {
 }
 
 /// Card width for a shelf entry: 16:9 widescreen (`card_wide`) for videos when enabled,
-/// otherwise square (`card_side`).
+/// otherwise square (`card_side`), as for a video that shows its album cover.
 fn card_width(c: &Card, widescreen: bool) -> f32 {
-    if widescreen && matches!(&c.target, Target::Song(t) if t.has_video()) { card_wide() } else { card_side() }
+    if widescreen && matches!(&c.target, Target::Song(t) if t.has_video()) && crate::album_art::cover(&c.thumbs).is_none() { card_wide() } else { card_side() }
 }
 
 fn draw_card_row(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, g: Option<f64>, row: &[(usize, &Card, f32)]) {

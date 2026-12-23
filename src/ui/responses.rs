@@ -26,6 +26,7 @@ impl App {
         {
             m.set_cover(&file);
         }
+        self.sync_album_cover();
         while let Ok(r) = self.ch.resp_rx.try_recv() {
             self.on_resp(r, now);
         }

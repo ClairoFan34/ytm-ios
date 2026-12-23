@@ -913,6 +913,9 @@ pub struct App {
 
     // visuals
     art_key: Option<String>,
+    /// The cover asked for last, and how many album covers had been found then (`album_art`).
+    art_from: Option<String>,
+    album_covers: u64,
     /// `art_key`'s song got no cover: asked again next time, in case it was the network.
     art_uncovered: bool,
     art_changed: f64,
@@ -1679,6 +1682,8 @@ impl App {
             seek_wheel: seek_wheel::SeekWheel::default(),
             volume_wheel: volume_wheel::VolumeWheel::default(),
             art_key: None,
+            art_from: None,
+            album_covers: 0,
             art_uncovered: false,
             art_changed: -10.0,
             art_brightness: 0.0,

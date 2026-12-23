@@ -1,5 +1,7 @@
 //! App-side data types, parsed from YouTube Music's responses in `ytm.rs`.
 
+use std::borrow::Cow;
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Thumb {
     pub url: String,
@@ -98,10 +100,14 @@ impl Track {
     }
 }
 
-/// Smallest thumbnail at least `min_px` wide (falls back to the largest).
-pub fn pick_thumb(thumbs: &[Thumb], min_px: u32) -> Option<&Thumb> {
+/// Smallest thumbnail at least `min_px` wide (falls back to the largest). For a video, its
+/// album cover where one is known (`album_art`).
+pub fn pick_thumb(thumbs: &[Thumb], min_px: u32) -> Option<Cow<'_, Thumb>> {
+    if let Some(cover) = crate::album_art::cover(thumbs) {
+        return Some(Cow::Owned(cover));
+    }
     let square_side = |t: &&Thumb| square_crop_px(t.width, t.height).map_or(t.width, |(_, _, side)| side);
-    thumbs.iter().filter(|t| square_side(t) >= min_px).min_by_key(square_side).or_else(|| thumbs.iter().max_by_key(square_side))
+    thumbs.iter().filter(|t| square_side(t) >= min_px).min_by_key(square_side).or_else(|| thumbs.iter().max_by_key(square_side)).map(Cow::Borrowed)
 }
 
 /// The side of the square shown of a `w × h` image.
@@ -124,8 +130,8 @@ pub fn square_crop_px(w: u32, h: u32) -> Option<(u32, u32, u32)> {
     Some(((w - side) / 2, (h - side) / 2, side))
 }
 
-pub fn pick(thumbs: &[Thumb], min_px: u32) -> Option<&str> {
-    pick_thumb(thumbs, min_px).map(|t| t.url.as_str())
+pub fn pick(thumbs: &[Thumb], min_px: u32) -> Option<String> {
+    pick_thumb(thumbs, min_px).map(|t| t.into_owned().url)
 }
 
 /// A YouTube video thumbnail's largest size (1280×720), for one listed smaller. Not every
@@ -167,7 +173,7 @@ fn square_crop(opts: &str) -> bool {
 
 #[cfg(test)]
 mod sized_tests {
-    use super::{Thumb, pick_thumb, sized, sized_for, ytimg_max};
+    use super::{Thumb, pick, sized, sized_for, ytimg_max};
 
     /// The part shown, in pixels, is always 16:9 and centered, whatever the image's shape.
     #[test]
@@ -230,7 +236,7 @@ mod sized_tests {
             Thumb { url: "small-square".into(), width: 480, height: 480 },
             Thumb { url: "large-wide".into(), width: 1280, height: 720 },
         ];
-        assert_eq!(pick_thumb(&thumbs, 600).map(|t| t.url.as_str()), Some("large-wide"));
+        assert_eq!(pick(&thumbs, 600).as_deref(), Some("large-wide"));
     }
 
     #[test]

@@ -261,7 +261,7 @@ fn json(v: &impl Serialize) -> String {
 }
 
 fn cover(thumbs: &[Thumb]) -> Option<String> {
-    crate::model::pick(thumbs, 120).map(|u| crate::model::sized(u, COVER_PX))
+    crate::model::pick(thumbs, 120).map(|u| crate::model::sized(&u, COVER_PX))
 }
 
 /// Where song `id` is in `tracks`: at `at`, or else the first of it.
@@ -299,7 +299,7 @@ fn top(screen: &Screen, title: &str, detail: &str, thumbs: &[Thumb]) -> Top {
     Top {
         title: title.to_owned(),
         detail: detail.to_owned(),
-        cover: crate::model::pick(thumbs, 120).map(|u| crate::model::sized(u, TOP_PX)),
+        cover: crate::model::pick(thumbs, 120).map(|u| crate::model::sized(&u, TOP_PX)),
         play: all(false),
         shuffle: all(true),
         names: [crate::tr!("ui-play"), crate::tr!("ui-shuffle")],

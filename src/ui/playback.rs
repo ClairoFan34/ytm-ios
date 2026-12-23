@@ -354,12 +354,36 @@ impl App {
     /// Fetch the current song's art for the background and accent.
     pub(super) fn request_art(&mut self) {
         let Some(track) = self.current() else { return };
-        if self.art_key.as_deref() == Some(track.id.as_str()) && !self.art_uncovered {
+        let url = backend::art_url(track);
+        if self.art_key.as_deref() == Some(track.id.as_str()) && !self.art_uncovered && (!cfg!(target_os = "ios") || self.art_from == url) {
             return;
         }
         // Asked for without a cover too: the answer takes the song before's colours away.
-        let (key, url) = (track.id.clone(), backend::art_url(track));
+        let key = track.id.clone();
+        self.art_from.clone_from(&url);
         self.backend.request(Req::Art { key, url });
+    }
+
+    /// The album cover of the video playing was found (`album_art`): the backdrop's colours and
+    /// the Lock Screen's picture go by it too.
+    pub(super) fn sync_album_cover(&mut self) {
+        let count = crate::album_art::count();
+        if self.album_covers == count {
+            return;
+        }
+        self.album_covers = count;
+        let Some(track) = self.current() else { return };
+        let (id, url) = (track.id.clone(), backend::art_url(track));
+        if url.is_none() || url == self.art_from {
+            return;
+        }
+        self.request_art();
+        let by_url = matches!(crate::proxy::active(), crate::proxy::Setting::System);
+        match (url, &mut self.media) {
+            (Some(url), Some(m)) if by_url => m.set_cover(&url),
+            (Some(url), Some(_)) => self.fetch_media_cover(id, url),
+            _ => {}
+        }
     }
 
     pub(super) fn play_list(&mut self, tracks: Vec<Track>, start: usize) {

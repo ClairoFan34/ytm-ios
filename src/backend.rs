@@ -3456,6 +3456,16 @@ impl Backend {
         ytm::searched_song(&self.api, video, clean).await
     }
 
+    /// The album cover of the song video `id` is of: its own when it's a song after all, the one
+    /// of YouTube's own pair (Premium), or of a sure signed-out search match. `None`: there's none.
+    pub async fn find_album_cover(&self, id: &str) -> anyhow::Result<Option<model::Thumb>> {
+        let premium = match self.api.account() {
+            Some(session) => self.is_premium(&session).await,
+            None => false,
+        };
+        ytm::album_cover(&self.api, id, premium).await
+    }
+
     /// A song's music video: YouTube's own pair (Premium), or a sure signed-out search
     /// match, which doesn't know how the two line up.
     async fn music_video(&self, song: &Track) -> anyhow::Result<Option<ytm::MusicVideo>> {
@@ -3744,7 +3754,15 @@ impl Backend {
 
     /// A song as its download keeps it, and its cover to go in the file.
     async fn as_saved(&self, t: &Track) -> (Track, Option<Vec<u8>>) {
-        let cover = match model::pick(&t.thumbs, 120).map(|u| sized(u, 1200)) {
+        // A video's album cover, if it isn't known yet: the file keeps the one it gets now.
+        #[cfg(target_os = "ios")]
+        let found = match crate::album_art::video_of(t.thumbs.first().map_or("", |c| &c.url)).filter(|_| crate::album_art::cover(&t.thumbs).is_none()) {
+            Some(id) => tokio::time::timeout(PREFETCH_SONG_WAIT, self.find_album_cover(id)).await.ok().and_then(Result::ok).flatten().map(|c| c.url),
+            None => None,
+        };
+        #[cfg(not(target_os = "ios"))]
+        let found = None;
+        let cover = match found.or_else(|| model::pick(&t.thumbs, 120)).map(|u| sized(&u, 1200)) {
             Some(url) => async { self.http().get(url).send().await?.error_for_status()?.bytes().await }.await.ok().map(|b| b.to_vec()),
             None => None,
         };
@@ -5665,7 +5683,7 @@ fn saved_playlist_visible(card: &Card) -> bool {
 /// one with that very name (a channel's songs can name an id search doesn't list).
 fn artist_pic(found: &[Card], id: &str, name: &str) -> Option<crate::discord::Badge> {
     let hit = found.iter().find(|c| matches!(&c.target, Target::Artist(a) if a == id)).or_else(|| found.iter().find(|c| c.title.eq_ignore_ascii_case(name)))?;
-    let url = sized(model::pick(&hit.thumbs, 120)?, 160);
+    let url = sized(&model::pick(&hit.thumbs, 120)?, 160);
     Some(crate::discord::Badge { name: hit.title.clone(), url })
 }
 
@@ -5691,7 +5709,7 @@ fn unreachable(e: &anyhow::Error) -> bool {
 }
 
 pub fn art_url(t: &Track) -> Option<String> {
-    model::pick(&t.thumbs, 120).map(|u| sized(u, 544))
+    model::pick(&t.thumbs, 120).map(|u| sized(&u, 544))
 }
 
 /// A downloaded song's saved lyrics are as good as a fresh look's: saved within the time

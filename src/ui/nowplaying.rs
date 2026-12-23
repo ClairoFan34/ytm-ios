@@ -316,7 +316,7 @@ fn paint_fullbleed(ui: &Ui, area: Rect, song: &crate::model::Track, tint: Color3
     let want = (area.width() * ui.ctx().pixels_per_point()) as u32;
     let px = [360u32, 544, 720, 960, 1200].into_iter().find(|&s| s >= want).unwrap_or(1200);
     let thumb = crate::model::pick_thumb(&song.thumbs, px);
-    let url = thumb.map(|t| crate::model::sized(&t.url, px));
+    let url = thumb.as_deref().map(|t| crate::model::sized(&t.url, px));
     let (texture, uv) = if let Some(file) = widgets::file_cover_for(ui, song, url.as_deref(), px) {
         file
     } else {

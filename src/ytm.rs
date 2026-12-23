@@ -618,13 +618,57 @@ fn counterparts<'a>(v: &'a Value, video_id: &str) -> impl Iterator<Item = &'a Va
 /// land in the account's search history). Only a sure match counts: [`same_song`], and with
 /// `clean` only one that isn't explicit (an album's clean edit is often among the hits).
 pub async fn searched_song(api: &Api, video: &Track, clean: bool) -> anyhow::Result<Option<Track>> {
+    Ok(song_hits(api, video).await?.into_iter().find(|h| same_song(video, h) && !(clean && h.explicit)))
+}
+
+/// The first few songs a signed-out search finds for a music video.
+async fn song_hits(api: &Api, video: &Track) -> anyhow::Result<Vec<Track>> {
     let title = without_artist(&song_title(&video.title), video);
-    let query = match video.artists.first() {
-        Some(a) => format!("{title} {}", a.name),
-        None => return Ok(None),
-    };
-    let hits = search_songs_in_english(api, &query, false).await?;
-    Ok(hits.into_iter().take(5).find(|h| same_song(video, h) && !(clean && h.explicit)))
+    let Some(artist) = video.artists.first() else { return Ok(Vec::new()) };
+    let mut hits = search_songs_in_english(api, &format!("{title} {}", artist.name), false).await?;
+    hits.truncate(5);
+    Ok(hits)
+}
+
+/// The cover of a video's song, by the same search: of one whose length fits too, if there is.
+async fn searched_cover(api: &Api, video: &Track) -> anyhow::Result<Option<Thumb>> {
+    let hits = song_hits(api, video).await?;
+    let song = hits.iter().find(|h| same_song(video, h)).or_else(|| hits.iter().find(|h| same_recording(video, h)));
+    Ok(song.and_then(square_cover))
+}
+
+/// The album cover to show for a video (`Backend::find_album_cover`). `paired`: ask as the
+/// account, which gets the video's song with it.
+pub async fn album_cover(api: &Api, video_id: &str, paired: bool) -> anyhow::Result<Option<Thumb>> {
+    let v = api.call("next", song_body(video_id), paired).await?;
+    let Some(video) = panel_page(song_panel(&v)).0.into_iter().map(|(t, _)| t).find(|t| t.id == video_id) else { return Ok(None) };
+    if let Some(cover) = square_cover(&video).or_else(|| square_cover(&parse_paired_song(&v, video_id)?)) {
+        return Ok(Some(cover));
+    }
+    if let Some(cover) = searched_cover(api, &video).await? {
+        return Ok(Some(cover));
+    }
+    // Someone else's upload: the artist is in its title, not its channel.
+    match named_in_title(&video) {
+        Some(named) => searched_cover(api, &named).await,
+        None => Ok(None),
+    }
+}
+
+/// A song's largest cover, unless what it has is a video's thumbnail.
+fn square_cover(t: &Track) -> Option<Thumb> {
+    t.thumbs.iter().filter(|c| c.width == c.height && crate::album_art::video_of(&c.url).is_none()).max_by_key(|c| c.width).cloned()
+}
+
+/// An upload titled "Artist - Song", credited to that artist rather than its channel.
+/// `None` for an official video, whose credit is right, and one that names nobody else.
+fn named_in_title(video: &Track) -> Option<Track> {
+    let (artist, title) = video.title.split_once(" - ").filter(|_| !video.music_video)?;
+    let (artist, title) = (artist.trim(), title.trim());
+    if artist.is_empty() || title.is_empty() || video.artists.iter().any(|a| words(&a.name) == words(artist)) {
+        return None;
+    }
+    Some(Track { title: title.to_owned(), artists: vec![Link { name: artist.to_owned(), id: None }], ..video.clone() })
 }
 
 /// The song Shazam heard (its title, and its artists in one line), by a signed-out search in
@@ -673,12 +717,18 @@ fn sure_video(song: &Track, hits: Vec<Track>) -> Option<Track> {
 /// and a length that fits. A video can run longer (an intro, a skit), and often shorter:
 /// many are cut down from the song.
 fn same_song(video: &Track, hit: &Track) -> bool {
-    let title = without_artist(&song_title(&video.title), video);
-    let base = base_title(&title);
     let fits = match (video.duration, hit.duration) {
         (Some(v), Some(s)) => s + 30.max(v / 5) >= v && s <= v * 2,
         _ => false,
     };
+    fits && same_recording(video, hit)
+}
+
+/// [`same_song`] whatever the lengths: enough for its cover, which a long skit in the video
+/// doesn't change.
+fn same_recording(video: &Track, hit: &Track) -> bool {
+    let title = without_artist(&song_title(&video.title), video);
+    let base = base_title(&title);
     !hit.music_video
         && !base.is_empty()
         && base == base_title(&hit.title)
@@ -687,7 +737,6 @@ fn same_song(video: &Track, hit: &Track) -> bool {
         && qualifiers_agree(&title, &hit.title)
         && !video.artists.is_empty()
         && video.artists.iter().all(|a| hit.artists.iter().any(|b| same_artist(a, b)))
-        && fits
 }
 
 /// Bracketed parts on one title only must be ones that don't change the recording: a
@@ -4732,6 +4781,46 @@ mod tests {
             if let Some(guest) = guest {
                 assert!(track.artists.iter().any(|entry| entry.name == guest), "{title}: {:?}", track.artists);
             }
+        }
+    }
+
+    #[test]
+    fn a_video_thumbnail_is_no_album_cover() {
+        let thumb = |url: &str, width, height| Thumb { url: url.into(), width, height };
+        let song = |thumbs| Track { thumbs, ..Track::default() };
+        let covers = vec![thumb("https://yt3.googleusercontent.com/a=w60-h60", 60, 60), thumb("https://yt3.googleusercontent.com/a=w544-h544", 544, 544)];
+        assert_eq!(square_cover(&song(covers)).map(|c| c.width), Some(544));
+        assert_eq!(square_cover(&song(vec![thumb("https://i.ytimg.com/vi/a/hq720.jpg", 800, 450), thumb("https://i.ytimg.com/vi/a/sq.jpg", 400, 400)])), None);
+        assert_eq!(square_cover(&song(vec![])), None);
+    }
+
+    #[test]
+    fn a_longer_video_has_the_song_cover_but_not_its_place() {
+        let song = |duration, music_video| Track { title: "Godzilla (feat. Juice WRLD)".into(), artists: vec![Link { name: "Eminem".into(), id: None }], duration: Some(duration), music_video, ..Track::default() };
+        let (video, hit) = (song(267, true), song(211, false));
+        assert!(same_recording(&video, &hit) && !same_song(&video, &hit));
+        assert!(!same_recording(&video, &Track { title: "Godzilla (Live)".into(), ..hit }));
+    }
+
+    #[test]
+    fn an_upload_is_by_the_artist_in_its_title() {
+        let video = |title: &str, by: &str, music_video| Track { title: title.into(), artists: vec![Link { name: by.into(), id: None }], music_video, ..Track::default() };
+        let named = named_in_title(&video("Radiohead - Creep (Lyrics)", "7clouds", false)).unwrap();
+        assert_eq!((named.artist_line().as_str(), named.title.as_str()), ("Radiohead", "Creep (Lyrics)"));
+        assert!(named_in_title(&video("Radiohead - Creep", "Radiohead", false)).is_none(), "asked for already");
+        assert!(named_in_title(&video("Radiohead - Creep", "7clouds", true)).is_none());
+        assert!(named_in_title(&video("Creep", "7clouds", false)).is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "queries public YouTube Music metadata"]
+    async fn album_covers_live() {
+        let api = Api::new(&std::env::temp_dir().join("ytm-rs-album-cover-test"));
+        // Official videos (the last much longer than its song), a song listed as itself, and a video that's no song.
+        for (id, has) in [("dQw4w9WgXcQ", true), ("fJ9rUzIMcZQ", true), ("kJQP7kiw5Fk", true), ("r_0JjYUe5jo", true), ("lYBUbBu4W08", true), ("jNQXAC9IVRw", false)] {
+            let cover = album_cover(&api, id, false).await.unwrap();
+            println!("{id}: {cover:?}");
+            assert_eq!(cover.is_some(), has, "{id}");
         }
     }
 

@@ -1128,7 +1128,7 @@ fn cover_px_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32,
         // The loaded texture's actual dimensions, so Google hosts never stretch.
         zoom_uv(if wide { wide_uv(size) } else { square_uv(size) })
     });
-    if wants_bigger(px, t, wide)
+    if wants_bigger(px, &t, wide)
         && let Some(big) = crate::model::ytimg_max(&t.url)
     {
         let full = Thumb { url: String::new(), width: 1280, height: 720 };
