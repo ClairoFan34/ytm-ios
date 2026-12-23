@@ -394,7 +394,13 @@ impl App {
             Event::Shuffle => self.toggle_shuffle(),
             Event::Toggle => self.toggle(),
             Event::Next => self.next(),
-            Event::Previous => self.prev(),
+            Event::Previous => {
+                self.prev();
+                // After a start by the button, last session's song waits for Play: this one plays too.
+                if self.resume_at.is_some() {
+                    self.toggle();
+                }
+            }
             Event::Repeat => self.queue.repeat = self.queue.repeat.next(),
             Event::Like => {
                 if let Some(id) = self.playing_id().map(str::to_owned) {
