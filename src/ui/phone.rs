@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use egui::{Align2, Rect, Sense, Ui, Vec2, pos2, vec2};
 
 use super::widgets::{self, icon_at, icon_button, named};
-use super::{Action, App, LibTab, Page, Repeat, fmt_time};
+use super::{Action, App, LibTab, NpTab, Page, Repeat, fmt_time};
 use crate::theme::{self, icon};
 
 /// Narrower than any window the desktop allows (`MIN_SIZE`).
@@ -226,7 +226,7 @@ fn transport(app: &mut App, ui: &mut Ui, full: Rect, now: f64) {
     // Seven across, whatever the phone's width.
     let step = ((full.width() - 60.0) / 6.0).min(62.0);
     let accent = app.accent_color();
-    let mut button = |ui: &mut Ui, at: f32, glyph: char, name: &str, on: bool, size: f32| {
+    let button = |ui: &mut Ui, at: f32, glyph: char, name: &str, on: bool, size: f32| {
         let r = Rect::from_center_size(pos2(cx + at * step, cy), Vec2::splat(size + 16.0));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
         let clicked = icon_button(&mut child, glyph, size, name, on).clicked();
@@ -241,15 +241,24 @@ fn transport(app: &mut App, ui: &mut Ui, full: Rect, now: f64) {
         Repeat::One => (icon::REPEAT_1, true),
     };
     let (shuffled, queue) = (app.queue.shuffled(), app.queue_shown());
-    let close = button(ui, -3.0, icon::CHEVRON_DOWN, crate::tr!("ui-close-now-playing"), false, 21.0);
+    // The cover or the lyrics, each over the whole screen. Closing is the header's arrow,
+    // or a swipe down. Dimmed and dead with no lyrics to swap to: the cover stays.
+    let lyrics_off = app.no_lyrics() || app.shown_video().is_some();
+    let lyrics_on = app.np_tab == NpTab::Lyrics && !lyrics_off;
+    let lyrics = ui.scope(|ui| {
+        if lyrics_off {
+            ui.disable();
+        }
+        button(ui, -3.0, icon::MIC_VOCAL, crate::tr!("settings-lyrics"), lyrics_on, 21.0)
+    }).inner;
     let shuffle = button(ui, -2.0, icon::SHUFFLE, crate::tr!("ui-shuffle"), shuffled, 20.0);
     let prev = button(ui, -1.0, icon::SKIP_BACK, crate::tr!("ui-previous"), false, 25.0);
     let next = button(ui, 1.0, icon::SKIP_FORWARD, crate::tr!("ui-next"), false, 25.0);
     let again = button(ui, 2.0, repeat, crate::tr!("ui-repeat"), repeats, 20.0);
     let list = button(ui, 3.0, icon::LIST_MUSIC, crate::tr!("ui-queue"), queue, 21.0);
     play_button(app, ui, pos2(cx, cy), 27.0, true, now);
-    if close {
-        app.actions.push(Action::OpenNowPlaying(false));
+    if lyrics {
+        app.toggle_lyrics();
     }
     if shuffle {
         app.toggle_shuffle();

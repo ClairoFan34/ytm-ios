@@ -3222,7 +3222,10 @@ impl eframe::App for App {
         if np > 0.001 {
             theme::set_mode(&ctx, false);
             nowplaying::overlay(self, &ctx, now);
-        } else if self.cover_clip.is_some() || self.video.is_some() {
+        } else {
+            nowplaying::closed(self, &ctx);
+        }
+        if np <= 0.001 && (self.cover_clip.is_some() || self.video.is_some()) {
             // Now playing's closed, and its own cleanup only runs while it's drawn.
             self.drop_cover_clip(now);
             self.video = None;

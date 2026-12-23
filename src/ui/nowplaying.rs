@@ -656,6 +656,25 @@ struct PanelState {
     want: bool,
 }
 
+/// While it's closed: a phone's next opens on the cover, not on the lyrics it was left on.
+pub(super) fn closed(app: &mut App, ctx: &egui::Context) {
+    if !super::phone::on() || app.np_open {
+        return;
+    }
+    if app.np_tab == NpTab::Lyrics {
+        app.np_tab = NpTab::Art;
+    }
+    if app.np_tab == NpTab::Art {
+        // At its end already, or the lyrics would be seen leaving as it opens.
+        ctx.animate_bool_with_time(panel_anim_id(), false, 0.0);
+    }
+}
+
+/// How far the side panel has slid in.
+fn panel_anim_id() -> egui::Id {
+    egui::Id::unique("np-panel")
+}
+
 /// The side panel (lyrics / up next / comments) slides in and out when toggled or when
 /// switching between songs with and without lyrics. Called again in the same pass it gives
 /// the same answer.
@@ -709,7 +728,7 @@ fn panel_motion(app: &App, ctx: &egui::Context, track_id: &str, no_lyrics: bool,
             next
         }
     };
-    let p = ctx.animate_bool_with_time(egui::Id::unique("np-panel"), state.want, 0.6 * theme::speed());
+    let p = ctx.animate_bool_with_time(panel_anim_id(), state.want, 0.6 * theme::speed());
     if p > 0.0 && p < 1.0 {
         // Every frame while sliding, not the now-playing view's usual 30 fps.
         ctx.request_repaint();
@@ -763,7 +782,10 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     let narrow = !portrait && !wide;
     let corner = wide && layout == Layout::Corner;
     let fs_corner = wide && app.fullscreen && cs.fullscreen.is_some_and(|f| f.corner_layout);
-    let lyrics_only = narrow || corner || fs_corner || layout == Layout::LyricsOnly;
+    // A phone has no room for both: the cover or the panel fills the screen, one at a time,
+    // and the bar's lyrics button swaps them (`phone::transport`).
+    let one_at_a_time = portrait && super::phone::on();
+    let lyrics_only = narrow || corner || fs_corner || one_at_a_time || layout == Layout::LyricsOnly;
     // reCover: the backdrop cover sits on the left, so the lyrics take the right side.
     let beside_cover = wide && layout == Layout::LyricsOnly && look.background.fullbleed(app.fullscreen);
     let centered = portrait || (lyrics_only && !beside_cover);
@@ -1013,10 +1035,7 @@ fn portrait_panel(look: &crate::preset::Preset, content: Rect, fullscreen: bool)
     let top_pad = (content.height() * 0.03).clamp(16.0, 48.0);
     // Up to about half the height, but the panel under it keeps 600 points at least: a few
     // lines even in a theme with large lyrics, in a window only just tall enough to stack.
-    // A phone hasn't that much: two or three lines there, for a cover worth looking at.
-    // Fewer on a short one, whose cover would be a stamp otherwise.
-    let lines = if super::phone::on() { (content.height() * 0.38).min(260.0) } else { 600.0 };
-    let column = (content.height() * if super::phone::on() { 0.62 } else { 0.48 }).min(content.height() - lines);
+    let column = (content.height() * 0.48).min(content.height() - 600.0);
     let max_h = (column - top_pad - above - below - 16.0).max(100.0);
     let cs = &look.cover;
     // The theme's limit, but not its steps by window width: here the cover has the whole width.
@@ -1059,6 +1078,8 @@ fn art_side(cs: &crate::preset::CoverStyle, col: Rect, fullscreen: bool, window_
         // As much of the window's height as the theme asks: it may run past the column's
         // top and bottom, but not its sides, or a tall window puts it under the lyrics.
         Some(vh) => ((col.height() + 76.0) * vh).min(col.width()),
+        // On a phone it's all there is over the bar: as wide as there's room for.
+        None if super::phone::on() => col.width().min(col.height() - 110.0).max(160.0),
         None => (col.width() * 0.82 * cs.size.clamp(0.5, 1.35)).min(col.height() - 110.0).max(160.0),
     };
     let side = match width_frac {
