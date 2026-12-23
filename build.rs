@@ -29,6 +29,12 @@ fn main() {
             if made.is_ok_and(|s| s.success()) {
                 println!("cargo:rustc-link-arg=-Wl,-sectcreate,__TEXT,__ents_der,{}", der.display());
             }
+        } else {
+            // The @available checks in ios/carplay.m call into clang's runtime, which rustc
+            // leaves out when it links for a real iPhone.
+            let clang = std::process::Command::new("xcrun").args(["--sdk", "iphoneos", "clang", "--print-resource-dir"]).output().expect("xcrun clang");
+            let dir = String::from_utf8(clang.stdout).expect("clang's resource folder");
+            println!("cargo:rustc-link-arg={}/lib/darwin/libclang_rt.ios.a", dir.trim());
         }
     }
     // Recognize song's Core Audio tap is macOS 14.2 on: weakly, so the app still starts on
