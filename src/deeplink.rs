@@ -6,7 +6,9 @@
 //! Clicking a link launches a new process with the URL as its argument. If another
 //! instance is already running, the new one hands the link over a named pipe (a Unix
 //! socket on Linux) and exits; the running instance queues it here and wakes the UI,
-//! which drains the queue with `take()` (the same pattern as `tray.rs`).
+//! which drains the queue with `take()` (the same pattern as `tray.rs`). On an iPhone the
+//! system hands links to the running app (`aeri_opened_link`), also from the share sheet
+//! (ios/share).
 
 use std::sync::Mutex;
 
@@ -30,6 +32,8 @@ static PENDING: Mutex<Vec<Link>> = Mutex::new(Vec::new());
 const MAX_MSG: usize = 2048;
 /// A plain later launch asked for the window (see `forward_show`).
 static SHOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// See `take_unknown`.
+static UNKNOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// What a plain later launch sends instead of a code.
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 const SHOW_MSG: &str = "show";
@@ -107,6 +111,17 @@ fn received(msg: &str) -> Option<Link> {
     normalize(msg).map(Link::Jam).or_else(|| crate::link::parse(msg))
 }
 
+/// What a link the system opened the app with leads to: one of those above, or, from the share
+/// sheet, whatever link is in `aeri://open?link=TEXT`.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+fn opened(link: &str) -> Option<Link> {
+    let shared = url::Url::parse(link).ok().filter(|u| own_scheme(u.scheme()) && u.host_str() == Some("open"));
+    match shared {
+        Some(u) => u.query_pairs().find(|(k, _)| k == "link").and_then(|(_, text)| crate::link::parse(&text)),
+        None => crate::link::parse(link),
+    }
+}
+
 /// Queue a link for the UI (e.g. from the launch arguments).
 pub fn push(link: Link) {
     PENDING.lock().unwrap().push(link);
@@ -115,6 +130,11 @@ pub fn push(link: Link) {
 /// Links received since the last call, oldest first.
 pub fn take() -> Vec<Link> {
     std::mem::take(&mut *PENDING.lock().unwrap())
+}
+
+/// Whether something was shared to the app since the last call that it has no page for.
+pub fn take_unknown() -> bool {
+    UNKNOWN.swap(false, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Whether a later launch asked for the window since the last call.
@@ -188,7 +208,43 @@ pub fn forward_to_running(_code: &str) -> bool {
     false
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "ios")]
+pub use ios::listen;
+
+#[cfg(target_os = "ios")]
+mod ios {
+    use std::ffi::{CStr, c_char};
+    use std::sync::OnceLock;
+    use std::sync::atomic::Ordering;
+
+    static WAKE: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+    pub fn listen(wake: impl Fn() + Send + Sync + 'static) {
+        let _ = WAKE.set(Box::new(wake));
+    }
+
+    /// From ios/native.m, on the main thread; before `listen` when a link launched the app.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn aeri_opened_link(url: *const c_char) {
+        // SAFETY: a zero-ended string that outlives the call.
+        let url = unsafe { CStr::from_ptr(url) }.to_string_lossy();
+        match super::opened(&url) {
+            Some(link) => {
+                log::info!("opened with a link: {link:?}");
+                super::push(link);
+            }
+            None => {
+                log::warn!("opened with a link to nothing the app knows");
+                super::UNKNOWN.store(true, Ordering::Relaxed);
+            }
+        }
+        if let Some(wake) = WAKE.get() {
+            wake();
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "ios")))]
 pub fn listen(_wake: impl Fn() + Send + 'static) {}
 
 #[cfg(not(windows))]
@@ -573,6 +629,20 @@ mod tests {
         assert_eq!(received("https://themes.example/theme/midnight-drive"), Some(Link::Theme("midnight-drive".into())));
         for other in ["", SHOW_MSG, "--autostart", "https://example.com/watch?v=dQw4w9WgXcQ", "ytm-rs://theme/..", "ytm-rs://room/ABC234"] {
             assert_eq!(received(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn links_the_system_opens() {
+        let song = Some(Link::Song { id: "dQw4w9WgXcQ".into(), list: Some("PL0123456789".into()), start: Some(90) });
+        // Encoded as ios/share does it: all but letters and digits.
+        assert_eq!(opened("aeri://open?link=https%3A%2F%2Fmusic%2Eyoutube%2Ecom%2Fwatch%3Fv%3DdQw4w9WgXcQ%26list%3DPL0123456789%26t%3D90%26si%3Dx"), song);
+        // A message with a link in it.
+        assert_eq!(opened("ytm-rs://open?link=so%20good%21%0Ahttps%3A%2F%2Fyoutu%2Ebe%2FdQw4w9WgXcQ%3Ft%3D90%26list%3DPL0123456789"), song);
+        assert_eq!(opened("aeri://jam/ABC234"), Some(Link::Jam("ABC234".into())));
+        assert_eq!(opened("aeri://theme/midnight-drive"), Some(Link::Theme("midnight-drive".into())));
+        for other in ["aeri://open", "aeri://open?link=", "aeri://open?link=hello", "aeri://open?link=https%3A%2F%2Fexample.com%2Fwatch%3Fv%3DdQw4w9WgXcQ", "aeri://show", "aeri://open?link=aeri%3A%2F%2Fopen%3Flink%3Dyoutu.be%2FdQw4w9WgXcQ"] {
+            assert_eq!(opened(other), None, "{other}");
         }
     }
 

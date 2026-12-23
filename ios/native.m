@@ -256,5 +256,15 @@ void aeri_open_url(const char *url) {
 @interface AeriSceneDelegate : UIResponder <UIWindowSceneDelegate>
 @end
 
+// src/deeplink.rs
+void aeri_opened_link(const char *url);
+
+static void opened(NSSet<UIOpenURLContext *> *links) {
+    for (UIOpenURLContext *c in links) if (!c.URL.isFileURL) aeri_opened_link(c.URL.absoluteString.UTF8String);
+}
+
 @implementation AeriSceneDelegate
+// Opened by a link: launched for it, or running already.
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options { opened(options.URLContexts); }
+- (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)links { opened(links); }
 @end

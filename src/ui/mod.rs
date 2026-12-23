@@ -2625,6 +2625,9 @@ impl eframe::App for App {
             self.start_hidden = None;
             self.bring_back(ctx, wayland);
         }
+        if crate::deeplink::take_unknown() {
+            self.toast(crate::tr!("link-not-found"));
+        }
         for link in crate::deeplink::take() {
             // Opened with a link (a song, a playlist, a Jam invite): that's what's wanted,
             // not last session's song, even while the link is still being looked up.

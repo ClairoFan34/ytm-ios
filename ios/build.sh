@@ -29,6 +29,7 @@ rm -rf "$app"
 mkdir -p "$app"
 cp "target/ios/$target/$profile/ytm-rs" "$app/ytm-rs"
 sed -e "s/@VERSION@/$version/g" -e "s/@BUNDLE_ID@/$id/g" -e "s/@PLATFORM@/$platform/g" ios/Info.plist > "$app/Info.plist"
+ios/share/build.sh "$app" $sdk "$id"
 
 # The app icon: iOS wants 1024 px with no transparency, and rounds the corners itself.
 tmp=$(mktemp -d)
