@@ -1,7 +1,7 @@
 #!/bin/sh
-# Build Aeri for iOS:
+# Build the iPhone app, ytm-ios:
 #   ios/build.sh sim            Aeri.app for the simulator (debug), in target/ios/app-sim
-#   ios/build.sh ipa            an unsigned Aeri.ipa to sideload, in target/ios
+#   ios/build.sh ipa            an unsigned ytm-ios.ipa to sideload, in target/ios
 # A sideloading tool (AltStore, SideStore, Sideloadly) signs the .ipa with your Apple ID.
 # AERI_BUNDLE_ID sets another bundle identifier.
 set -e
@@ -47,6 +47,6 @@ if [ "$kind" = sim ]; then
     codesign --force --sign - "$app"
     echo "Made $app"
 else
-    (cd target/ios && rm -f Aeri.ipa && zip -qry Aeri.ipa Payload)
-    echo "Made target/ios/Aeri.ipa ($(du -h target/ios/Aeri.ipa | cut -f1))"
+    (cd target/ios && rm -f ytm-ios.ipa && zip -qry ytm-ios.ipa Payload)
+    echo "Made target/ios/ytm-ios.ipa ($(du -h target/ios/ytm-ios.ipa | cut -f1))"
 fi

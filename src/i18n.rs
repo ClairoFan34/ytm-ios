@@ -20,6 +20,9 @@ use fluent_templates::fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 /// Every language's files, as written (see build.rs).
 static FILES: &[(&str, &[&str])] = include!(concat!(env!("OUT_DIR"), "/locales.rs"));
 
+/// The app's name, as the interface shows it. The iPhone app has its own.
+pub const APP: &str = if cfg!(target_os = "ios") { "ytm-ios" } else { "Aeri" };
+
 /// `lang`'s messages, read the first time they're asked for. A run reads only its own
 /// language and English: each language read keeps over a megabyte.
 fn bundle(lang: &str) -> Option<&'static FluentBundle<FluentResource>> {
@@ -44,11 +47,20 @@ fn bundle(lang: &str) -> Option<&'static FluentBundle<FluentResource>> {
         }
         for src in FILES[i].1 {
             // A test checks every file reads cleanly; a mistake still keeps the messages around it.
-            let resource = FluentResource::try_new((*src).to_owned()).unwrap_or_else(|(resource, _)| resource);
+            let resource = FluentResource::try_new(own_name(src, APP)).unwrap_or_else(|(resource, _)| resource);
             let _ = bundle.add_resource(resource);
         }
         bundle
     }))
+}
+
+/// A file's text with `app` for Aeri's name. A jam's introduction keeps it: the friends
+/// it talks about may well be on Aeri.
+fn own_name(src: &str, app: &str) -> String {
+    if app == "Aeri" {
+        return src.to_owned();
+    }
+    src.split_inclusive('\n').map(|l| if l.starts_with("jam-intro") { l.to_owned() } else { l.replace("Aeri", app) }).collect()
 }
 
 /// The message `id` in `lang`, else in English.
@@ -559,6 +571,13 @@ mod tests {
         // Italian has no short word for thousands: they're written in full.
         assert_eq!(count_in("it-IT", 12_345), "12.345");
         assert_eq!(count_in("it-IT", 1_500_000), "1,5 Mln");
+    }
+
+    #[test]
+    fn the_iphone_app_goes_by_its_own_name() {
+        let src = "a = Show Aeri\njam-intro = On their own Aeri\nb = { $aeri } in Aeri\n";
+        assert_eq!(own_name(src, "ytm-ios"), "a = Show ytm-ios\njam-intro = On their own Aeri\nb = { $aeri } in ytm-ios\n");
+        assert_eq!(own_name(src, "Aeri"), src);
     }
 
     #[test]

@@ -675,17 +675,17 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             ui.multiply_opacity(a);
         }
         let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
-        // Aeri's own mark, whichever app icon is picked; on whole pixels, so it stays sharp.
+        // Aeri's own mark, whichever app icon is picked (the iPhone app has the YT Music one); on whole pixels, so it stays sharp.
         let ppp = ui.ctx().pixels_per_point();
         let mark = Rect::from_min_size(r.min.round_to_pixels(ppp), r.size().round_to_pixels(ppp));
-        super::pages::icon_at(ui, crate::appicon::get(crate::appicon::CLASSIC), mark);
+        super::pages::icon_at(ui, crate::appicon::get(if cfg!(target_os = "ios") { "official" } else { crate::appicon::CLASSIC }), mark);
         if cfg!(target_os = "macos") {
             ui.multiply_opacity(a);
         }
         ui.add_space(8.0);
         let logo = app.look().app.top_bar.clone();
         let text_r = if logo.logo_text.is_empty() {
-            ui.label(egui::RichText::new("Aeri").font(theme::bold(22.0)).color(theme::text())).rect
+            ui.label(egui::RichText::new(crate::i18n::APP).font(theme::bold(22.0)).color(theme::text())).rect
         } else {
             logo_name(ui, &logo, app.accent_color())
         };

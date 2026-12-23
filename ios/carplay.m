@@ -130,7 +130,7 @@ static const NSUInteger DEEPEST = 5;
     [now addObserver:self];
     now.upNextButtonEnabled = YES;
     // Something to show at once: when the car started the app, the lists take a moment.
-    CPListTemplate *wait = [[CPListTemplate alloc] initWithTitle:@"Aeri" sections:@[]];
+    CPListTemplate *wait = [[CPListTemplate alloc] initWithTitle:@"ytm-ios" sections:@[]];
     if (@available(iOS 18.4, *)) wait.showsSpinnerWhileEmpty = YES;
     [controller setRootTemplate:wait animated:NO completion:nil];
     tell(@{@"Connected" : @YES});
