@@ -271,13 +271,13 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
     }
     let Some(d) = app.notes_dialog.clone() else { return };
     let body = app.updater.as_ref().and_then(|u| u.notes(&d.version));
-    // For a packaged copy, which can't install it itself: the new package to download,
-    // except in a Flatpak, which Flatpak updates.
+    // For a packaged copy, which can't install it itself: the new package to download, if
+    // there's one for it.
     let available = app.updater.as_ref().and_then(|u| match u.state() {
         crate::update::State::Available { version, url } if d.ready && version == d.version => Some(url),
         _ => None,
     });
-    let deb_url = available.clone().filter(|_| !crate::update::flatpak());
+    let deb_url = available.clone().filter(|_| crate::update::downloadable());
     // Only while that version is still the one downloaded: a later check moves the
     // state on (an Available one to Checking), and Restart would then install nothing.
     let ready = app.updater.as_ref().is_some_and(|u| matches!(u.state(), crate::update::State::Ready { version, .. } if d.ready && version == d.version));

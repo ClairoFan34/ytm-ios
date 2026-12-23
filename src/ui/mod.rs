@@ -1133,6 +1133,8 @@ pub struct App {
     update_nightly: bool,
     /// When the last automatic update check ran (app time, s).
     update_checked: Option<f64>,
+    /// The same by the wall clock, which goes on while an iPhone sleeps.
+    update_checked_at: u64,
     update_announced: bool,
     /// The last version a packaged copy said was out, so it says so once per version.
     update_seen: Option<String>,
@@ -1600,7 +1602,8 @@ impl App {
             updater: None,
             storage: Default::default(),
             auto_update: get("auto_update").is_none_or(|v| v == "1"),
-            update_nightly: crate::update::launch_nightly(
+            // An iPhone's copy has no channel to pick, even in settings brought from a computer.
+            update_nightly: !cfg!(target_os = "ios") && crate::update::launch_nightly(
                 get("update_channel").as_deref(),
                 get("last_version").as_deref(),
                 &crate::update::build_version(),
@@ -1639,6 +1642,7 @@ impl App {
             good_window: get("window"),
             sidebar_collapsed: get("sidebar_collapsed").is_some_and(|v| v == "1"),
             update_checked: None,
+            update_checked_at: 0,
             update_announced: false,
             update_seen: get("update_seen"),
             notes_dialog: None,

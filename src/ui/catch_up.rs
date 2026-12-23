@@ -106,6 +106,7 @@ impl App {
     pub(super) fn catch_up_answered(&mut self, reached: bool, now: f64) {
         let Some(whole) = self.catch_up.answered(reached, now, crate::unix_secs()) else { return };
         log::info!("back in the app: asking for changes from other devices (whole lists: {whole}, signed in: {})", self.logged_in);
+        self.updates_came_back();
         if !self.logged_in {
             return;
         }

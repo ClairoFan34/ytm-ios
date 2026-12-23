@@ -15,7 +15,9 @@
 //! package. The AppImage (an
 //! `appimage.txt` beside the binary inside it) downloads the new AppImage and puts it in
 //! place of the file it was started from (`$APPIMAGE`) as it closes. A Flatpak (which
-//! always has `/.flatpak-info`) only says so too, and is updated through Flatpak. Every platform has a portable build too (a
+//! always has `/.flatpak-info`) only says so too, and is updated through Flatpak. The iPhone
+//! app (ios/build.sh) has no releases of its own: it says when Aeri has one newer than the
+//! version it's made from (Cargo.toml's, so it goes up as the port takes in a newer Aeri). Every platform has a portable build too (a
 //! `portable.txt` marker; inside the app bundle on macOS), which updates from the
 //! portable download. Dev builds never update themselves.
 //!
@@ -85,8 +87,8 @@ pub enum State {
     /// `installer` is the setup exe, or for the portable build the new ytm-rs.exe.
     Ready { version: String, installer: PathBuf },
     /// A newer version is out, for a copy that can't install it itself (the .deb, the
-    /// Arch package, the .rpm, a Flatpak): `url` is its package (for a Flatpak, the release's page,
-    /// unused).
+    /// Arch package, the .rpm, a Flatpak, an iPhone's): `url` is its package (for a Flatpak or an
+    /// iPhone, the release's page, unused).
     Available { version: String, url: String },
     /// GitHub's API turned the check down for its rate limit, until then.
     RateLimited { until: Instant },
@@ -235,9 +237,9 @@ fn in_flatpak(info: &Path, pretend: bool) -> bool {
 }
 
 /// Whether a package manager owns this copy (the .deb, the Arch package, the .rpm or a
-/// Flatpak), or it's an AppImage with no file to replace: it only says a new version is out.
+/// Flatpak), it's on an iPhone, or it's an AppImage with no file to replace: it only says a new version is out.
 pub fn packaged() -> bool {
-    local_build() || flatpak() || deb() || pacman() || rpm() || (appimage() && appimage_file().is_none())
+    cfg!(target_os = "ios") || local_build() || flatpak() || deb() || pacman() || rpm() || (appimage() && appimage_file().is_none())
 }
 
 /// A copy built from a local checkout with its own changes (`YTM_LOCAL_BUILD` set when
@@ -247,10 +249,18 @@ pub fn local_build() -> bool {
     option_env!("YTM_LOCAL_BUILD").is_some_and(|v| !v.is_empty())
 }
 
+/// Whether there's a package of the new version for this copy to download: not in a Flatpak,
+/// which Flatpak updates, or on an iPhone, whose app is made anew from it.
+pub fn downloadable() -> bool {
+    !cfg!(target_os = "ios") && !flatpak()
+}
+
 /// What to do with the new version, for a copy a package manager owns. A Flatpak
 /// comes first: one made from the .deb or the Arch package keeps its marker.
 pub fn package_step() -> &'static str {
-    if local_build() {
+    if cfg!(target_os = "ios") {
+        crate::tr!("window-package-ios")
+    } else if local_build() {
         crate::tr!("window-package-local")
     } else if flatpak() {
         crate::tr!("window-package-flatpak")
@@ -758,9 +768,9 @@ impl Updater {
             return Ok(State::UpToDate);
         }
         let version = tag.trim_start_matches('v').to_owned();
-        // A Flatpak downloads nothing, so it doesn't wait for an asset (and there's none
+        // A Flatpak or an iPhone downloads nothing, so it doesn't wait for an asset (and there's none
         // for every architecture it may run on): the link is to the release's page.
-        if flatpak() {
+        if !downloadable() {
             log::info!("update: {version} is out");
             return Ok(State::Available { url: format!("{RELEASES}/tag/{tag}"), version });
         }

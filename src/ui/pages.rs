@@ -2938,10 +2938,7 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
             settings_storage(app, ui);
         }
         SettingsTab::About => {
-            // An iPhone's copy is replaced by installing a new one over it.
-            if !cfg!(target_os = "ios") {
-                settings_updates(app, ui);
-            }
+            settings_updates(app, ui);
             settings_about(app, ui);
             if !filtering() {
                 settings_sign_off(app, ui);
@@ -4932,7 +4929,8 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
         });
         divider(ui);
         // A Flatpak gets whichever version Flatpak gives it: there's no channel to pick.
-        if !crate::update::flatpak() {
+        // An iPhone's follows the stable one.
+        if crate::update::downloadable() {
             let desc = tr!("extra-channel-release-desc");
             setting_row(ui, tr!("settings-update-channel"), Some(desc), |ui| {
                 ui.add_enabled_ui(installed, |ui| {
@@ -4956,8 +4954,8 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
             }
             match &state {
                 Some(State::Ready { .. }) => restart = pill(ui, tr!("settings-restart-to-update"), Some(icon::SPARKLES), true).clicked(),
-                // A Flatpak has nothing to download: Flatpak updates it.
-                Some(State::Available { url, .. }) if !crate::update::flatpak() => {
+                // Nothing to download in a Flatpak (Flatpak updates it) or on an iPhone.
+                Some(State::Available { url, .. }) if crate::update::downloadable() => {
                     if pill(ui, tr!("settings-download"), Some(icon::SPARKLES), true).clicked() {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
                     }

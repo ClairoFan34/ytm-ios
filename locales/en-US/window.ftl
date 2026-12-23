@@ -55,6 +55,8 @@ window-package-rpm = Download the new .rpm and install it over this one, with su
 window-package-appimage = Download the new AppImage and use it in place of this one.
 window-package-flatpak = This copy updates through Flatpak: run flatpak update, or check your software store.
 window-package-local = This is your own build: run update-ytm.sh to rebuild the new version with your changes.
+# On an iPhone, after "You're on 0.5.0." or "Version 0.6.0 is out."
+window-package-ios = This release is for computers. To get it on your iPhone, ask for a new ytm-ios build in your Claude project.
 window-keyboard-volume-up = Volume up
 window-keyboard-volume-down = Volume down
 widget-pin-playlist = Pin playlist

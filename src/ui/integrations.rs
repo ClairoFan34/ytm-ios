@@ -401,6 +401,7 @@ impl App {
         let enabled = self.auto_update && updatable() && dev_var("YTM_BACKGROUND").is_none_or(|_| dev_var("YTM_UPDATE_FORCE").is_some() || dev_var("YTM_UPDATE_FEED").is_some());
         if enabled && due {
             self.update_checked = Some(now);
+            self.update_checked_at = crate::unix_secs();
             u.check();
         } else if enabled && !matches!(u.state(), State::Ready { .. }) {
             // An idle app doesn't repaint on its own: wake up when the next check is due.
@@ -412,12 +413,22 @@ impl App {
                 self.notes_dialog = Some(notes::NotesDialog { version, ready: true });
             }
             // A packaged copy (.deb, .rpm, Arch, Flatpak): once per version, not every launch (the sidebar keeps saying so).
-            State::Available { version, .. } if !self.update_announced && self.update_seen.as_ref() != Some(&version) => {
+            // An iPhone's app may stay open for weeks: every version there, not only a launch's first.
+            State::Available { version, .. } if (!self.update_announced || cfg!(target_os = "ios")) && self.update_seen.as_ref() != Some(&version) => {
                 self.update_announced = true;
                 self.update_seen = Some(version.clone());
                 self.notes_dialog = Some(notes::NotesDialog { version, ready: true });
             }
             _ => {}
+        }
+    }
+
+    /// Back on an iPhone's screen, and online: `tick_updates`'s clock may stand still while it
+    /// sleeps, so look again if the last check was a while ago, or couldn't be made.
+    pub(super) fn updates_came_back(&mut self) {
+        let failed = self.updater.as_ref().is_some_and(|u| matches!(u.state(), crate::update::State::Failed(_)));
+        if failed || crate::unix_secs().saturating_sub(self.update_checked_at) > 6 * 3600 {
+            self.update_checked = None;
         }
     }
 

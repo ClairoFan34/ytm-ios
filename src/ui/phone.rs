@@ -187,6 +187,10 @@ fn tabs(app: &mut App, ui: &mut Ui, row: Rect) {
         let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), here, 0.15);
         let color = theme::lerp_color(theme::text_dim(), app.accent_color(), s);
         icon_at(ui, pos2(r.center().x, r.top() + 19.0), glyph, 21.0, color);
+        // A newer Aeri is out: Settings › About says so.
+        if page == Page::Settings && app.updater.as_ref().is_some_and(|u| matches!(u.state(), crate::update::State::Available { .. })) {
+            ui.painter().circle_filled(pos2(r.center().x + 13.0, r.top() + 9.0), 4.0, app.accent_color());
+        }
         let g = widgets::galley_based(ui, label, theme::regular(10.5), color, w - 6.0, widgets::ui_base());
         ui.painter().galley(pos2(r.center().x - g.size().x / 2.0, r.top() + 34.0), g, color);
         if resp.clicked() {
