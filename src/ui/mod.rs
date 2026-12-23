@@ -11,6 +11,7 @@ mod autoscroll;
 mod bar_swipe;
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 mod car;
+mod catch_up;
 mod collections;
 mod colorpick;
 mod comments;
@@ -707,6 +708,8 @@ pub struct App {
     offline_play_pending: Option<offline_playlists::PendingPlay>,
     /// The car's screen, over CarPlay.
     car: car::Car,
+    /// What other devices changed, asked for on coming back to the app (iPhone).
+    catch_up: catch_up::CatchUp,
     /// Albums, playlists and selections downloading now.
     download_runs: Vec<crate::backend::DownloadRun>,
     /// Page snapshots reused by every frame; rebuilt only when their source data changes.
@@ -1496,6 +1499,7 @@ impl App {
             offline_playlist: None,
             offline_play_pending: None,
             car: Default::default(),
+            catch_up: catch_up::CatchUp::new(crate::unix_secs()),
             download_runs: Vec::new(),
             download_progress_snapshot: Arc::new(Vec::new()),
             kept_downloaded_snapshot: Arc::new(Vec::new()),
@@ -2736,6 +2740,7 @@ impl eframe::App for App {
         self.sync_scrobbles();
         self.sync_history();
         self.sync_server_queue(refocused, now);
+        self.sync_catch_up(ctx, now);
         self.tick_updates(ctx, now);
         let np = widgets::NowPlaying {
             song: self.playing_song(),

@@ -299,7 +299,10 @@ fn main() -> eframe::Result {
 
             // Before the audio engine opens the speakers.
             #[cfg(target_os = "ios")]
-            ios::audio_session();
+            {
+                ios::audio_session();
+                ios::watch_return();
+            }
             let (audio_tx, audio_rx) = unbounded();
             let audio = audio::spawn(volume, log_volume, device, audio_tx, wake);
 

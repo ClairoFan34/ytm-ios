@@ -9,6 +9,7 @@ unsafe extern "C" {
     fn aeri_keep_screen_on(on: bool);
     fn aeri_open_url(url: *const c_char);
     fn aeri_haptic(firm: bool);
+    fn aeri_watch_return();
     fn aeri_pick_route(x: f64, y: f64, w: f64, h: f64);
 }
 
@@ -57,6 +58,13 @@ pub fn audio_session() -> bool {
 pub fn keep_screen_on(on: bool) {
     // SAFETY: a plain value; the native side goes to the main thread itself.
     unsafe { aeri_keep_screen_on(on) }
+}
+
+/// Says each time the app comes on screen again (`Event::Returned` in src/ui/car.rs). Once,
+/// on the main thread.
+pub fn watch_return() {
+    // SAFETY: no arguments; it only adds an observer.
+    unsafe { aeri_watch_return() }
 }
 
 /// A small tap under the finger.

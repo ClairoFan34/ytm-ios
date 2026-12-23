@@ -535,9 +535,15 @@ impl App {
         if self.playing() {
             self.listened_at = crate::unix_secs();
         }
+        if self.queue_checked.is_none_or(|t| refocused && now - t > 60.0) {
+            self.check_server_queue(now);
+        }
+    }
+
+    /// Ask for that queue now, with nothing playing here.
+    pub(super) fn check_server_queue(&mut self, now: f64) {
         let idle = !self.playing() && !self.buffering && !self.jam.active() && self.smoke.is_none();
-        let due = self.queue_checked.is_none_or(|t| refocused && now - t > 60.0);
-        if self.pick_up_queue && self.logged_in && idle && due && std::env::var_os("YTM_SMOKE").is_none() {
+        if self.pick_up_queue && self.logged_in && idle && std::env::var_os("YTM_SMOKE").is_none() {
             self.queue_checked = Some(now);
             self.backend.request(Req::ServerQueue);
         }

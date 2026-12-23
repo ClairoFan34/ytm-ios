@@ -95,6 +95,8 @@ enum Event {
     Play,
     Next,
     Previous,
+    /// The app is on the phone's screen again (ios/native.m).
+    Returned,
 }
 
 #[derive(Serialize, Default)]
@@ -345,6 +347,9 @@ impl App {
         let asked = did > 0;
         for e in events {
             log::debug!("car: {e:?}");
+            if matches!(e, Event::Returned | Event::Connected(true)) {
+                self.came_back(ctx.input(|i| i.time));
+            }
             self.car_event(e);
         }
         self.sync_widget(ctx, did);
@@ -377,6 +382,8 @@ impl App {
                     self.car_shown(&Screen::Downloads);
                 }
             }
+            // `sync_car` has caught up.
+            Event::Returned => {}
             Event::Shown(screen) => {
                 self.car_shown(&screen);
                 if !matches!(screen, Screen::Home | Screen::Explore | Screen::Library | Screen::Downloads) && !self.car.open.contains(&screen) {

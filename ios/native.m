@@ -245,6 +245,16 @@ void aeri_keep_screen_on(bool on) {
     dispatch_async(dispatch_get_main_queue(), ^{ UIApplication.sharedApplication.idleTimerDisabled = on; });
 }
 
+void aeri_car_event(const char *event);
+
+// The window never loses the focus here, so coming back to the app is told apart (src/ui/catch_up.rs).
+// By the phone's own scene: with CarPlay up, the application is in the foreground all along.
+void aeri_watch_return(void) {
+    [NSNotificationCenter.defaultCenter addObserverForName:UISceneDidActivateNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
+        if ([n.object isKindOfClass:UIWindowScene.class]) aeri_car_event("\"Returned\"");
+    }];
+}
+
 // A tap felt under the finger: light for a button, firmer for a menu held open or a swipe.
 void aeri_haptic(bool firm) {
     dispatch_async(dispatch_get_main_queue(), ^{
