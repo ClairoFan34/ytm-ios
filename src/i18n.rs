@@ -55,12 +55,13 @@ fn bundle(lang: &str) -> Option<&'static FluentBundle<FluentResource>> {
 }
 
 /// A file's text with `app` for Aeri's name. A jam's introduction keeps it: the friends
-/// it talks about may well be on Aeri.
+/// it talks about may well be on Aeri. So does the word that a release is out: it's Aeri's,
+/// which the iPhone app is made from.
 fn own_name(src: &str, app: &str) -> String {
     if app == "Aeri" {
         return src.to_owned();
     }
-    src.split_inclusive('\n').map(|l| if l.starts_with("jam-intro") { l.to_owned() } else { l.replace("Aeri", app) }).collect()
+    src.split_inclusive('\n').map(|l| if ["jam-intro", "window-release-available"].iter().any(|id| l.starts_with(id)) { l.to_owned() } else { l.replace("Aeri", app) }).collect()
 }
 
 /// The message `id` in `lang`, else in English.
@@ -575,8 +576,8 @@ mod tests {
 
     #[test]
     fn the_iphone_app_goes_by_its_own_name() {
-        let src = "a = Show Aeri\njam-intro = On their own Aeri\nb = { $aeri } in Aeri\n";
-        assert_eq!(own_name(src, "ytm-ios"), "a = Show ytm-ios\njam-intro = On their own Aeri\nb = { $aeri } in ytm-ios\n");
+        let src = "a = Show Aeri\njam-intro = On their own Aeri\nwindow-release-available = Aeri 1 is out\nb = { $aeri } in Aeri\n";
+        assert_eq!(own_name(src, "ytm-ios"), "a = Show ytm-ios\njam-intro = On their own Aeri\nwindow-release-available = Aeri 1 is out\nb = { $aeri } in ytm-ios\n");
         assert_eq!(own_name(src, "Aeri"), src);
     }
 
