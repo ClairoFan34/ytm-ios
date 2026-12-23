@@ -1038,9 +1038,18 @@ fn art_max_px(cs: &crate::preset::CoverStyle, fullscreen: bool, window_w: Option
     fs_max.or(stepped).or(if fullscreen && cs.fullscreen.is_some() { None } else { cs.max_px }).unwrap_or(f32::INFINITY)
 }
 
+/// Whether `col` is a phone's on its side: no height there for a title under the cover, which
+/// the bar below shows anyway.
+fn short(col: Rect) -> bool {
+    cfg!(target_os = "ios") && col.height() < 270.0
+}
+
 /// Size of the artwork laid out in `col`.
 fn art_side(cs: &crate::preset::CoverStyle, col: Rect, fullscreen: bool, window_w: f32) -> f32 {
     let fs = cs.fullscreen.filter(|_| fullscreen).unwrap_or_default();
+    if short(col) {
+        return (col.height() - 12.0).min(col.width() * 0.82).max(80.0);
+    }
     let width_frac = fs.width_frac;
     let side = match fs.size_vh.or(cs.size_vh) {
         // As much of the window's height as the theme asks: it may run past the column's
@@ -1533,7 +1542,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let title_y = art.bottom().min(col.bottom() - title_px - artist_px - 24.0) + if joined { pad.max(12.0) } else { 22.0 };
     let line = track.artist_line();
     // With the theme's card (`np_content` puts it in the corner), no title here.
-    if !np.shows_info_card(app.fullscreen) && np.shows_title(app.fullscreen) {
+    if !np.shows_info_card(app.fullscreen) && np.shows_title(app.fullscreen) && (stacked.is_some() || !short(col)) {
         let (title_font, artist_font) = if np.title_lyric_font {
             (theme::lyric_font(&look.lyrics.font, np.title_weight, title_px), theme::lyric_font(&look.lyrics.font, np.artist_weight, artist_px))
         } else {
