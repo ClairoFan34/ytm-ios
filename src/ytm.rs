@@ -1749,22 +1749,43 @@ pub struct ServerQueue {
     pub index: usize,
     /// When it was last listened to, in unix seconds (0 if YouTube didn't say).
     pub watched_at: u64,
+    /// How far into that song, in seconds, when YouTube says.
+    pub start_at: Option<u64>,
+}
+
+/// Where the account left `video_id`, in seconds, as the web player goes on from it: only
+/// asked, nothing is counted as played. `sts` as for [`report_play`].
+pub async fn left_at(api: &Api, video_id: &str, sts: Option<u32>) -> anyhow::Result<Option<u64>> {
+    Ok(parse_left_at(&api.call_signed_in("player", report_play_body(video_id, sts)).await?))
+}
+
+fn parse_left_at(player: &Value) -> Option<u64> {
+    whole_secs(&player["playerConfig"]["playbackStartConfig"]["startSeconds"])
+}
+
+/// Seconds as YouTube sends them, a number or one in text. 0 is no place in particular.
+fn whole_secs(v: &Value) -> Option<u64> {
+    let secs = v.as_f64().or_else(|| v.as_str()?.parse().ok())?;
+    (secs.is_finite() && secs >= 1.0).then_some(secs as u64)
 }
 
 fn parse_server_queue(v: &Value) -> Option<ServerQueue> {
     let queue = &v["contents"]["singleColumnMusicWatchNextResultsRenderer"]["tabbedRenderer"]["watchNextTabbedResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["musicQueueRenderer"];
-    let (mut tracks, mut index) = (Vec::new(), None);
+    let (mut tracks, mut index, mut start_at) = (Vec::new(), None, None);
     for i in arr(&queue["content"]["playlistPanelRenderer"]["contents"]) {
         let wrapped = &i["playlistPanelVideoWrapperRenderer"]["primaryRenderer"]["playlistPanelVideoRenderer"];
         let r = if wrapped.is_null() { &i["playlistPanelVideoRenderer"] } else { wrapped };
         let Some(t) = panel_item(r) else { continue };
         if r["selected"].as_bool() == Some(true) {
             index = Some(tracks.len());
+            // The web player starts from the first; the second is of the same song.
+            let of_song = |e: &Value| (e["videoId"].as_str() == Some(t.id.as_str())).then(|| whole_secs(&e["startTimeSeconds"])).flatten();
+            start_at = of_song(&r["navigationEndpoint"]["watchEndpoint"]).or_else(|| of_song(&v["currentVideoEndpoint"]["watchEndpoint"]));
         }
         tracks.push(t);
     }
     let watched_at = queue["musicQueueConfig"]["musicQueueRestorationInfo"]["lastWatchTimestamp"]["seconds"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0);
-    Some(ServerQueue { index: index?, tracks, watched_at })
+    Some(ServerQueue { index: index?, tracks, watched_at, start_at })
 }
 
 /// A radio page's tracks, each with whether it's a video (`is_video`).
@@ -2386,11 +2407,12 @@ pub struct Watchtime {
 }
 
 /// Report the stretch of the song played since the last report, `from`..`to` seconds
-/// in, like the web player's periodic pings; `last` once the song ends or is left.
-pub async fn report_watchtime(api: &Api, w: &Watchtime, from: f64, to: f64, elapsed: f64, last: bool) -> anyhow::Result<()> {
+/// in, like the web player's periodic pings; `paused` when it stopped there for now,
+/// `last` once the song ends or is left.
+pub async fn report_watchtime(api: &Api, w: &Watchtime, from: f64, to: f64, elapsed: f64, paused: bool, last: bool) -> anyhow::Result<()> {
     let Some(url) = &w.url else { return Ok(()) };
     let (st, et, rt) = (format!("{from:.3}"), format!("{to:.3}"), format!("{elapsed:.3}"));
-    let mut query = vec![("ver", "2"), ("c", "WEB_REMIX"), ("cpn", w.cpn.as_str()), ("cmt", et.as_str()), ("st", st.as_str()), ("et", et.as_str()), ("rt", rt.as_str()), ("state", if last { "paused" } else { "playing" })];
+    let mut query = vec![("ver", "2"), ("c", "WEB_REMIX"), ("cpn", w.cpn.as_str()), ("cmt", et.as_str()), ("st", st.as_str()), ("et", et.as_str()), ("rt", rt.as_str()), ("state", if paused || last { "paused" } else { "playing" })];
     if last {
         query.push(("final", "1"));
     }
@@ -5730,6 +5752,30 @@ mod tests {
     }
 
     #[test]
+    fn where_a_song_was_left_is_read_from_the_queue_or_the_player() {
+        let queue = |song: Value, current: Value| {
+            let mut song = song;
+            song["title"] = json!({"runs": [{"text": "A"}]});
+            song["videoId"] = json!("aaaaaaaaaaa");
+            song["selected"] = json!(true);
+            let queue = json!({"content": {"playlistPanelRenderer": {"contents": [{"playlistPanelVideoRenderer": song}]}}});
+            let tabs = json!([{"tabRenderer": {"content": {"musicQueueRenderer": queue}}}]);
+            let v = json!({"currentVideoEndpoint": {"watchEndpoint": current}, "contents": {"singleColumnMusicWatchNextResultsRenderer": {"tabbedRenderer": {"watchNextTabbedResultsRenderer": {"tabs": tabs}}}}});
+            parse_server_queue(&v).unwrap().start_at
+        };
+        let at = |id: &str, at: Value| json!({"videoId": id, "startTimeSeconds": at});
+        assert_eq!(queue(json!({"navigationEndpoint": {"watchEndpoint": at("aaaaaaaaaaa", json!(83))}}), json!({})), Some(83));
+        assert_eq!(queue(json!({}), at("aaaaaaaaaaa", json!("41"))), Some(41));
+        assert_eq!(queue(json!({}), at("bbbbbbbbbbb", json!(41))), None, "another song's");
+        assert_eq!(queue(json!({}), at("aaaaaaaaaaa", json!(0))), None);
+        let player = |v: Value| parse_left_at(&json!({"playerConfig": {"playbackStartConfig": {"startSeconds": v}}}));
+        assert_eq!(player(json!(97)), Some(97));
+        assert_eq!(player(json!("97.6")), Some(97));
+        assert_eq!(player(json!("soon")), None);
+        assert_eq!(parse_left_at(&json!({})), None);
+    }
+
+    #[test]
     fn server_queue_picks_the_selected_song() {
         let v: Value = serde_json::from_str(r#"{"contents":{"singleColumnMusicWatchNextResultsRenderer":{"tabbedRenderer":{"watchNextTabbedResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"musicQueueRenderer":{
             "content":{"playlistPanelRenderer":{"contents":[
@@ -5743,6 +5789,7 @@ mod tests {
         assert_eq!(q.tracks[1].id, "Q-IaNDsZXDE");
         assert_eq!(q.tracks[1].duration, Some(170));
         assert_eq!(q.watched_at, 1_793_133_616);
+        assert_eq!(q.start_at, None, "YouTube didn't say");
         // Signed out, or no queue: nothing playing anywhere.
         assert!(parse_server_queue(&json!({})).is_none());
     }

@@ -68,6 +68,14 @@ fn restored_prefetch(track: &Track, at: Duration, playing_as: Option<&Track>, so
     Some(Req::Prefetch { video_id, song_of, ask, restored: Some(at) })
 }
 
+/// Where to pick up a song left `left` seconds in on another device: its start when that
+/// isn't known, or was within moments of either end.
+fn picked_up_at(left: Option<u64>, duration: Option<u32>) -> Duration {
+    const EDGE: u64 = 5;
+    let left = left.filter(|&at| at >= EDGE && duration.is_none_or(|d| at + EDGE < u64::from(d)));
+    left.map_or(Duration::ZERO, Duration::from_secs)
+}
+
 /// Whether a jam's host opens what plays again from YouTube: a source's file, or a
 /// play still opening, which says where it's from only once it plays.
 fn reopens_for_jam(buffering: bool, info: Option<&crate::quality::StreamInfo>) -> bool {
@@ -545,43 +553,61 @@ impl App {
         let idle = !self.playing() && !self.buffering && !self.jam.active() && self.smoke.is_none();
         if self.pick_up_queue && self.logged_in && idle && std::env::var_os("YTM_SMOKE").is_none() {
             self.queue_checked = Some(now);
-            self.backend.request(Req::ServerQueue);
+            // A minute's slack: this app's own plays reach that queue too.
+            self.backend.request(Req::ServerQueue { newer_than: self.listened_at + 60 });
         }
     }
 
-    /// Take up what another device was playing, paused at its start like a restored
-    /// session, when it played there after anything played here.
+    /// Take up what another device was playing, paused where that device left it (at its
+    /// start if YouTube doesn't say where), when it played there after anything played here.
+    /// Shuffle goes on: YouTube doesn't say whether it was.
     pub(super) fn adopt_server_queue(&mut self, q: crate::ytm::ServerQueue) {
         let Some(track) = q.tracks.get(q.index).cloned() else { return };
         let idle = !self.playing() && !self.buffering && !self.jam.active();
-        // A minute's slack: this app's own plays reach that queue too.
         let hidden = self.hide_explicit && track.explicit;
-        if !self.pick_up_queue || !idle || hidden ||q.watched_at <= self.listened_at + 60 || self.current_id() == Some(track.id.as_str()) {
+        if !self.pick_up_queue || !idle || hidden || q.watched_at <= self.listened_at + 60 {
             return;
         }
-        log::info!("picking up {} from another device ({} in its queue)", track.id, q.tracks.len());
+        let at = picked_up_at(q.start_at, track.duration);
+        let same = self.current_id() == Some(track.id.as_str());
+        log::info!("picking up {} from another device ({} in its queue), left at {:?}, from {at:?}", track.id, q.tracks.len(), q.start_at);
+        // The song that's here already, with its queue: only its place can be news.
+        if same && at.is_zero() {
+            return;
+        }
         self.note_where_left();
         self.left_from = None;
-        self.queue.adopt(q.tracks, q.index, None);
+        if !same {
+            self.queue.adopt(q.tracks, q.index, None);
+            if !self.queue.shuffled() {
+                self.queue.toggle_shuffle();
+            }
+            self.queue_source = None;
+            self.queue_list = None;
+        }
         self.ended = false;
         // Not a new play: an old song version mustn't come back with its video.
         self.playing_as = None;
         self.video_choice = None;
-        self.queue_source = None;
-        self.queue_list = None;
         self.listened_at = q.watched_at;
         self.audio.send(AudioCmd::Stop);
-        self.hold_at_start(&track);
+        self.hold_at(&track, at);
         self.prefetch_restored();
+        self.smart_mix();
         self.toast(crate::tr!("status-track-from-device", title = track.title.as_str()));
     }
 
     /// `track` (the current one) waits at its start, paused, without loading audio: Play
     /// starts it as a new play.
     fn hold_at_start(&mut self, track: &Track) {
+        self.hold_at(track, Duration::ZERO);
+    }
+
+    /// As `hold_at_start`, `at` into it.
+    fn hold_at(&mut self, track: &Track, at: Duration) {
         self.audio.status.duration_ms.store(track.duration.map_or(0, |d| d as u64 * 1000), Ordering::Relaxed);
-        self.audio.status.position_ms.store(0, Ordering::Relaxed);
-        self.resume_at = Some(Duration::ZERO);
+        self.audio.status.position_ms.store(at.as_millis() as u64, Ordering::Relaxed);
+        self.resume_at = Some(at);
         self.resume_counts = true;
         self.request_art();
         self.show_in_media(track);
@@ -1899,6 +1925,37 @@ fn plays(link: &Link) -> bool {
         Link::Song { .. } => true,
         Link::Elsewhere(item) => !item.album(),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod picked_up_tests {
+    use super::*;
+
+    #[test]
+    fn a_song_from_another_device_goes_on_where_it_was_left() {
+        let at = |left, duration| picked_up_at(left, duration).as_secs();
+        assert_eq!(at(Some(83), Some(200)), 83);
+        assert_eq!(at(Some(83), None), 83);
+        assert_eq!(at(None, Some(200)), 0, "YouTube didn't say");
+        assert_eq!(at(Some(3), Some(200)), 0, "barely started");
+        assert_eq!(at(Some(197), Some(200)), 0, "played out");
+        assert_eq!(at(Some(900), Some(200)), 0, "not in this song");
+    }
+
+    /// YouTube's queue comes shuffled after its song, and shuffle off gives its order back.
+    #[test]
+    fn a_queue_from_another_device_comes_with_shuffle_on() {
+        let tracks: Vec<Track> = ["a", "b", "c", "d"].map(|id| Track { id: id.into(), title: id.into(), ..Track::default() }).into();
+        let mut q = crate::ui::queue::Queue::new(crate::ui::queue::Repeat::Off);
+        q.adopt(tracks, 1, None);
+        q.toggle_shuffle();
+        assert!(q.shuffled());
+        assert_eq!(q.current().unwrap().id, "b");
+        assert_eq!(q.entries.len(), 4);
+        q.toggle_shuffle();
+        assert_eq!(q.entries.iter().map(|e| e.track.id.as_str()).collect::<Vec<_>>(), ["a", "b", "c", "d"]);
+        assert_eq!(q.current().unwrap().id, "b");
     }
 }
 

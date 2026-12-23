@@ -75,7 +75,8 @@ pub enum Req {
     /// account's own channel. `epoch`: the list's, picked from.
     SwitchChannel { page_id: Option<String>, epoch: u64 },
     /// The queue another device left off with (YouTube Music's own cross-device queue).
-    ServerQueue,
+    /// Only wanted if listened to after `newer_than` (unix seconds).
+    ServerQueue { newer_than: u64 },
     SongRating { video_id: String, round: u64 },
     /// Upload audio files to the account's library.
     Upload(Vec<PathBuf>),
@@ -220,7 +221,7 @@ impl Req {
             Req::Account => crate::tr!("settings-account"),
             Req::Channels => crate::tr!("settings-channel"),
             Req::SwitchChannel { .. } => crate::tr!("backend-channel-switch"),
-            Req::ServerQueue => crate::tr!("ui-queue"),
+            Req::ServerQueue { .. } => crate::tr!("ui-queue"),
             Req::SongRating { .. } => crate::tr!("backend-rating"),
             Req::Upload(_) => crate::tr!("nav-upload-music"),
             Req::Download { .. } | Req::DownloadMany { .. } => crate::tr!("settings-download"),
@@ -270,7 +271,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Suggestions { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(..) | Req::Lyrics { .. } | Req::Segments { .. } | Req::Heatmap { .. } | Req::HookPreview { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::SongAlbum(_))
+        matches!(self, Req::Suggest { .. } | Req::Suggestions { .. } | Req::Account | Req::Channels | Req::ServerQueue { .. } | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(..) | Req::Lyrics { .. } | Req::Segments { .. } | Req::Heatmap { .. } | Req::HookPreview { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::SongAlbum(_))
     }
 }
 
@@ -1846,8 +1847,13 @@ impl Backend {
                         Resp::SwitchedChannel { page_id, epoch, error: Some(e.to_string()) }
                     }
                 },
-                Req::ServerQueue => match ytm::server_queue(api).await? {
-                    Some(q) => Resp::ServerQueue(q),
+                Req::ServerQueue { newer_than } => match ytm::server_queue(api).await?.filter(|q| q.watched_at > newer_than) {
+                    Some(mut q) => {
+                        if q.start_at.is_none() {
+                            q.start_at = self.left_at(&q.tracks[q.index].id).await;
+                        }
+                        Resp::ServerQueue(q)
+                    }
                     None => return Ok(None),
                 },
                 Req::SongAlbum(video_id) => match ytm::song(api, &video_id, me).await?.and_then(|t| t.album).filter(|a| !a.name.trim().is_empty()) {
@@ -3272,6 +3278,25 @@ impl Backend {
         }
     }
 
+    /// Where another device left song `id`, in seconds, if YouTube says so before long.
+    async fn left_at(&self, id: &str) -> Option<u64> {
+        let ask = async {
+            let sts = self.jsc.player(&self.http()).await.ok().map(|p| p.sts);
+            ytm::left_at(&self.api, id, sts).await
+        };
+        match tokio::time::timeout(std::time::Duration::from_secs(10), ask).await {
+            Ok(Ok(at)) => at,
+            Ok(Err(e)) => {
+                log::info!("where {id} was left: {e:#}");
+                None
+            }
+            Err(_) => {
+                log::info!("where {id} was left: no answer in time");
+                None
+            }
+        }
+    }
+
     fn spawn_report_play(&self, id: String, generation: u64) {
         let this = self.clone();
         self.rt.spawn(async move {
@@ -3297,6 +3322,7 @@ impl Backend {
     /// Report how much of play `generation` is heard, on the web player's schedule
     /// (10, 20 and 30 s in, then every 40 s), with a last report once it ends or is left.
     /// Each covers the stretch played since the one before; time paused doesn't count.
+    /// A pause is reported too, so another device can go on from there.
     async fn report_watchtime(&self, id: &str, generation: u64, w: ytm::Watchtime) {
         // Reported as the sign-in and channel that started it, or not at all.
         let epoch = self.api.epoch();
@@ -3307,11 +3333,14 @@ impl Backend {
         // The stretch not yet reported, and where the song was at the last check.
         let pos = || status.position().as_secs_f64();
         let (mut from, mut at) = (pos(), pos());
+        // Seconds the song has stood still.
+        let mut still = 0;
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             let gone = status.wanted_gen.load(Ordering::Relaxed) != generation;
             if !gone {
                 let now = pos();
+                still = if now == at { still + 1 } else { 0 };
                 // A seek starts a new stretch.
                 if now < at || now > at + 5.0 {
                     from = now;
@@ -3319,7 +3348,9 @@ impl Backend {
                 at = now;
             }
             let elapsed = started.elapsed().as_secs();
-            if !gone && elapsed < due {
+            // Once per pause: `from` is `at` from then on. Not for a moment's buffering.
+            let paused = !gone && still >= PAUSED_FOR && at > from;
+            if !gone && !paused && elapsed < due {
                 continue;
             }
             if self.api.epoch() != epoch {
@@ -3327,7 +3358,7 @@ impl Backend {
                 return;
             }
             if at > from || gone {
-                if let Err(e) = ytm::report_watchtime(&self.api, &w, from, at, started.elapsed().as_secs_f64(), gone).await {
+                if let Err(e) = ytm::report_watchtime(&self.api, &w, from, at, started.elapsed().as_secs_f64(), paused, gone).await {
                     log::warn!("couldn't report listening time of {id}: {e:#}");
                 }
                 from = at;
@@ -3336,7 +3367,10 @@ impl Backend {
                 log::debug!("reported listening time of {id}");
                 return;
             }
-            due = flush.next().unwrap_or(due + w.flush_every);
+            // A pause's report comes between the scheduled ones.
+            if elapsed >= due {
+                due = flush.next().unwrap_or(due + w.flush_every);
+            }
         }
     }
 
@@ -4483,6 +4517,9 @@ impl Backend {
 
 /// Test instances (`YTM_BACKGROUND`) keep plays out of the account's history unless
 /// `YTM_REPORT_PLAYS` is set.
+/// How many seconds a song stands still before it's reported as paused there.
+const PAUSED_FOR: u32 = 2;
+
 pub(crate) fn reports_plays() -> bool {
     std::env::var_os("YTM_BACKGROUND").is_none() || std::env::var_os("YTM_REPORT_PLAYS").is_some()
 }
