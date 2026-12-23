@@ -84,8 +84,6 @@ enum Event {
     Tap(Tap),
     /// A cover to send over.
     Cover(String),
-    /// One of Home's moods, by its browse params; `None` for all of Home again.
-    Chip(Option<String>),
     Shuffle,
     Repeat,
     Like,
@@ -161,13 +159,8 @@ struct Top {
 struct Button {
     title: String,
     symbol: &'static str,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    on: bool,
-    /// The `Screen` it opens, or else the mood it picks, for `Event::Chip`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    opens: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    chip: Option<String>,
+    /// The `Screen` it opens.
+    opens: String,
 }
 
 #[derive(Serialize, Default)]
@@ -200,8 +193,6 @@ struct State {
     liked: Option<bool>,
     up_next: &'static str,
     show_all: &'static str,
-    /// The cover's color, as on the phone: 0xRRGGBB.
-    accent: u32,
 }
 
 /// An artist's or a category's page, kept here: the phone keeps only the one it shows.
@@ -336,26 +327,6 @@ fn part_section(on: &Screen, part: &Part, whole: bool, shows: impl Fn(&Track) ->
     Section { title: part.title.to_owned(), look, more, rows: rows.into_iter().take(keep).collect() }
 }
 
-/// A mood's picture in the car, which wants one on every button. By YouTube Music's English
-/// name, before it's translated.
-fn mood_symbol(title: &str) -> &'static str {
-    match title {
-        "Sleep" => "moon.zzz.fill",
-        "Relax" | "Chill" => "leaf.fill",
-        "Feel good" => "sun.max.fill",
-        "Energize" => "bolt.fill",
-        "Workout" => "figure.run",
-        "Romance" => "heart.fill",
-        "Sad" => "cloud.rain.fill",
-        "Commute" => "car.fill",
-        "Party" => "party.popper.fill",
-        "Focus" => "scope",
-        "Podcasts" => "mic.fill",
-        "Gaming" => "gamecontroller.fill",
-        _ => "music.note",
-    }
-}
-
 impl App {
     /// Every frame, drawn or not: does what the car asked for and tells it what changed.
     pub(super) fn sync_car(&mut self, ctx: &egui::Context) {
@@ -408,7 +379,6 @@ impl App {
                 self.car.pages.retain(|p| used(&p.screen));
                 self.car.asked.retain(|(s, _)| *s == Screen::Explore || used(s));
             }
-            Event::Chip(params) => self.apply(Action::HomeChip(params)),
             Event::Tap(tap) => self.car_tap(tap),
             Event::Cover(uri) => self.car.covers.push(uri),
             Event::Shuffle => self.toggle_shuffle(),
@@ -703,10 +673,6 @@ impl App {
             liked: (self.logged_in && self.current().is_some()).then(|| self.heard_liked()),
             up_next: crate::tr!("ui-queue"),
             show_all: crate::tr!("nav-show-all"),
-            accent: {
-                let c = self.accent_color();
-                u32::from_be_bytes([0, c.r(), c.g(), c.b()])
-            },
         }
     }
 
@@ -721,20 +687,7 @@ impl App {
             Section { title: title.to_owned(), look: Some(Look::Shelf), more, rows: rows.into_iter().take(SHELF).collect() }
         };
         match screen {
-            Screen::Home => {
-                let chips = self.home.iter().flat_map(|h| &h.chips);
-                let buttons = chips
-                    .map(|c| Button {
-                        title: browse_label(&c.title).to_owned(),
-                        symbol: mood_symbol(&c.title),
-                        on: c.selected,
-                        opens: None,
-                        // The one picked again puts all of Home back.
-                        chip: Some(json(&c.params.as_ref().filter(|_| !c.selected))),
-                    })
-                    .collect();
-                List { title: crate::tr!("settings-home").to_owned(), symbol: Some("house.fill"), loading: self.home_loading, empty: failed(), buttons, sections: parts(), ..list }
-            }
+            Screen::Home => List { title: crate::tr!("settings-home").to_owned(), symbol: Some("house.fill"), loading: self.home_loading, empty: failed(), sections: parts(), ..list },
             Screen::Explore => {
                 let mut sections = parts();
                 for g in self.explore.iter().flat_map(|e| &e.moods) {
@@ -756,9 +709,7 @@ impl App {
                     let own = |title: &str, symbol, id: &str| Button {
                         title: title.to_owned(),
                         symbol,
-                        on: false,
-                        opens: Some(json(&Screen::List(Target::Playlist(id.to_owned())))),
-                        chip: None,
+                        opens: json(&Screen::List(Target::Playlist(id.to_owned()))),
                     };
                     buttons = vec![own(crate::tr!("nav-liked-songs"), "heart.fill", LIKED_MUSIC), own(crate::tr!("nav-songs"), "music.note", LIBRARY_SONGS)];
                     sections.push(shelf(crate::tr!("nav-playlists"), self.car_playlists()));
@@ -1027,13 +978,6 @@ mod tests {
         assert_eq!(part_section(&Screen::Home, &part, true, |t| !t.explicit).rows.len(), 8);
         let few = Part { title: "Quick picks", holds: Holds::Songs(&tracks[..3]) };
         assert!(part_section(&Screen::Home, &few, false, |_| true).more.is_none(), "nothing more to show");
-    }
-
-    #[test]
-    fn a_mood_comes_back_or_clears() {
-        let sent = |params: Option<&String>| serde_json::from_str::<Event>(&format!("{{\"Chip\":{}}}", json(&params))).unwrap();
-        assert!(matches!(sent(Some(&"ggM".to_owned())), Event::Chip(Some(p)) if p == "ggM"));
-        assert!(matches!(sent(None), Event::Chip(None)));
     }
 
     /// Cards open their page, and a song starts its radio.

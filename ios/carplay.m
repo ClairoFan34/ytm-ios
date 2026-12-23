@@ -36,8 +36,7 @@ static UIImage *fitted(UIImage *image, BOOL round, CGSize size) {
 }
 
 // A symbol in the middle of the same square as a cover, so the titles line up.
-// `on`: in this color, whichever the look.
-static UIImage *symbolImageAt(NSString *name, CGSize size, UIColor *on) {
+static UIImage *symbolImageAt(NSString *name, CGSize size) {
     UIImage *symbol = [UIImage systemImageNamed:name withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:size.height * 0.45 weight:UIImageSymbolWeightSemibold]];
     if (!symbol || size.width <= 0) return symbol;
     UIImage * (^drawn)(UIColor *, UIUserInterfaceStyle) = ^(UIColor *color, UIUserInterfaceStyle style) {
@@ -52,12 +51,12 @@ static UIImage *symbolImageAt(NSString *name, CGSize size, UIColor *on) {
     UIImageAsset *both = [UIImageAsset new];
     UITraitCollection *light = [UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleLight];
     UITraitCollection *dark = [UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleDark];
-    [both registerImage:drawn(on ?: UIColor.blackColor, UIUserInterfaceStyleLight) withTraitCollection:light];
-    [both registerImage:drawn(on ?: UIColor.whiteColor, UIUserInterfaceStyleDark) withTraitCollection:dark];
+    [both registerImage:drawn(UIColor.blackColor, UIUserInterfaceStyleLight) withTraitCollection:light];
+    [both registerImage:drawn(UIColor.whiteColor, UIUserInterfaceStyleDark) withTraitCollection:dark];
     return [both imageWithTraitCollection:dark];
 }
 
-static UIImage *symbolImage(NSString *name) { return symbolImageAt(name, CPListItem.maximumImageSize, nil); }
+static UIImage *symbolImage(NSString *name) { return symbolImageAt(name, CPListItem.maximumImageSize); }
 
 static UIColor *colorOf(NSNumber *rgb) {
     unsigned c = rgb.unsignedIntValue;
@@ -327,17 +326,16 @@ static const NSUInteger DEEPEST = 5;
     return header;
 }
 
-// Home's moods, and the library's own lists. The one picked is in the cover's color, as on the phone.
+// The library's own lists.
 - (NSArray<CPGridButton *> *)buttons:(NSArray<NSDictionary *> *)rows API_AVAILABLE(ios(26.0)) {
     CGSize size = CPListTemplate.maximumGridButtonImageSize;
     NSMutableArray<CPGridButton *> *made = [NSMutableArray new];
     __weak AeriCarDelegate *weakSelf = self;
     for (NSDictionary *row in rows) {
         if (made.count >= CPListTemplate.maximumHeaderGridButtonCount) break;
-        UIImage *image = symbolImageAt(row[@"symbol"], size, [row[@"on"] boolValue] ? colorOf(self.state[@"accent"]) : nil);
+        UIImage *image = symbolImageAt(row[@"symbol"], size);
         [made addObject:[[CPGridButton alloc] initWithTitleVariants:@[ row[@"title"] ] image:image handler:^(CPGridButton *b) {
-            if (row[@"opens"]) [weakSelf open:row[@"opens"] title:row[@"title"] done:nil];
-            else if (row[@"chip"]) tellOf(@"Chip", row[@"chip"]);
+            [weakSelf open:row[@"opens"] title:row[@"title"] done:nil];
         }]];
     }
     return made.count ? made : nil;
