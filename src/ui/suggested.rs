@@ -212,7 +212,7 @@ pub(super) fn section(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         let dur_w = widgets::list_dur_w(shown.iter().copied());
         for (i, t) in shown.iter().enumerate() {
             ui.push_id(("suggested", &t.id), |ui| {
-                let o = widgets::RowOpts { dur_w, ..rows.opts(&app.liked, t, None, false) };
+                let o = widgets::RowOpts { dur_w, swipe: !rows.transfer_pick, ..rows.opts(&app.liked, t, None, false) };
                 ui.horizontal(|ui| {
                     let w = (ui.available_width() - 46.0).max(1.0);
                     let resp = ui.allocate_ui_with_layout(vec2(w, height), Layout::top_down(Align::Min), |ui| widgets::track_row(ui, t, &o, &mut app.actions)).inner;

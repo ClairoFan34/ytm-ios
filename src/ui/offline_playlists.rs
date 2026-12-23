@@ -256,6 +256,7 @@ pub(super) fn draw(app: &mut App, ui: &mut Ui, rows: &Rows) -> bool {
         let available = is_available(track);
         let mut opts = rows.opts(&app.liked, track, Some(i + 1), false);
         opts.dur_w = dur_w;
+        opts.swipe = available;
         if !available {
             opts.added = Some(crate::tr!("nav-offline-track-missing").to_owned());
         }

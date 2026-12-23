@@ -25,6 +25,8 @@ pub struct RowDrag {
     entry: Option<String>,
     /// The frame its list last showed it: a list that went away ended the drag.
     seen: u64,
+    /// Held by its handle, with a finger: it's shown in line with the list, not under the finger.
+    handle: bool,
 }
 
 /// A row let go somewhere new: `gap` is the place between rows it goes to (0 is above
@@ -97,7 +99,7 @@ fn grip_track(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, t: &T
         let grip = ui.interact(rect, id, Sense::DRAG);
         let held = drag.as_ref().is_some_and(|d| d.list == list && d.from == i);
         if grip.dragged_by(egui::PointerButton::Primary) && !held && ui.input(|input| input.pointer.is_decidedly_dragging()) {
-            *drag = Some(RowDrag { list, from: i, track: t.clone(), entry: entry.map(str::to_owned), seen: ui.ctx().cumulative_frame_nr() });
+            *drag = Some(RowDrag { list, from: i, track: t.clone(), entry: entry.map(str::to_owned), seen: ui.ctx().cumulative_frame_nr(), handle: false });
         }
     }
     // The picked-up row stays dimmed in its old place.
@@ -106,11 +108,25 @@ fn grip_track(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, t: &T
     }
 }
 
+/// The handle a phone's queue rows are moved by, at `rect`: a finger there takes the song at
+/// once, as nothing else is done with it. Call after building the row.
+pub fn handle(ui: &Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, entry: &Entry, rect: Rect) {
+    let resp = super::widgets::named(ui.interact(rect, list.with(("handle", i)), Sense::CLICK | Sense::DRAG), crate::tr!("ui-move-song"));
+    // Clicks too, so a finger resting on it isn't a long press on the row beneath.
+    if resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
+        // Not the list's to scroll with, from the press on.
+        ui.ctx().set_dragged_id(resp.id);
+        *drag = Some(RowDrag { list, from: i, track: entry.track.clone(), entry: entry.jam_id().map(str::to_owned), seen: ui.ctx().cumulative_frame_nr(), handle: true });
+        super::phone::tap(super::phone::Tap::Firm);
+    }
+}
+
 /// Whether the pointer is a finger, as last seen (see `note_pointer`). egui gives a press
 /// to what was under it the frame before, so the grips have to be gone before a finger
 /// comes down: one there would take the swipe, and the list wouldn't scroll (#190).
 fn finger(ui: &Ui) -> bool {
-    ui.data(|d| d.get_temp::<bool>(finger_id())).unwrap_or(false)
+    // On a phone from the start, before one has come down.
+    ui.data(|d| d.get_temp::<bool>(finger_id())).unwrap_or_else(super::phone::on)
 }
 
 fn finger_id() -> Id {
@@ -134,7 +150,13 @@ pub fn note_pointer(ctx: &egui::Context, events: &[egui::Event]) {
 /// land, scrolls near the edges, and ends it when let go.
 pub fn feedback(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, rows: Rows) -> Option<Dropped> {
     let (from, id) = keep(ui, drag, list)?;
-    let (pos, down, dt) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down(), i.stable_dt));
+    // The system took the finger away (a call, a gesture of its own): nothing moves.
+    if ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Touch { phase: egui::TouchPhase::Cancel, .. }))) {
+        *drag = None;
+        return None;
+    }
+    // A finger is gone in the frame it lets go: where it did is `interact_pos`.
+    let (pos, down, dt) = ui.input(|i| (i.pointer.latest_pos().or(i.pointer.interact_pos()), i.pointer.primary_down(), i.stable_dt));
     let clip = ui.clip_rect();
     let h = row_height(ui);
     let width = ui.max_rect().x_range();
@@ -154,6 +176,7 @@ pub fn feedback(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, rows: Rows) -
             ui.scroll_with_delta(Vec2::new(0.0, speed * dt));
         }
     }
+    let pos = pos.map(|p| if drag.as_ref().is_some_and(|d| d.handle) { pos2(width.min + 28.0, p.y) } else { p });
     follow(ui, drag, pos, width.span());
     None
 }
@@ -387,7 +410,7 @@ mod tests {
                     let (songs, drag, clicked) = (&self.songs, &mut self.drag, &mut self.clicked);
                     visible_rows(ui, songs.len(), |ui, i| {
                         grip(ui, drag, id, i, &songs[i]);
-                        let o = RowOpts { number: None, show_album: false, plays_col: false, dur_w: 52.0, current: false, playing: false, accent: egui::Color32::RED, time: 0.0, liked: false, added: None, pick: false, selected: None, remove: None, queue_remove: None, album_artists: false, replays: false, hidden: false, artist_col: false };
+                        let o = RowOpts { number: None, show_album: false, plays_col: false, dur_w: 52.0, current: false, playing: false, accent: egui::Color32::RED, time: 0.0, liked: false, added: None, pick: false, selected: None, remove: None, queue_remove: None, album_artists: false, replays: false, hidden: false, artist_col: false, swipe: false, grip: false };
                         if track_row(ui, &songs[i], &o, &mut acts).clicked() {
                             clicked.push(i);
                         }
@@ -502,7 +525,7 @@ mod tests {
     #[test]
     fn a_drag_left_behind_by_another_list_doesnt_block_a_new_one() {
         let mut l = List::new(40);
-        l.drag = Some(RowDrag { list: egui::Id::unique("gone"), from: 0, track: song(0), entry: None, seen: 0 });
+        l.drag = Some(RowDrag { list: egui::Id::unique("gone"), from: 0, track: song(0), entry: None, seen: 0, handle: false });
         l.pick_up(1, 300.0);
         l.glide_to(l.on_row(5, 300.0));
         l.button(false);

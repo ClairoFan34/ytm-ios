@@ -65,6 +65,7 @@ ui-empty-queue = Nothing queued yet
 ui-auto-similar = Autoplay similar songs
 ui-add-queue = Add to queue
 ui-remove-queue = Remove from queue
+ui-move-song = Move song
 ui-add-playlist = Add to playlist
 ui-suggested-songs = Suggested songs
 ui-suggested-refresh = Refresh

@@ -2136,6 +2136,10 @@ pub struct RowOpts {
     /// Settings › Appearance › Artist column in song lists: on a wide row, the artists in a
     /// column of their own instead of under the title.
     pub artist_col: bool,
+    /// On a phone, a finger takes the row sideways to play it next, or out of the queue (`row_swipe`).
+    pub swipe: bool,
+    /// In the queue on a phone: a handle in the duration's place, to move the song by.
+    pub grip: bool,
 }
 
 /// Where a song row's text columns go, from the left of its text (`x`) over `avail` points.
@@ -2393,12 +2397,18 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     // Picking: the cover (left 54 px) plays, the rest of the row picks.
     let hit_left = if o.pick && o.number.is_none() { rect.left() + 54.0 } else { rect.left() };
     let hit_rect = Rect::from_min_max(pos2(hit_left, rect.top()), pos2(rect.right() - 42.0, rect.bottom()));
+    let swiped = if o.swipe && !o.pick && o.selected.is_none() { super::row_swipe::row(ui, rect, t, o, acts) } else { 0.0 };
+    // Off its place, it stays within its own row.
+    let unswiped = ui.clip_rect();
+    if swiped != 0.0 {
+        ui.set_clip_rect(unswiped.intersect(rect));
+    }
     let resp = named(ui.interact(hit_rect, base.id.with("play"), Sense::click()), &song_name(&t.title, t.explicit)).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), base.id.with("h"), hovered, 0.15);
     // Grows or shrinks on the row's own place, the list around it staying put.
     let press = if resp.is_pointer_button_down_on() { crate::preset::active().app.controls.press_rows } else { 1.0 };
     let rect = if rl.hover_scale != 1.0 || press != 1.0 { Rect::from_center_size(rect.center(), rect.size() * (1.0 + (rl.hover_scale - 1.0) * h) * press) } else { rect };
-    let rect = rect.translate(vec2(0.0, -rl.hover_lift * h));
+    let rect = rect.translate(vec2(swiped, -rl.hover_lift * h));
     // What the title sits on, for the playing one's accent to stay readable on its fill. A
     // light page over art is the art under a white wash, gray 212 at its darkest
     // (shell::background), well below the theme's own background.
@@ -2596,7 +2606,12 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     }
     // Not `hovered`: the queue's drag grip counts as dragged from the press, which would hide
     // the × before the click lands. The queue leaves it out once a drag has really started.
-    match o.queue_remove.filter(|_| pointer_on(&base)) {
+    match o.queue_remove.filter(|_| pointer_on(&base) && !o.grip) {
+        _ if o.grip => {
+            for y in [cy - 5.0, cy, cy + 5.0] {
+                ui.painter().hline(egui::Rangef::new(right - 22.0, right - 6.0), y, egui::Stroke::new(1.5, dim));
+            }
+        }
         Some(i) => {
             let x = Rect::from_center_size(pos2(right - 14.0, cy), Vec2::splat(28.0));
             let xr = named(ui.interact(x, base.id.with("rm"), Sense::click()), crate::tr!("ui-remove-queue")).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -2628,7 +2643,16 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     }
     // Right-click anywhere on the row opens the same menu.
     context_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove.as_ref(), o.queue_remove, acts));
+    ui.set_clip_rect(unswiped);
     resp
+}
+
+/// Where a finger takes hold of the handle of a queue row (`RowOpts::grip`) in `row`, its
+/// whole width: the duration's column, clear of the ⋮ after it.
+pub fn grip_rect(row: Rect) -> Rect {
+    let pad = crate::preset::active().app.queue_look.pad.unwrap_or(crate::preset::active().app.row_look.pad);
+    let right = row.right() - 41.0 - pad;
+    Rect::from_min_max(pos2(right - 38.0, row.top()), pos2(right + 4.0, row.bottom()))
 }
 
 /// A time ending at `right`, in even-width digits when the theme has them.
@@ -4396,6 +4420,8 @@ mod double_click_tests {
             replays: false,
             hidden: false,
             artist_col: false,
+            swipe: false,
+            grip: false,
         }
     }
 

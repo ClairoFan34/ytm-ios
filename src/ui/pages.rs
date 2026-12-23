@@ -180,6 +180,8 @@ impl Rows {
             replays: self.replays && self.current.is(&t.id),
             hidden: false,
             artist_col: false,
+            swipe: false,
+            grip: false,
         }
     }
 }
@@ -430,6 +432,7 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
                 dur_w,
                 album_artists,
                 artist_col,
+                swipe: !rows.transfer_pick,
                 ..rows.opts(liked, t, number(i, t), show_album)
             };
             let credit_video = album.map(|album| album.artist_credit_video(i, &t.id));
@@ -1197,7 +1200,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
                 // Its own scope, so a picked-up row dims alone.
                 ui.push_id(i, |ui| {
                     row_drag::grip(ui, drag, ids("songs"), i, t);
-                    let o = RowOpts { pick, plays_col, dur_w, ..rows.opts(liked, t, None, false) };
+                    let o = RowOpts { pick, plays_col, dur_w, swipe: true, ..rows.opts(liked, t, None, false) };
                     let resp = arrive::item(ui, g, i, 10.0, |ui| track_row(ui, t, &o, acts));
                     if widgets::row_activated(ui, &resp, pick) {
                         acts.push(play(t));
@@ -1238,7 +1241,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
         for (i, t) in videos.iter().copied().take(VIDEOS_SHOWN).enumerate() {
             ui.push_id(("videos", i), |ui| {
                 row_drag::grip(ui, drag, ids("videos"), i, t);
-                let o = RowOpts { pick, plays_col, dur_w, ..rows.opts(liked, t, None, false) };
+                let o = RowOpts { pick, plays_col, dur_w, swipe: true, ..rows.opts(liked, t, None, false) };
                 let resp = track_row(ui, t, &o, acts);
                 if widgets::row_activated(ui, &resp, pick) {
                     acts.push(play(t));
@@ -1259,7 +1262,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
         for (i, t) in tracks.iter().copied().skip(4).enumerate() {
             ui.push_id(("more", i), |ui| {
                 row_drag::grip(ui, drag, ids("more"), i, t);
-                let o = RowOpts { pick, plays_col, dur_w, ..rows.opts(liked, t, None, true) };
+                let o = RowOpts { pick, plays_col, dur_w, swipe: true, ..rows.opts(liked, t, None, true) };
                 let resp = arrive::item(ui, g, i, 10.0, |ui| track_row(ui, t, &o, acts));
                 if widgets::row_activated(ui, &resp, pick) {
                     acts.push(play(t));
@@ -1281,7 +1284,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
         for (i, t) in episodes.iter().copied().take(6).enumerate() {
             ui.push_id(("episodes", i), |ui| {
                 row_drag::grip(ui, drag, ids("episodes"), i, t);
-                let o = RowOpts { pick, dur_w, ..rows.opts(liked, t, None, false) };
+                let o = RowOpts { pick, dur_w, swipe: true, ..rows.opts(liked, t, None, false) };
                 let resp = track_row(ui, t, &o, acts);
                 if widgets::row_activated(ui, &resp, pick) {
                     // An episode plays alone: a radio from it would queue songs after it.
@@ -1422,7 +1425,7 @@ fn search_all(app: &mut App, ui: &mut Ui, q: &str, section: SearchSection, pick:
     for (i, t) in found.iter().copied().enumerate() {
         ui.push_id(i, |ui| {
             row_drag::grip(ui, drag, list, i, t);
-            let o = RowOpts { pick, plays_col, dur_w, ..rows.opts(liked, t, None, section == SearchSection::Songs) };
+            let o = RowOpts { pick, plays_col, dur_w, swipe: true, ..rows.opts(liked, t, None, section == SearchSection::Songs) };
             let resp = arrive::item(ui, g, i, 10.0, |ui| track_row(ui, t, &o, acts));
             if widgets::row_activated(ui, &resp, pick) {
                 acts.push(search_play(t, pick, &current));
@@ -2086,7 +2089,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             // Its own scope, so a picked-up row dims alone.
             ui.push_id(i, |ui| {
                 row_drag::grip(ui, drag, list, i, t);
-                let o = RowOpts { plays_col, dur_w, ..rows.opts(&app.liked, t, None, true) };
+                let o = RowOpts { plays_col, dur_w, swipe: !rows.transfer_pick, ..rows.opts(&app.liked, t, None, true) };
                 let resp = track_row(ui, t, &o, acts);
                 if widgets::row_activated(ui, &resp, rows.transfer_pick) {
                     acts.push(rows.play(Action::Play(queue(), i)));

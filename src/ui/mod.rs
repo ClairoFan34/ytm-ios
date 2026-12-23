@@ -47,6 +47,7 @@ mod ratings;
 mod responses;
 mod resume;
 mod row_drag;
+mod row_swipe;
 mod saved;
 mod settings_file;
 mod seek_wheel;
