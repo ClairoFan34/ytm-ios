@@ -2563,7 +2563,7 @@ fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyric
         ui.label(egui::RichText::new(crate::tr!("player-lyrics-unsynced")).font(theme::regular(13.0)).color(theme::text_faint()));
         ui.add_space(14.0);
         let style = app.lyric_prefs.style(app.look());
-        let size = style.plain_size().min(rect.width() / 14.0).max(18.0);
+        let size = style.plain_size().min(rect.width() / 14.0).max(18.0) * app.lyric_prefs.text_scale;
         for (i, l) in lyrics.lines.iter().enumerate() {
             let weight = app.lyric_prefs.weight.unwrap_or(style.weight);
             let roman = if app.show_roman && app.roman_only { roman_for(l, extras, i) } else { None };
@@ -2722,7 +2722,28 @@ pub(super) fn sleep_row(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// Lyrics' text size: ‹ 100% ›, as in Settings › Lyrics, to change with them in view.
+fn text_size_row(app: &mut App, ui: &mut Ui) {
+    let (min, max, step) = super::lyric_prefs::TEXT_SCALE;
+    let scale = app.lyric_prefs.text_scale;
+    let to = |v: f32| ((v * 100.0).round() / 100.0).clamp(min, max);
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
+    ui.painter().text(pos2(row.left() + 12.0, row.center().y), egui::Align2::LEFT_CENTER, crate::tr!("settings-text-size"), theme::regular(14.0), theme::text());
+    let mut sub = ui.new_child(egui::UiBuilder::new().max_rect(row.shrink2(vec2(8.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
+    sub.spacing_mut().item_spacing.x = 2.0;
+    if mini_icon(&mut sub, icon::CHEVRON_RIGHT, crate::tr!("settings-larger"), scale < max - 0.001).clicked() {
+        app.lyric_prefs.text_scale = to(scale + step);
+    }
+    sub.label(egui::RichText::new(format!("{:.0}%", scale * 100.0)).font(theme::regular(13.0)).color(theme::text()));
+    if mini_icon(&mut sub, icon::CHEVRON_LEFT, crate::tr!("settings-smaller"), scale > min + 0.001).clicked() {
+        app.lyric_prefs.text_scale = to(scale - step);
+    }
+}
+
 fn lyric_options(app: &mut App, ui: &mut Ui) {
+    if super::phone::on() && !app.no_lyrics() {
+        text_size_row(app, ui);
+    }
     if let Some((id, set)) = app.lyrics.as_ref() {
         let id = id.clone();
         let available = app.lyric_prefs.available(set);
@@ -2886,7 +2907,9 @@ fn switch_row(ui: &mut Ui, label: &str, on: &mut bool) {
 
 /// A small icon button (24 × 24).
 fn mini_icon(ui: &mut Ui, glyph: char, tip: &str, enabled: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(22.0, 24.0), if enabled { Sense::click() } else { Sense::hover() });
+    // Room for a finger on a phone.
+    let size = if super::phone::on() { vec2(40.0, 32.0) } else { vec2(22.0, 24.0) };
+    let (rect, resp) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
     let resp = named(resp, tip).on_hover_text(tip);
     let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() && enabled, 0.12);

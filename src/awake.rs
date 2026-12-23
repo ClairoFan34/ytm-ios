@@ -362,6 +362,7 @@ mod os {
 
     impl Hold {
         pub fn set(&mut self, keep: Keep) {
+            log::debug!("screen: {keep:?}");
             crate::ios::keep_screen_on(keep == Keep::Display);
         }
     }

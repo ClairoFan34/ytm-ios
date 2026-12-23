@@ -2610,8 +2610,10 @@ impl eframe::App for App {
         let video = self.shown_video().is_some_and(|t| {
             self.video.as_ref().is_some_and(|(id, p, _)| *id == t.id && p.as_ref().is_some_and(|p| !p.failed()))
         });
+        // A phone's screen also stays on over the lyrics, which are there to be read along.
+        let reading = phone::on() && self.np_open && self.np_tab == NpTab::Lyrics && !self.no_lyrics();
         if let Some(a) = &mut self.awake {
-            a.set(crate::awake::Keep::of(playing, video, self.keep_screen_on));
+            a.set(crate::awake::Keep::of(playing, video, self.keep_screen_on || reading));
         }
         self.request_lyric_extras();
         // Upload: files from the picker, or dropped onto the window.
