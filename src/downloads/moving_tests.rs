@@ -68,6 +68,7 @@ impl Place {
             saved: Vec::new(),
             by_video: HashMap::new(),
             moved: HashMap::new(),
+            app: None,
         })
     }
 

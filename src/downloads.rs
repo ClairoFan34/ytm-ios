@@ -28,6 +28,7 @@ use crate::model::Track;
 use crate::stream::Shared;
 
 mod moving;
+mod place;
 pub use moving::{Moved, Offer};
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -115,9 +116,15 @@ struct State {
     /// Files being moved to the folder's new name, or just moved (`moving`), from where they
     /// were: whoever has the old path finds the file.
     moved: HashMap<PathBuf, PathBuf>,
+    /// The app's own folder, where the system moves it (`place`).
+    app: Option<PathBuf>,
 }
 
 impl State {
+    fn empty() -> Self {
+        Self { index: HashMap::new(), file: PathBuf::new(), folder: music_folder().join(DEFAULT_NAMES[0]), default_name: DEFAULT_NAMES[0], per_list: false, per_artist: false, file_lyrics: FileLyrics::Synced, format: FileFormat::Aac, opus_only: false, gone: HashSet::new(), saved: Vec::new(), by_video: HashMap::new(), moved: HashMap::new(), app: None }
+    }
+
     /// Work out `by_video` again, after the index changed.
     fn relink(&mut self) {
         self.by_video.clear();
@@ -129,8 +136,7 @@ impl State {
     }
 }
 
-static STATE: LazyLock<RwLock<State>> =
-    LazyLock::new(|| RwLock::new(State { index: HashMap::new(), file: PathBuf::new(), folder: music_folder().join(DEFAULT_NAMES[0]), default_name: DEFAULT_NAMES[0], per_list: false, per_artist: false, file_lyrics: FileLyrics::Synced, format: FileFormat::Aac, opus_only: false, gone: HashSet::new(), saved: Vec::new(), by_video: HashMap::new(), moved: HashMap::new() }));
+static STATE: LazyLock<RwLock<State>> = LazyLock::new(|| RwLock::new(State::empty()));
 
 /// The default folder's name in the Music folder, and the one it had before the app was
 /// renamed, which those who have it keep.
@@ -170,7 +176,7 @@ pub fn default_name() -> &'static str {
 pub fn saved_folder() -> String {
     // Folder and name looked at in one go: a move changes both.
     let st = STATE.read().unwrap();
-    if st.folder == music_folder().join(st.default_name) { String::new() } else { st.folder.display().to_string() }
+    if st.folder == music_folder().join(st.default_name) { String::new() } else { place::written(&st.folder, st.app.as_deref()).display().to_string() }
 }
 
 /// The default folder's name: the `saved` one, else (the first launch since it has two) the
@@ -244,7 +250,7 @@ impl FileFormat {
 pub fn init(data_dir: &Path, folder: &str, default_name: &str, per_list: bool, file_lyrics: FileLyrics, format: FileFormat, opus_only: bool) {
     let file = data_dir.join("downloads.json");
     let mut unread = false;
-    let index: HashMap<String, Entry> = match std::fs::read(&file) {
+    let mut index: HashMap<String, Entry> = match std::fs::read(&file) {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
             unread = true;
             // Kept aside: the next save would overwrite the only record of these songs.
@@ -257,6 +263,9 @@ pub fn init(data_dir: &Path, folder: &str, default_name: &str, per_list: bool, f
             HashMap::new()
         }
     };
+    // Before anything looks for a file, or could take one for gone.
+    let app = place::app_folder();
+    let rewrite = place::find(&mut index, app.as_deref());
     let music = music_folder();
     let journal = moving::Journal::read(data_dir, &music);
     // The folder has its new name once a move is over, whether or not the settings were saved since.
@@ -273,7 +282,8 @@ pub fn init(data_dir: &Path, folder: &str, default_name: &str, per_list: bool, f
     st.index = index;
     st.relink();
     st.file = file;
-    st.folder = if folder.is_empty() { music.join(default_name) } else { PathBuf::from(folder) };
+    st.folder = if folder.is_empty() { music.join(default_name) } else { place::folder(folder, app.as_deref()) };
+    st.app = app;
     st.per_list = per_list;
     st.file_lyrics = file_lyrics;
     (st.format, st.opus_only) = (format, opus_only);
@@ -288,6 +298,9 @@ pub fn init(data_dir: &Path, folder: &str, default_name: &str, per_list: bool, f
         let alone = MOVING.write().unwrap_or_else(|e| e.into_inner());
         let _ = held.send(());
         moving::recover(&STATE, &data_dir, &music);
+        if rewrite {
+            write_index();
+        }
         drop(alone);
         // With the record of the songs unread, their folder is left as it is.
         let offer = if unread { None } else { moving::offer(&STATE, &music) };
@@ -440,7 +453,14 @@ fn save_index(state: &RwLock<State>, sync: bool) -> bool {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let (json, file) = {
         let st = state.read().unwrap();
-        (serde_json::to_vec(&st.index), st.file.clone())
+        let json = match st.app.as_deref() {
+            Some(app) => {
+                let place = |e: &Entry| Entry { path: place::written(&e.path, Some(app)), ..e.clone() };
+                serde_json::to_vec(&st.index.iter().map(|(id, e)| (id, place(e))).collect::<HashMap<_, _>>())
+            }
+            None => serde_json::to_vec(&st.index),
+        };
+        (json, st.file.clone())
     };
     let Ok(json) = json else { return false };
     let tmp = file.with_extension("json.tmp");
