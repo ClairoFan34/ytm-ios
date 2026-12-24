@@ -95,6 +95,11 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         if super::phone::on() && app.selection.on(&page) {
             ui.add_space(170.0);
         }
+        // Under Settings it's Settings that was tapped.
+        if !app.settings_open && std::mem::take(&mut app.to_top) {
+            app.scroll_back.stay();
+            super::to_top::scroll(ui);
+        }
     });
     app.page_scrolled = out.state.clamped_offset().y;
     if super::phone::on() {
@@ -3141,6 +3146,9 @@ fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
                 ui.add_space(room);
             }
         }
+        if std::mem::take(&mut app.to_top) {
+            super::to_top::scroll(ui);
+        }
     });
 }
 
@@ -3259,6 +3267,10 @@ fn settings_nav(app: &mut App, ui: &mut Ui, chevrons: bool) {
             }
         }
         ui.add_space(10.0);
+        // A narrow window's list is all there is to Settings: the Settings tab's own page.
+        if chevrons && std::mem::take(&mut app.to_top) {
+            super::to_top::scroll(ui);
+        }
     });
     if let Some(t) = pick {
         settings_open(app, t);
