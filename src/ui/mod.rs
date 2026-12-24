@@ -56,6 +56,7 @@ mod row_swipe;
 mod saved;
 mod settings_file;
 mod scroll_back;
+mod to_top;
 mod seek_wheel;
 mod shell;
 mod shuffle;
@@ -672,6 +673,8 @@ pub struct App {
     track_art: Option<crate::art::Art>,
     /// How far the page is scrolled.
     page_scrolled: f32,
+    /// The tab you're on was tapped again: its page goes back to the top (`to_top`).
+    to_top: bool,
     /// Where the page was left, while it loads again.
     scroll_back: scroll_back::ScrollBack,
     loading: bool,
@@ -1525,6 +1528,7 @@ impl App {
             page_changed: 0.0,
             page_insets: [0.0, 0.0],
             page_scrolled: 0.0,
+            to_top: false,
             scroll_back: Default::default(),
             video_art_at: 0.0,
             track_art: None,
@@ -2078,10 +2082,21 @@ impl App {
     }
 
     /// A phone's tab along the bottom: its page, with nothing to go back to, as in other
-    /// iPhone apps. Settings opens over the page, which keeps its way back.
+    /// iPhone apps. Settings opens over the page, which keeps its way back. On the tab's
+    /// own page already and scrolled down, it goes back to the top and isn't reloaded.
     fn go_tab(&mut self, page: Page) {
         let over = page == Page::Settings;
-        self.go(page);
+        let here = !self.np_open && if over {
+            self.settings_open
+        } else {
+            // The library's sections are all its own page.
+            !self.settings_open && (self.page == page || matches!((&self.page, &page), (Page::Library(_), Page::Library(_))))
+        };
+        if here && (over || self.page_scrolled >= 1.0) {
+            self.to_top = true;
+        } else {
+            self.go(page);
+        }
         if !over {
             self.back.clear();
             self.forward.clear();
