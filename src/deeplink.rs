@@ -7,8 +7,7 @@
 //! instance is already running, the new one hands the link over a named pipe (a Unix
 //! socket on Linux) and exits; the running instance queues it here and wakes the UI,
 //! which drains the queue with `take()` (the same pattern as `tray.rs`). On an iPhone the
-//! system hands links to the running app (`aeri_opened_link`), also from the share sheet
-//! (ios/share).
+//! system hands links to the running app (`aeri_opened_link`).
 
 use std::sync::Mutex;
 
@@ -111,8 +110,8 @@ fn received(msg: &str) -> Option<Link> {
     normalize(msg).map(Link::Jam).or_else(|| crate::link::parse(msg))
 }
 
-/// What a link the system opened the app with leads to: one of those above, or, from the share
-/// sheet, whatever link is in `aeri://open?link=TEXT`.
+/// What a link the system opened the app with leads to: one of those above, or, from a shortcut
+/// or another app, whatever link is in `aeri://open?link=TEXT`.
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 fn opened(link: &str) -> Option<Link> {
     let shared = url::Url::parse(link).ok().filter(|u| own_scheme(u.scheme()) && u.host_str() == Some("open"));
@@ -635,7 +634,7 @@ mod tests {
     #[test]
     fn links_the_system_opens() {
         let song = Some(Link::Song { id: "dQw4w9WgXcQ".into(), list: Some("PL0123456789".into()), start: Some(90) });
-        // Encoded as ios/share does it: all but letters and digits.
+        // Encoded as a shortcut would: all but letters and digits.
         assert_eq!(opened("aeri://open?link=https%3A%2F%2Fmusic%2Eyoutube%2Ecom%2Fwatch%3Fv%3DdQw4w9WgXcQ%26list%3DPL0123456789%26t%3D90%26si%3Dx"), song);
         // A message with a link in it.
         assert_eq!(opened("ytm-rs://open?link=so%20good%21%0Ahttps%3A%2F%2Fyoutu%2Ebe%2FdQw4w9WgXcQ%3Ft%3D90%26list%3DPL0123456789"), song);

@@ -3442,8 +3442,8 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
-        // Only an iPhone has the widgets.
-        if cfg!(target_os = "ios") {
+        // Only an iPhone has the widgets, and not the small download.
+        if cfg!(target_os = "ios") && super::car::widgets_installed() {
             let title = tr!("settings-widget-order");
             setting_row(ui, title, Some(tr!("settings-widget-order-desc")), |ui| {
                 let btn = dropdown_button(ui, app.widget_order.label(), 160.0, title);

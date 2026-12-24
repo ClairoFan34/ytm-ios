@@ -290,6 +290,12 @@ impl App {
     }
 }
 
+/// Whether this copy has the widgets: the small download (ios/build.sh) comes without them,
+/// and a sideloading tool can leave them out.
+pub fn installed() -> bool {
+    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("PlugIns/AeriWidgets.appex").is_dir())).unwrap_or(false)
+}
+
 /// The functions of ios/widget/App.swift.
 #[cfg(target_os = "ios")]
 mod native {
