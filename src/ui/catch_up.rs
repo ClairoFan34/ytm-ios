@@ -111,6 +111,7 @@ impl App {
             return;
         }
         self.check_server_queue(now);
+        self.followed.came_back();
         // Every kept playlist loads again when it's next opened, and the one on screen now.
         self.lists.outdate();
         self.request_library();

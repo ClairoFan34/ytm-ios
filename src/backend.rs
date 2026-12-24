@@ -31,6 +31,8 @@ pub struct UnlikeVersions {
 }
 
 pub enum Req {
+    /// What's on the pages of some followed artists, given when each was last looked at.
+    FollowedReleases(std::collections::BTreeMap<String, u64>),
     /// An own playlist's suggested songs, for request `generation` as the account of `epoch`:
     /// the first batch from the token its page named, or with `refresh` the next batch.
     Suggestions { playlist_id: String, token: String, refresh: bool, generation: u64, epoch: u64 },
@@ -271,12 +273,13 @@ impl Req {
             Req::SetCookie(_) => crate::tr!("nav-sign-in"),
             Req::Logout => crate::tr!("settings-sign-out"),
             Req::Reachable => crate::tr!("settings-network"),
+            Req::FollowedReleases(_) => crate::tr!("nav-new-from-followed"),
         }
     }
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Suggestions { .. } | Req::Account | Req::Channels | Req::ServerQueue { .. } | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(..) | Req::ChipFeedMore(..) | Req::Lyrics { .. } | Req::Segments { .. } | Req::Heatmap { .. } | Req::HookPreview { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::SongAlbum(_))
+        matches!(self, Req::Suggest { .. } | Req::Suggestions { .. } | Req::Account | Req::Channels | Req::ServerQueue { .. } | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(..) | Req::ChipFeedMore(..) | Req::Lyrics { .. } | Req::Segments { .. } | Req::Heatmap { .. } | Req::HookPreview { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::FollowedReleases(_) | Req::KeptListed { .. } | Req::SongAlbum(_))
     }
 }
 
@@ -619,7 +622,24 @@ pub enum PlaylistChange {
     RemovedFromLibrary,
 }
 
+/// What a look at followed artists found (`ui::followed`).
+#[derive(Debug)]
+pub struct FollowedReleases {
+    pub followed: Vec<String>,
+    pub pages: Vec<ArtistNewest>,
+}
+
+/// The albums and singles on one artist's page.
+#[derive(Debug)]
+pub struct ArtistNewest {
+    pub id: String,
+    pub name: String,
+    pub releases: Vec<Card>,
+}
+
 pub enum Resp {
+    /// `Req::FollowedReleases`'s answer; `None` if it didn't load.
+    FollowedReleases(Option<FollowedReleases>),
     Home(ytm::HomePage),
     HomeMore(ytm::HomePage),
     /// `Req::ChipFeed`'s answer, with the params asked for.
@@ -779,6 +799,7 @@ impl Resp {
         matches!(
             self,
             Resp::Home(_)
+                | Resp::FollowedReleases(_)
                 | Resp::HomeMore(_)
                 | Resp::ChipFeed(..)
                 | Resp::ChipFeedMore(..)
@@ -2439,6 +2460,9 @@ impl Backend {
                     self.forget_session().await;
                     Resp::LoggedIn(false)
                 }
+                Req::FollowedReleases(checked) => Resp::FollowedReleases(
+                    self.followed_releases(&checked).await.inspect_err(|e| log::warn!("followed artists' releases didn't load: {e:#}")).ok(),
+                ),
                 Req::Reachable => Resp::Reachable(ytmapi::reachable(&self.http()).await),
             }))
         }
@@ -2527,6 +2551,34 @@ impl Backend {
             query,
             scope: ytm::Scope::Everywhere,
         }))
+    }
+
+    /// The followed artists, and the albums and singles on the pages of those due a look.
+    async fn followed_releases(&self, checked: &std::collections::BTreeMap<String, u64>) -> anyhow::Result<FollowedReleases> {
+        let api = &*self.api;
+        let followed: Vec<String> = ytm::subscribed_artists(api)
+            .await?
+            .into_iter()
+            .filter_map(|c| match c.target {
+                Target::Artist(id) => Some(id),
+                _ => None,
+            })
+            .collect();
+        let due = crate::ui::followed::pick(&followed, checked, crate::unix_secs());
+        let mut pages = Vec::new();
+        // A few at a time; pages anyone can see, so asked signed out.
+        for few in due.chunks(4) {
+            let page = |i: usize| async move {
+                let id = few.get(i)?;
+                let page = ytm::artist(api, id, false).await.inspect_err(|e| log::warn!("followed artist {id}: {e:#}")).ok()?;
+                let releases = page.releases.into_iter().flat_map(|s| s.cards).collect();
+                Some(ArtistNewest { id: id.clone(), name: page.name, releases })
+            };
+            let (a, b, c, d) = tokio::join!(page(0), page(1), page(2), page(3));
+            pages.extend([a, b, c, d].into_iter().flatten());
+        }
+        anyhow::ensure!(due.is_empty() || !pages.is_empty(), "no artist page loaded");
+        Ok(FollowedReleases { followed, pages })
     }
 
     /// Saved playlists and albums.
