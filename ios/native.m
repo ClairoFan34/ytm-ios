@@ -319,6 +319,10 @@ void aeri_set_app_icon(const char *name) {
     });
 }
 
+bool aeri_reduce_motion(void) {
+    return UIAccessibilityIsReduceMotionEnabled();
+}
+
 void aeri_haptic(bool firm) {
     dispatch_async(dispatch_get_main_queue(), ^{
         static UIImpactFeedbackGenerator *light, *medium;

@@ -9,6 +9,7 @@ unsafe extern "C" {
     fn aeri_keep_screen_on(on: bool);
     fn aeri_open_url(url: *const c_char);
     fn aeri_haptic(firm: bool);
+    fn aeri_reduce_motion() -> bool;
     fn aeri_app_icon() -> *mut c_char;
     fn aeri_set_app_icon(name: *const c_char);
     fn aeri_watch_return();
@@ -93,6 +94,12 @@ pub fn safe_area() -> [f32; 4] {
     // SAFETY: it writes four numbers; on the main thread, which egui draws on.
     unsafe { aeri_safe_area(out.as_mut_ptr()) }
     out.map(|v| v as f32)
+}
+
+/// Settings › Accessibility › Motion › Reduce Motion. On the main thread.
+pub fn reduce_motion() -> bool {
+    // SAFETY: takes nothing, and reads one setting.
+    unsafe { aeri_reduce_motion() }
 }
 
 /// A small tap under the finger.

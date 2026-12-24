@@ -3255,44 +3255,49 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         let gap = if has_current { q.current_gap } else { 0.0 };
         // The songs below the current one are `gap` lower.
         let top = ui.cursor().top();
-        widgets::visible_rows_gap(ui, queue.len(), start, gap, |ui, i| {
+        let places = row_drag::Rows { top, first: 0, lowest: 0, end: queue.len(), accent, spaced: (gap > 0.0).then_some((start, gap)) };
+        // Where the song held would go: the others make way for it.
+        let held = row_drag::held(ui, drag, list, places);
+        let (playing, still) = (has_current.then_some(start), super::phone::reduce_motion());
+        widgets::visible_rows_around(ui, queue.len(), start, gap, |ui, i| {
             let entry = &queue[i];
             let t = &entry.track;
-            let current = i == start && has_current;
-            if movable && !picking && !current {
-                row_drag::grip_entry(ui, drag, list, i, entry);
-            }
-            let queue_remove = (!current && drag.is_none() && !picking).then_some(i);
-            let grip = movable && !picking && !current && super::phone::on();
-            let row = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), widgets::row_height(ui)));
-            // A jam's songs say who added them, and Smart shuffle's say so.
-            let added = match entry.jam.as_ref().and_then(|j| j.by.as_deref()) {
-                Some(name) => Some(crate::tr!("player-added-by", name = name)),
-                None => queue_state.is_mixed(&t.id).then(|| crate::tr!("settings-smart-shuffle").to_owned()),
-            };
-            let remove = own_row(entry).map(widgets::PlaylistRemove::Queued);
-            let o = widgets::RowOpts { current, added, remove, queue_remove, dur_w, selected: picking.then(|| queue_state.sel.rows.contains(&i)), hidden: app.hidden_tracks.contains(&t.id), swipe: movable && queue_remove.is_some(), grip, ..rows.opts(liked, t, None, false) };
-            let resp = widgets::track_row(ui, t, &o, acts);
-            if grip {
-                row_drag::handle(ui, drag, list, i, entry, widgets::grip_rect(row));
-            }
-            // Ctrl-click picks one, Shift-click a run of them, a plain one while picking
-            // toggles, and with Double-click to play picks it alone: the playing row picks
-            // like the rest.
-            let click = widgets::row_click(ui, &resp, false, picking, queue_state.sel.mode);
-            if let Some(pick) = click.pick {
-                *picked_click = Some((i, pick));
-            }
-            if click.play {
-                // The playing row pauses/resumes instead of doing nothing.
-                acts.push(if current { Action::TogglePlay } else { Action::QueueJump(i) });
-            }
+            row_drag::slid_row(ui, list, held, (i, &t.id), playing, gap, still, |ui| {
+                let current = i == start && has_current;
+                if movable && !picking && !current {
+                    row_drag::grip_entry(ui, drag, list, i, entry);
+                }
+                let queue_remove = (!current && drag.is_none() && !picking).then_some(i);
+                let grip = movable && !picking && !current && super::phone::on();
+                let row = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), widgets::row_height(ui)));
+                // A jam's songs say who added them, and Smart shuffle's say so.
+                let added = match entry.jam.as_ref().and_then(|j| j.by.as_deref()) {
+                    Some(name) => Some(crate::tr!("player-added-by", name = name)),
+                    None => queue_state.is_mixed(&t.id).then(|| crate::tr!("settings-smart-shuffle").to_owned()),
+                };
+                let remove = own_row(entry).map(widgets::PlaylistRemove::Queued);
+                let o = widgets::RowOpts { current, added, remove, queue_remove, dur_w, selected: picking.then(|| queue_state.sel.rows.contains(&i)), hidden: app.hidden_tracks.contains(&t.id), swipe: movable && queue_remove.is_some(), grip, ..rows.opts(liked, t, None, false) };
+                let resp = widgets::track_row(ui, t, &o, acts);
+                if grip {
+                    row_drag::handle(ui, drag, list, i, entry, widgets::grip_rect(row));
+                }
+                // Ctrl-click picks one, Shift-click a run of them, a plain one while picking
+                // toggles, and with Double-click to play picks it alone: the playing row picks
+                // like the rest.
+                let click = widgets::row_click(ui, &resp, false, picking, queue_state.sel.mode);
+                if let Some(pick) = click.pick {
+                    *picked_click = Some((i, pick));
+                }
+                if click.play {
+                    // The playing row pauses/resumes instead of doing nothing.
+                    acts.push(if current { Action::TogglePlay } else { Action::QueueJump(i) });
+                }
+            });
         });
-        let rows = row_drag::Rows { top, first: 0, lowest: 0, end: queue.len(), accent, spaced: (gap > 0.0).then_some((start, gap)) };
-        if let Some(d) = row_drag::feedback(ui, drag, list, rows) {
+        if let Some(d) = row_drag::feedback_slid(ui, drag, list, held) {
             acts.push(Action::QueueMove { from: d.from, gap: d.gap, id: d.id, entry: d.entry });
         }
-        if movable && let Some((gap, track)) = row_drag::receive(ui, drag, list, rows) {
+        if movable && let Some((gap, track)) = row_drag::receive(ui, drag, list, places) {
             acts.push(Action::QueueInsert { gap, track });
         }
         // Room under the last song for the pick bar, so it scrolls clear of the bar.
