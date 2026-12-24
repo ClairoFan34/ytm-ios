@@ -47,9 +47,14 @@ fn places(area: Rect) -> Places {
     let exit = Rect::from_min_size(pos2(inner.right() - EXIT.x, inner.top()), EXIT);
     // From the bottom up.
     let second = controls.with_min_y(controls.bottom() - SECOND_H);
-    let main_h = if wide { controls.height() - EXIT.y - SECOND_H - SEEK_H - 3.0 * GAP } else { (controls.height() * 0.24).clamp(110.0, 190.0) };
+    // On its side the height is short: the seek line shares Exit's row, to leave it to the buttons.
+    let main_h = if wide { controls.height() - EXIT.y - SECOND_H - 2.0 * GAP } else { (controls.height() * 0.24).clamp(110.0, 190.0) };
     let main = Rect::from_min_max(pos2(controls.left(), second.top() - GAP - main_h), pos2(controls.right(), second.top() - GAP));
-    let seek = Rect::from_min_max(pos2(controls.left(), main.top() - GAP - SEEK_H), pos2(controls.right(), main.top() - GAP));
+    let seek = if wide {
+        Rect::from_min_size(pos2(controls.left(), exit.center().y - SEEK_H / 2.0), vec2(exit.left() - GAP - controls.left(), SEEK_H))
+    } else {
+        Rect::from_min_max(pos2(controls.left(), main.top() - GAP - SEEK_H), pos2(controls.right(), main.top() - GAP))
+    };
     let (text, above) = if wide {
         let text = song.with_min_y(song.bottom() - TEXT_H);
         (text, song.with_max_y(text.top() - GAP))
@@ -206,7 +211,7 @@ mod tests {
 
     /// What's left of iPhone screens inside the status bar and home indicator, both ways up,
     /// from the smallest that runs iOS 17 to the largest.
-    const SCREENS: [(f32, f32); 6] = [(375.0, 647.0), (667.0, 355.0), (390.0, 763.0), (750.0, 369.0), (440.0, 860.0), (832.0, 419.0)];
+    const SCREENS: [(f32, f32); 7] = [(750.0, 305.0), (375.0, 647.0), (667.0, 355.0), (390.0, 763.0), (750.0, 369.0), (440.0, 860.0), (832.0, 419.0)];
 
     #[test]
     fn the_buttons_are_huge_and_nothing_overlaps() {

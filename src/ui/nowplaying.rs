@@ -2679,7 +2679,7 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
         widgets::song_actions_rest(ui, track, None, None, &mut app.actions);
         if cfg!(target_os = "ios") {
             menu_divider(ui);
-            if widgets::menu_action(ui, None, crate::tr!("player-car-mode")) {
+            if widgets::menu_action(ui, Some(icon::MAXIMIZE_2), crate::tr!("player-car-mode")) {
                 app.car_mode = true;
                 egui::Popup::close_all(ui.ctx());
             }
