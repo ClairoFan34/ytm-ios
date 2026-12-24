@@ -274,6 +274,30 @@ impl App {
                     h.loading_more = None;
                 }
             }
+            // Only into the mood still picked, under the videos switch it was asked with.
+            Resp::ChipFeed(params, page) => {
+                if let Some(c) = self.explore_chip.as_mut().filter(|c| c.params == params)
+                    && !home_is_stale(&page, self.home_videos)
+                {
+                    c.page = Some(HomeState {
+                        chips: Vec::new(),
+                        shelves: page.shelves,
+                        continuation: page.continuation,
+                        loading_more: None,
+                        picks_loading: false,
+                        picks_expanded: false,
+                    });
+                }
+            }
+            Resp::ChipFeedMore(params, page) => {
+                if let Some(h) = self.explore_chip.as_mut().filter(|c| c.params == params).and_then(|c| c.page.as_mut()) {
+                    h.loading_more = None;
+                    if !home_is_stale(&page, self.home_videos) {
+                        h.shelves.extend(page.shelves);
+                        h.continuation = page.continuation;
+                    }
+                }
+            }
             Resp::Explore(e) => {
                 self.explore = Some(e);
                 self.loading = false;
@@ -1387,6 +1411,7 @@ impl App {
             self.refresh();
         }
         self.home = None;
+        self.explore_chip = None;
         self.home_loading = true;
         self.home_mood = false;
         // The last account's: the next launch waits for this one's.
@@ -1431,6 +1456,13 @@ impl App {
         if let Some(h) = &mut self.home {
             h.loading_more = None;
             h.picks_loading = false;
+        }
+        if page {
+            // Unpicked rather than loading forever: tapping it again asks again.
+            self.explore_chip.take_if(|c| c.page.is_none());
+            if let Some(h) = self.explore_chip.as_mut().and_then(|c| c.page.as_mut()) {
+                h.loading_more = None;
+            }
         }
         self.toast(e);
     }

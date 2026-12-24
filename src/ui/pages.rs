@@ -10,9 +10,9 @@ use super::arrive;
 use super::widgets::{self, HeaderButton, RowOpts, card, card_sized, chip, h_scroll, h_scroll_widths, named, paint_cover, pill, shelf_arrows, shelf_header, shelf_header_action, track_row};
 use super::find::{ListFind, Sort};
 use super::row_drag::{self, RowDrag};
-use super::{Action, App, LibTab, Page, Selection};
+use super::{Action, App, HomeState, LibTab, Page, Selection};
 use crate::backend::{ArtistReleaseLoad, Collection, PlaylistSort, SearchResults, SearchSection};
-use crate::model::{Card, Link, ShelfKind, Target, Track};
+use crate::model::{Card, Chip, Link, ShelfKind, Target, Track};
 use crate::theme::{self, icon};
 use crate::ytm::{Scope, Spelling};
 
@@ -91,20 +91,29 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     });
     app.page_scrolled = out.state.clamped_offset().y;
     selection_bar(app, ui.ctx(), &page, out.inner_rect);
-    // Infinite scroll on home: fetch the next shelves when nearing the bottom.
-    if page == Page::Home {
+    // Infinite scroll on a feed: fetch the next shelves when nearing the bottom.
+    let mood = match &page {
+        Page::Explore if super::phone::on() => app.explore_chip.as_ref().map(|c| c.params.clone()),
+        _ => None,
+    };
+    let feed = match &page {
+        Page::Home => app.home.as_mut(),
+        _ => app.explore_chip.as_mut().filter(|_| mood.is_some()).and_then(|c| c.page.as_mut()),
+    };
+    if let Some(h) = feed {
         let remaining = out.content_size.y - (out.state.clamped_offset().y + out.inner_rect.height());
-        if let Some(h) = &mut app.home {
-            // A failed fetch reports nothing (it's a quiet request): allow a retry later.
-            if h.loading_more.is_some_and(|t| now - t > 20.0) {
-                h.loading_more = None;
-            }
-            if remaining < 700.0 && h.loading_more.is_none()
-                && let Some(token) = h.continuation.clone()
-            {
-                h.loading_more = Some(now);
-                app.backend.request(crate::backend::Req::HomeMore(token, app.home_videos));
-            }
+        // A failed fetch reports nothing (it's a quiet request): allow a retry later.
+        if h.loading_more.is_some_and(|t| now - t > 20.0) {
+            h.loading_more = None;
+        }
+        if remaining < 700.0 && h.loading_more.is_none()
+            && let Some(token) = h.continuation.clone()
+        {
+            h.loading_more = Some(now);
+            app.backend.request(match mood {
+                Some(params) => crate::backend::Req::ChipFeedMore(params, token, app.home_videos),
+                None => crate::backend::Req::HomeMore(token, app.home_videos),
+            });
         }
     }
 }
@@ -787,21 +796,31 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
 
 // ------------------------------------------------------------------ home
 
-fn home(app: &mut App, ui: &mut Ui, now: f64) {
-    if let Some(h) = &app.home
-        && !h.chips.is_empty()
-    {
-        ui.add_space(6.0);
-        let g = arrive::group(ui, "home-chips");
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
-            for (i, c) in h.chips.iter().enumerate() {
-                if arrive::item(ui, g, i, 6.0, |ui| chip(ui, browse_label(&c.title), c.selected)).clicked() {
-                    let params = if c.selected { None } else { c.params.clone() };
-                    app.actions.push(Action::HomeChip(params));
-                }
+/// Home's mood chips, wrapped onto as many lines as they take: the one clicked.
+fn mood_chips<'a>(ui: &mut Ui, id: &str, chips: &'a [Chip], selected: impl Fn(&Chip) -> bool) -> Option<&'a Chip> {
+    ui.add_space(6.0);
+    let g = arrive::group(ui, id);
+    let mut clicked = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+        for (i, c) in chips.iter().enumerate() {
+            if arrive::item(ui, g, i, 6.0, |ui| chip(ui, browse_label(&c.title), selected(c))).clicked() {
+                clicked = Some(c);
             }
-        });
+        }
+    });
+    clicked
+}
+
+fn home(app: &mut App, ui: &mut Ui, now: f64) {
+    // A phone has them at the top of Explore instead.
+    if !super::phone::on()
+        && let Some(h) = &app.home
+        && !h.chips.is_empty()
+        && let Some(c) = mood_chips(ui, "home-chips", &h.chips, |c| c.selected)
+    {
+        let params = if c.selected { None } else { c.params.clone() };
+        app.actions.push(Action::HomeChip(params));
     }
     // A refresh keeps showing the current feed; the skeleton is only for an empty one.
     if app.home.as_ref().is_none_or(|h| app.home_loading && h.shelves.is_empty()) {
@@ -815,13 +834,30 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
         ui.add_space(40.0);
         ui.label(RichText::new(crate::tr!("nav-empty")).color(theme::text_dim()));
     }
-    let mut more_picks = None;
     let picks = crate::model::quick_picks(&h.shelves, app.locale.hl);
     // Each chip's feed scrolls on its own.
     let chip = h.chips.iter().find(|c| c.selected).map(|c| c.title.as_str());
+    let more_picks = feed_shelves(ui, &rows, &app.liked, &mut app.actions, &mut app.hidden_home, h, chip, picks, widescreen);
+    let loading_more = h.loading_more.is_some();
+    if let Some(seed) = more_picks
+        && let Some(h) = &mut app.home
+    {
+        h.picks_loading = true;
+        app.backend.request(crate::backend::Req::MoreQuickPicks(seed));
+    }
+    if loading_more {
+        widgets::skeleton(ui, now, 1, card_side());
+    }
+}
+
+/// A Home feed's shelves, for the plain feed or a mood's. `picks` is the shelf that can
+/// ask for more songs: returns the song to ask from when it wants them.
+#[allow(clippy::too_many_arguments)]
+fn feed_shelves(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, acts: &mut Vec<Action>, hidden: &mut Vec<String>, h: &HomeState, chip: Option<&str>, picks: Option<usize>, widescreen: bool) -> Option<String> {
+    let mut more_picks = None;
     let mut hide_title = None;
     for (i, s) in h.shelves.iter().enumerate() {
-        if app.hidden_home.iter().any(|t| same_home_section(t, &s.title)) {
+        if hidden.iter().any(|t| same_home_section(t, &s.title)) {
             continue;
         }
         let mut hide = false;
@@ -835,14 +871,14 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
                 }
                 let (strap, thumb) = if s.own { (None, None) } else { (s.strapline.as_deref(), s.strap_thumb.as_deref()) };
                 if s.speed_dial {
-                    speed_dial_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, widescreen, Some(&mut hide));
+                    speed_dial_shelf(ui, liked, acts, &id, title, strap, thumb, &cards, widescreen, Some(&mut hide));
                 } else {
-                    cards_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, widescreen, Some(&mut hide));
+                    cards_shelf(ui, liked, acts, &id, title, strap, thumb, &cards, widescreen, Some(&mut hide));
                 }
             }
             ShelfKind::Songs { tracks, rows: n, episodes } => {
                 let more = picks == Some(i) && !h.picks_loading && !h.picks_expanded;
-                if song_grid(ui, &rows, &app.liked, &mut app.actions, &id, title, s.strapline.as_deref(), tracks, *n, !*episodes, more, Some(&mut hide)) && more {
+                if song_grid(ui, rows, liked, acts, &id, title, s.strapline.as_deref(), tracks, *n, !*episodes, more, Some(&mut hide)) && more {
                     more_picks = tracks.last().map(|t| t.id.clone());
                 }
             }
@@ -852,18 +888,9 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
         }
     }
     if let Some(t) = hide_title {
-        app.hidden_home.push(t);
+        hidden.push(t);
     }
-    let loading_more = h.loading_more.is_some();
-    if let Some(seed) = more_picks
-        && let Some(h) = &mut app.home
-    {
-        h.picks_loading = true;
-        app.backend.request(crate::backend::Req::MoreQuickPicks(seed));
-    }
-    if loading_more {
-        widgets::skeleton(ui, now, 1, card_side());
-    }
+    more_picks
 }
 
 /// A Home section's title as Home shows it.
@@ -1022,6 +1049,37 @@ fn speed_dial_two_rows(widths: &[f32], full: f32, gap: f32) -> bool {
 
 fn explore(app: &mut App, ui: &mut Ui, now: f64) {
     page_title(ui, crate::tr!("nav-explore"));
+    // On a phone Home's mood chips are here: a picked one's feed takes the page's place.
+    let chips: &[Chip] = app.home.as_ref().filter(|_| super::phone::on()).map_or(&[], |h| &h.chips);
+    let picked = app.explore_chip.as_ref().filter(|_| super::phone::on());
+    if !chips.is_empty() {
+        let params = picked.map(|p| p.params.as_str());
+        // Home's own "selected" chip is left out: it says nothing about this page.
+        if let Some(c) = mood_chips(ui, "explore-chips", chips, |c| params.is_some() && c.params.as_deref() == params)
+            && c.params.is_some()
+        {
+            let next = c.params.clone().filter(|p| Some(p.as_str()) != params);
+            app.actions.push(Action::ExploreChip(next));
+        }
+    }
+    if let Some(picked) = picked {
+        let Some(h) = &picked.page else {
+            placeholder(app, ui, now, 3, card_side());
+            return;
+        };
+        if h.shelves.is_empty() {
+            ui.add_space(40.0);
+            ui.label(RichText::new(crate::tr!("nav-empty")).color(theme::text_dim()));
+        }
+        let widescreen = app.home_videos && app.home_video_widescreen;
+        let rows = Rows::new(app, now);
+        let chip = chips.iter().find(|c| c.params.as_deref() == Some(picked.params.as_str())).map(|c| c.title.as_str());
+        feed_shelves(ui, &rows, &app.liked, &mut app.actions, &mut app.hidden_home, h, chip, None, widescreen);
+        if h.loading_more.is_some() {
+            widgets::skeleton(ui, now, 1, card_side());
+        }
+        return;
+    }
     if app.explore.is_none() {
         placeholder(app, ui, now, 2, card_side());
         return;
@@ -1042,7 +1100,7 @@ fn explore(app: &mut App, ui: &mut Ui, now: f64) {
     }
     card_row(ui, "ex-charts", crate::tr!("nav-charts"), &e.charts, &mut app.actions);
     for g in &e.moods {
-        mood_grid(ui, g, &mut app.actions);
+        mood_grid(ui, g, chips, &mut app.actions);
     }
 }
 
@@ -1121,7 +1179,12 @@ pub(super) fn browse_label(title: &str) -> &str {
 }
 
 /// A group of Moods & genres: its categories in as many columns as fit, each opening its page.
-fn mood_grid(ui: &mut Ui, g: &crate::ytm::MoodGroup, acts: &mut Vec<Action>) {
+/// Those already among the page's `chips` are left out, and a group with none left.
+fn mood_grid(ui: &mut Ui, g: &crate::ytm::MoodGroup, chips: &[Chip], acts: &mut Vec<Action>) {
+    let moods: Vec<&crate::ytm::Mood> = g.moods.iter().filter(|m| !in_chips(chips, &m.title)).collect();
+    if moods.is_empty() {
+        return;
+    }
     let arr = arrive::group(ui, ("moods", &g.title));
     arrive::item(ui, arr, 0, 10.0, |ui| shelf_header(ui, browse_label(&g.title), None, None, None));
     let gap = 14.0;
@@ -1131,12 +1194,16 @@ fn mood_grid(ui: &mut Ui, g: &crate::ytm::MoodGroup, acts: &mut Vec<Action>) {
     let bw = ((w - gap * (cols - 1.0)) / cols - 0.5).max(60.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(gap, gap);
-        for (i, m) in g.moods.iter().enumerate() {
+        for (i, m) in moods.iter().enumerate() {
             if arrive::item(ui, arr, 1 + i / 2, 10.0, |ui| mood_button(ui, m, bw)).clicked() {
                 acts.push(Action::Go(Page::Mood(m.params.clone())));
             }
         }
     });
+}
+
+fn in_chips(chips: &[Chip], title: &str) -> bool {
+    chips.iter().any(|c| c.title.eq_ignore_ascii_case(title))
 }
 
 /// A category's button: its name, and the stripe of its own colour down the left edge.

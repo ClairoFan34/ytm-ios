@@ -539,6 +539,10 @@ impl App {
                 self.home_mood = params.is_some();
                 self.request_home(params);
             }
+            Action::ExploreChip(params) => {
+                self.explore_chip = params.map(|params| super::ExploreChip { params, page: None });
+                self.request_explore_chip();
+            }
             Action::OpenNowPlaying(open) => {
                 if self.current().is_some() {
                     self.set_np_open(open);

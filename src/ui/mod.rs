@@ -367,6 +367,8 @@ pub enum Action {
     /// Subscribe to the open artist (true), or unsubscribe.
     Subscribe(bool),
     HomeChip(Option<String>),
+    /// A phone's mood chips, at the top of Explore: the one picked, or none.
+    ExploreChip(Option<String>),
     OpenNowPlaying(bool),
     /// Into the mini player (true) or back to the full window.
     Mini(bool),
@@ -524,6 +526,13 @@ pub struct HomeState {
     pub picks_expanded: bool,
 }
 
+pub struct ExploreChip {
+    /// The chip's, as Home sent it.
+    pub params: String,
+    /// Its feed, once it's in.
+    pub page: Option<HomeState>,
+}
+
 pub struct Channels {
     pub resp_rx: Receiver<Resp>,
     pub audio_rx: Receiver<AudioEvent>,
@@ -677,6 +686,8 @@ pub struct App {
     /// The Home last asked for is a mood's, not the plain feed (kept for the next launch).
     home_mood: bool,
     explore: Option<Explore>,
+    /// The mood picked at the top of a phone's Explore.
+    explore_chip: Option<ExploreChip>,
     /// The Moods & genres category last opened.
     mood: Option<crate::ytm::MoodPage>,
     search: Option<SearchResults>,
@@ -1839,6 +1850,7 @@ impl App {
             smoke: None,
             zoom: 1.0,
             home_mood: false,
+            explore_chip: None,
         };
         app.queue.hide_explicit = hide_explicit;
         app.find.hide_explicit = hide_explicit;
@@ -2060,6 +2072,9 @@ impl App {
         if self.page == Page::Home {
             self.home_stale = true;
         }
+        if self.page == Page::Explore && self.explore_chip.as_ref().is_some_and(|c| c.page.is_some()) {
+            self.request_explore_chip();
+        }
         let changed = self.page_changed;
         self.page_loaded();
         self.page_changed = changed;
@@ -2106,7 +2121,21 @@ impl App {
                 self.home_mood = false;
                 Some(Req::Home(None, self.home_videos))
             }
-            Page::Explore => Some(Req::Explore(self.preferred_artist_ids())),
+            Page::Explore => {
+                // A phone's mood chips come with Home's feed.
+                if phone::on() {
+                    if self.home_due() {
+                        self.home_loading = true;
+                        self.home_mood = false;
+                        self.request_home(None);
+                    }
+                    // One that failed while you were elsewhere.
+                    if self.explore_chip.as_ref().is_some_and(|c| c.page.is_none()) {
+                        self.request_explore_chip();
+                    }
+                }
+                Some(Req::Explore(self.preferred_artist_ids()))
+            }
             // Explore's own list: asked for only when opened without it (a restart, a link).
             Page::NewReleases if self.explore.is_none() => Some(Req::Explore(self.preferred_artist_ids())),
             Page::Mood(p) if self.mood.as_ref().is_none_or(|m| &m.params != p) => Some(Req::Mood(p.clone())),
@@ -2188,6 +2217,13 @@ impl App {
     }
 
     /// Ask for Home (`params`: a mood chip's): Home waits for this one now.
+    /// Asks for the feed of the mood picked on Explore.
+    pub(super) fn request_explore_chip(&mut self) {
+        if let Some(c) = &self.explore_chip {
+            self.backend.request_load(Req::ChipFeed(c.params.clone(), self.home_videos), self.page_load);
+        }
+    }
+
     pub(super) fn request_home(&mut self, params: Option<String>) {
         self.home_stale = true;
         self.home_load = self.next_load();
