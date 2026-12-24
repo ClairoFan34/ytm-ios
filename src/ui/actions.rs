@@ -8,6 +8,7 @@ use crate::link::Link;
 use crate::model::{Target, Track};
 use crate::ytm::SongRating;
 
+use super::folders;
 use super::lists::{self, LIBRARY_SONGS, LIKED_MUSIC};
 use super::queue::{QueueFill, QueueList};
 use super::undo::Undo;
@@ -361,6 +362,17 @@ impl App {
                 self.pinned.retain(|p| *p != id);
                 if on {
                     self.pinned.insert(0, id);
+                }
+            }
+            Action::PickFolder(playlist) => self.dialog = Some(Dialog::PickFolder { playlist }),
+            Action::MoveToFolder(playlist, into) => folders::put(&mut self.folders, &playlist, into),
+            Action::NameFolder(folder, with) => {
+                let name = folder.and_then(|id| folders::get(&self.folders, id)).map(|f| f.name.clone()).unwrap_or_default();
+                self.dialog = Some(Dialog::NameFolder { folder, name, with });
+            }
+            Action::RemoveFolder(id) => {
+                if let Some(f) = folders::get(&self.folders, id) {
+                    self.dialog = Some(Dialog::ConfirmRemoveFolder { id, name: f.name.clone() });
                 }
             }
             Action::HideInSidebar(id, on) => {

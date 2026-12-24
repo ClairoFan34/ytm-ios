@@ -261,6 +261,19 @@ impl App {
             }
             return;
         }
+        if let Some(Dialog::ConfirmRemoveFolder { id, name }) = &self.dialog {
+            let (id, name) = (*id, name.clone());
+            let body = crate::tr!("dialog-remove-folder-body", name = name.as_str());
+            match confirm(ctx, crate::tr!("dialog-remove-folder-title"), &body, crate::tr!("ui-remove"), crate::tr!("nav-folder-remove")) {
+                Some(true) => {
+                    self.dialog = None;
+                    self.folders.retain(|f| f.id != id);
+                }
+                Some(false) => self.dialog = None,
+                None => {}
+            }
+            return;
+        }
         if let Some(Dialog::ConfirmDeleteUpload { entity, title }) = &self.dialog {
             let (entity, title) = (entity.clone(), title.clone());
             let body = crate::tr!("dialog-delete-upload-body", title = title.as_str());
@@ -323,6 +336,10 @@ impl App {
             Dialog::PickPlaylist { .. } => crate::tr!("ui-add-playlist"),
             Dialog::NewPlaylist { .. } => crate::tr!("ui-new-playlist"),
             Dialog::EditPlaylist { .. } => crate::tr!("dialog-edit-playlist"),
+            Dialog::PickFolder { .. } => crate::tr!("widget-move-folder"),
+            Dialog::NameFolder { folder: None, .. } => crate::tr!("nav-new-folder"),
+            Dialog::NameFolder { .. } => crate::tr!("nav-folder-rename"),
+            Dialog::ConfirmRemoveFolder { .. } => crate::tr!("nav-folder-remove"),
             Dialog::ConfirmDelete { .. } => crate::tr!("dialog-delete-playlist"),
             Dialog::ConfirmDeleteUpload { .. } => crate::tr!("dialog-delete-upload"),
             Dialog::ConfirmClearCache => crate::tr!("settings-clear-cache"),
@@ -358,7 +375,9 @@ impl App {
                 Dialog::SongInfo { .. } => 7,
                 Dialog::Description { .. } => 8,
                 Dialog::ManualLyrics(_) => 9,
-                Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmClearHistory | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => 6,
+                Dialog::PickFolder { .. } => 10,
+                Dialog::NameFolder { .. } => 11,
+                Dialog::ConfirmDelete { .. } | Dialog::ConfirmRemoveFolder { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmClearHistory | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => 6,
             },
         ));
         // The same modal card as "Delete playlist?" and the update dialog.
@@ -433,6 +452,57 @@ impl App {
                         }
                         done |= cancel;
                     }
+                    Dialog::PickFolder { playlist } => {
+                        if dialog_row(ui, None, Some(theme::icon::LIST_PLUS), crate::tr!("nav-new-folder"), None) {
+                            self.actions.push(Action::NameFolder(None, Some(playlist.clone())));
+                            done = true;
+                        }
+                        ui.add_space(6.0);
+                        pages::divider(ui);
+                        ui.add_space(6.0);
+                        let in_now = super::folders::of(&self.folders, playlist).map(|f| f.id);
+                        let tall = (ctx.content_rect().height() - 300.0).clamp(120.0, 340.0);
+                        egui::ScrollArea::vertical().max_height(tall).auto_shrink([false, true]).show(ui, |ui| {
+                            for f in &self.folders {
+                                let tick = if in_now == Some(f.id) { Tick::On } else { Tick::Off };
+                                // A tap on the folder it's in takes it out.
+                                if ui.push_id(f.id, |ui| dialog_row(ui, None, Some(theme::icon::FOLDER_OPEN), &f.name, Some(tick))).inner {
+                                    self.actions.push(Action::MoveToFolder(playlist.clone(), (tick == Tick::Off).then_some(f.id)));
+                                    done = true;
+                                }
+                            }
+                        });
+                        ui.add_space(18.0);
+                        // A tap on a folder moves it at once, so there's only leaving.
+                        done |= ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::pill(ui, crate::tr!("ui-cancel"), None, false).clicked()).inner;
+                    }
+                    Dialog::NameFolder { folder, name, with } => {
+                        let field = text_field(ui, crate::tr!("dialog-name"), name, false, crate::tr!("dialog-folder-hint"));
+                        if ui.memory(|m| m.focused().is_none()) { field.request_focus(); }
+                        ui.add_space(8.0);
+                        ui.label(egui::RichText::new(crate::tr!("dialog-folder-note")).font(theme::regular(12.5)).color(theme::text_faint()));
+                        ui.add_space(24.0);
+                        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        let save = if folder.is_none() { crate::tr!("ui-create") } else { crate::tr!("settings-save") };
+                        let (ok, _, cancel) = dialog_buttons(ui, save, None, !name.trim().is_empty(), accent);
+                        if (ok || enter) && !name.trim().is_empty() {
+                            match folder {
+                                Some(id) => {
+                                    if let Some(f) = self.folders.iter_mut().find(|f| f.id == *id) {
+                                        f.name = name.trim().to_owned();
+                                    }
+                                }
+                                None => {
+                                    let id = super::folders::add(&mut self.folders, name.trim());
+                                    if let Some(playlist) = with {
+                                        super::folders::put(&mut self.folders, playlist, Some(id));
+                                    }
+                                }
+                            }
+                            done = true;
+                        }
+                        done |= cancel;
+                    }
                     Dialog::EditPlaylist { id, title, description, privacy, thumbs, cover } => {
                         let picked = {
                             let mut slot = self.picked_cover.lock().unwrap();
@@ -498,7 +568,7 @@ impl App {
                         done = song_info_dialog(ui, track, credits, audio.as_ref());
                     }
                     Dialog::Description { text, .. } => done = description_dialog(ui, text),
-                    Dialog::ManualLyrics(_) | Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmClearHistory | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
+                    Dialog::ManualLyrics(_) | Dialog::ConfirmDelete { .. } | Dialog::ConfirmRemoveFolder { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmClearHistory | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
                 }
             });
         });

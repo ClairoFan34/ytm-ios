@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 
 use egui::{Align2, Color32, Rect, RichText, Sense, Ui, Vec2, pos2, vec2};
 
+use super::folders::Folder;
 use super::arrive;
 use super::widgets::{self, HeaderButton, RowOpts, card, card_sized, chip, h_scroll, h_scroll_widths, named, paint_cover, pill, shelf_arrows, shelf_header, shelf_header_action, track_row};
 use super::find::{ListFind, Sort};
@@ -84,6 +85,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             Page::Album(id) | Page::Playlist(id) => collection(app, ui, id, now),
             Page::Artist(id) => artist(app, ui, id, now),
             Page::Library(tab) => library(app, ui, *tab, now),
+            Page::Folder(id) => folder(app, ui, *id, now),
             Page::Settings => {}
             Page::Transfer => super::transfer::page(app, ui, now),
             Page::Jam => super::jam::page(app, ui),
@@ -616,7 +618,7 @@ fn sort_options(page: &Page) -> Vec<(Sort, &'static str)> {
         Page::Library(LibTab::History) => (crate::tr!("ui-recently-played"), true),
         Page::Library(LibTab::Uploads) => (crate::tr!("ui-recently-added"), true),
         Page::Library(LibTab::Downloads) => (crate::tr!("ui-newest-first"), true),
-        Page::Library(LibTab::Playlists | LibTab::Albums | LibTab::Artists | LibTab::Podcasts) => return vec![(Sort::Default, crate::tr!("ui-recent")), (Sort::Title, "A–Z"), (Sort::TitleDesc, "Z–A")],
+        Page::Folder(_) | Page::Library(LibTab::Playlists | LibTab::Albums | LibTab::Artists | LibTab::Podcasts) => return vec![(Sort::Default, crate::tr!("ui-recent")), (Sort::Title, "A–Z"), (Sort::TitleDesc, "Z–A")],
         _ => return Vec::new(),
     };
     let mut options = vec![(Sort::Default, own)];
@@ -2388,6 +2390,44 @@ fn more_link(ui: &mut Ui, label: &str) -> bool {
 
 // ------------------------------------------------------------------ library
 
+/// Library's cards. `side`: the pinned and the hidden, on Library › Playlists, where
+/// playlists are pinned or hidden. `folders`: tiles that go after the pinned cards.
+fn card_grid(ui: &mut Ui, cards: &[Card], order: &[usize], side: Option<(&[String], &[String])>, folders: &[Folder], acts: &mut Vec<Action>) {
+    let has = |list: &[String], i: usize| matches!(&cards[i].target, Target::Playlist(id) if list.contains(id));
+    let pinned = side.map_or(0, |(pinned, _)| order.iter().take_while(|&&i| has(pinned, i)).count());
+    let g = arrive::group(ui, "library-grid");
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(20.0, 22.0);
+        for k in 0..order.len() + folders.len() {
+            if let Some(f) = k.checked_sub(pinned).and_then(|n| folders.get(n)) {
+                let size = card_side();
+                arrive::item(ui, g, k, 16.0, |ui| super::folders::card(ui, f, cards, size, acts));
+                continue;
+            }
+            let i = order[if k < pinned { k } else { k - folders.len() }];
+            let pin = side.map(|(pinned, hidden)| widgets::Side { pinned: has(pinned, i), hidden: has(hidden, i) });
+            arrive::item(ui, g, k, 16.0, |ui| card(ui, &cards[i], card_side(), false, pin, acts));
+        }
+    });
+}
+
+/// A phone's folder of playlists, opened from Library.
+fn folder(app: &mut App, ui: &mut Ui, id: u64, now: f64) {
+    let Some(f) = super::folders::get(&app.folders, id) else {
+        // Removed since it was opened.
+        app.actions.push(Action::Go(Page::Library(LibTab::Playlists)));
+        return;
+    };
+    super::folders::header(ui, f, &mut app.actions);
+    let Some(lib) = &app.library else {
+        placeholder(app, ui, now, 2, card_side());
+        return;
+    };
+    let order = super::collections::pinned_first(&app.pinned, &lib.playlists, app.find.cards(&app.page, &lib.playlists));
+    let order = super::folders::inside(f, &lib.playlists, order);
+    card_grid(ui, &lib.playlists, &order, Some((&app.pinned, &app.hidden)), &[], &mut app.actions);
+}
+
 fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
     page_title(ui, tr!("nav-library"));
     ui.add_space(12.0);
@@ -2417,20 +2457,6 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
         }
         return;
     }
-    // `side`: the pinned and the hidden, on Library › Playlists, where playlists are pinned or hidden.
-    let grid = |ui: &mut Ui, cards: &[Card], order: &[usize], side: Option<(&[String], &[String])>, acts: &mut Vec<Action>| {
-        let g = arrive::group(ui, "library-grid");
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(20.0, 22.0);
-            for (k, &i) in order.iter().enumerate() {
-                let pin = side.map(|(pinned, hidden)| {
-                    let has = |list: &[String]| matches!(&cards[i].target, Target::Playlist(id) if list.contains(id));
-                    widgets::Side { pinned: has(pinned), hidden: has(hidden) }
-                });
-                arrive::item(ui, g, k, 16.0, |ui| card(ui, &cards[i], card_side(), false, pin, acts));
-            }
-        });
-    };
     let rows = Rows::new(app, now);
     let plain = |_: usize, _: &Track| None;
     match tab {
@@ -2580,6 +2606,9 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 if tab == LibTab::Playlists && pill(ui, crate::tr!("ui-new-playlist"), None, false).clicked() {
                     app.actions.push(Action::NewPlaylist(Vec::new()));
                 }
+                if tab == LibTab::Playlists && super::phone::on() && pill(ui, crate::tr!("nav-new-folder"), None, false).clicked() {
+                    app.actions.push(Action::NameFolder(None, None));
+                }
                 if !cards.is_empty() {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| sort_pill(ui, &mut app.find, page));
                 }
@@ -2597,7 +2626,9 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             }
             let side = (tab == LibTab::Playlists).then_some((app.pinned.as_slice(), app.hidden.as_slice()));
             let order = super::collections::pinned_first(side.map_or(&[][..], |s| s.0), cards, app.find.cards(page, cards));
-            grid(ui, cards, &order, side, &mut app.actions);
+            let folders = if tab == LibTab::Playlists && super::phone::on() { app.folders.as_slice() } else { &[] };
+            let order = if folders.is_empty() { order } else { super::folders::outside(folders, &app.pinned, cards, order) };
+            card_grid(ui, cards, &order, side, folders, &mut app.actions);
         }
     }
 }

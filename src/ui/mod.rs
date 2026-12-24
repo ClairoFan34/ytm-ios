@@ -23,6 +23,7 @@ mod theme_store;
 mod dev;
 mod dialogs;
 mod find;
+mod folders;
 mod hotkeys;
 mod integrations;
 mod jam;
@@ -111,6 +112,8 @@ pub enum Page {
     Transfer,
     /// Listen together.
     Jam,
+    /// A phone's playlist folder, by its id (`folders`).
+    Folder(u64),
 }
 
 #[derive(Clone, Copy, PartialEq, Hash, Debug)]
@@ -332,6 +335,15 @@ pub enum Action {
     Share(Target),
     /// Keep a playlist at the top of the sidebar and Library › Playlists (true), or not.
     Pin(String, bool),
+    /// Choose the folder a playlist (by id) is in.
+    PickFolder(String),
+    /// Move a playlist into a folder, or out of its folder.
+    MoveToFolder(String, Option<u64>),
+    /// Ask a folder's name: this one's to rename it, or a new one's, for this playlist
+    /// to go in.
+    NameFolder(Option<u64>, Option<String>),
+    /// Remove a folder, asked about first. Its playlists stay.
+    RemoveFolder(u64),
     /// Leave a playlist out of the sidebar (true), or show it there again. Only in the app:
     /// the account keeps it.
     HideInSidebar(String, bool),
@@ -413,6 +425,9 @@ enum Dialog {
     /// `query` narrows the list down to the playlists whose names have its words.
     PickPlaylist { tracks: Vec<Track>, query: String, ticks: dialogs::Ticks },
     NewPlaylist { title: String, tracks: Vec<Track> },
+    PickFolder { playlist: String },
+    NameFolder { folder: Option<u64>, name: String, with: Option<String> },
+    ConfirmRemoveFolder { id: u64, name: String },
     /// `thumbs`: its cover now; `cover`: what Save does to it.
     EditPlaylist { id: String, title: String, description: String, privacy: Option<String>, thumbs: Vec<crate::model::Thumb>, cover: Option<NewCover> },
     ConfirmDelete { id: String, title: String },
@@ -790,6 +805,8 @@ pub struct App {
     pinned: Vec<String>,
     /// Playlists left out of the sidebar, still in Library › Playlists to show again.
     hidden: Vec<String>,
+    /// A phone's folders of playlists in Library.
+    folders: Vec<folders::Folder>,
 
     // playback
     /// Where long tracks (podcast episodes, mixes) were left, to pick up from there.
@@ -1567,6 +1584,7 @@ impl App {
             sidebar_cache: None,
             pinned: get("pinned_playlists").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             hidden: get("hidden_playlists").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
+            folders: get("playlist_folders").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             resume: get("resume_points").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             left_lists: get("playlist_left_at").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             left_from: None,
@@ -2201,7 +2219,7 @@ impl App {
                 self.all_downloaded.clear();
                 None
             }
-            Page::Library(_) if self.logged_in => Some(Req::Library),
+            Page::Library(_) | Page::Folder(_) if self.logged_in => Some(Req::Library),
             _ => None,
         };
         // The spinner is only for a page with nothing to show yet.
@@ -2216,7 +2234,7 @@ impl App {
             Page::Library(LibTab::Songs) => self.opened(LIKED_MUSIC).is_some(),
             Page::Library(LibTab::Saved) => self.opened(LIBRARY_SONGS).is_some(),
             Page::Library(LibTab::Downloads) => true,
-            Page::Library(_) => self.library.is_some(),
+            Page::Library(_) | Page::Folder(_) => self.library.is_some(),
             _ => false,
         };
         let coming = self.page_list().is_some_and(|id| self.lists.loading(id));
@@ -3595,6 +3613,7 @@ impl App {
         storage.set_string("list_sorts", serde_json::to_string(&self.find.sorts).unwrap_or_default());
         storage.set_string("pinned_playlists", serde_json::to_string(&self.pinned).unwrap_or_default());
         storage.set_string("hidden_playlists", serde_json::to_string(&self.hidden).unwrap_or_default());
+        storage.set_string("playlist_folders", serde_json::to_string(&self.folders).unwrap_or_default());
         storage.set_string("podcasts", b(self.show_podcasts));
         storage.set_string("comments", b(self.show_comments));
         storage.set_string("restricted_mode", b(self.restricted_mode));

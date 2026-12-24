@@ -1290,6 +1290,12 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     if let Target::Album(id) | Target::Playlist(id) = &c.target {
         download_veil(ui, img, radius, id);
     }
+    // A phone has no sidebar, where a pin is otherwise shown.
+    if super::phone::on() && pin.is_some_and(|p| p.pinned) {
+        let at = img.left_top() + Vec2::splat(18.0);
+        ui.painter().circle_filled(at, 12.0, theme::shade(0.65));
+        icon_at(ui, at, icon::PIN, 13.0, Color32::WHITE);
+    }
     if cl.image_outline > 0.0 {
         ui.painter().rect_stroke(img, radius, egui::Stroke::new(1.0, theme::glass(cl.image_outline)), egui::StrokeKind::Inside);
     }
@@ -1485,7 +1491,11 @@ pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<Side>,
                 if menu_action(ui, Some(if pinned { icon::PIN_OFF } else { icon::PIN }), if pinned { crate::tr!("widget-unpin-playlist") } else { crate::tr!("widget-pin-playlist") }) {
                     acts.push(Action::Pin(id.clone(), !pinned));
                 }
-                if menu_action(ui, None, if hidden { crate::tr!("widget-show-in-sidebar") } else { crate::tr!("widget-hide-from-sidebar") }) {
+                if super::phone::on() && menu_action(ui, Some(icon::FOLDER_OPEN), crate::tr!("widget-move-folder")) {
+                    acts.push(Action::PickFolder(id.clone()));
+                }
+                // A phone has no sidebar to hide it from.
+                if !super::phone::on() && menu_action(ui, None, if hidden { crate::tr!("widget-show-in-sidebar") } else { crate::tr!("widget-hide-from-sidebar") }) {
                     acts.push(Action::HideInSidebar(id.clone(), !hidden));
                 }
             }

@@ -174,7 +174,7 @@ fn tabs(app: &mut App, ui: &mut Ui, row: Rect) {
     let items = [
         (icon::HOUSE, crate::tr!("settings-home"), Page::Home, p == Page::Home),
         (icon::COMPASS, crate::tr!("nav-explore"), Page::Explore, matches!(p, Page::Explore | Page::NewReleases | Page::Mood(_))),
-        (icon::LIBRARY, crate::tr!("nav-library"), Page::Library(LibTab::Playlists), matches!(p, Page::Library(_))),
+        (icon::LIBRARY, crate::tr!("nav-library"), Page::Library(LibTab::Playlists), matches!(p, Page::Library(_) | Page::Folder(_))),
         (icon::USERS, crate::tr!("nav-listen-together"), Page::Jam, p == Page::Jam),
         (icon::SETTINGS, crate::tr!("settings-title"), Page::Settings, settings),
     ];
