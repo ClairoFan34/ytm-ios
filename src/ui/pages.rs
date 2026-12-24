@@ -84,6 +84,10 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             Page::Jam => super::jam::page(app, ui),
         }
         ui.add_space(40.0 + insets[1]);
+        // The last songs scroll clear of a phone's selection bar, which is several rows tall.
+        if super::phone::on() && app.selection.on(&page) {
+            ui.add_space(170.0);
+        }
     });
     app.page_scrolled = out.state.clamped_offset().y;
     selection_bar(app, ui.ctx(), &page, out.inner_rect);
@@ -689,14 +693,46 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
     let all = !picked.is_empty() && picked.len() == n;
     let all_liked = !picked.is_empty() && picked.iter().all(|t| app.liked.contains(&t.id));
     let unlike_target = all_liked.then(|| egui::Id::unique((page, picked.iter().map(|track| (&track.id, &track.stands_for)).collect::<Vec<_>>())));
+    // A phone's bar is too narrow for one row: the count and its own buttons above, what to
+    // do with the picks below, in words, as a finger has no tooltip to read.
+    let phone = super::phone::on();
     // Labelled buttons when there's room, icons with tooltips when the window is narrow.
-    let wide = area.width() > 820.0;
+    let wide = phone || area.width() > 820.0;
     let button = |ui: &mut Ui, label: &str, glyph: char, primary: bool| {
         if wide { pill(ui, label, Some(glyph), primary) } else { widgets::icon_button(ui, glyph, 18.0, label, false) }
     };
     let mut acts = Vec::new();
     let mut toggle_all = false;
     let mut done = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let count = |ui: &mut Ui| {
+        let count = if picked.is_empty() { crate::tr!("ui-select-songs").to_owned() } else { tr!("ui-selected-count", count = picked.len()) };
+        ui.label(RichText::new(count).font(theme::semibold(14.0)).color(theme::text()));
+    };
+    let actions = |app: &App, ui: &mut Ui, acts: &mut Vec<Action>| {
+        if picked.is_empty() {
+            return;
+        }
+        if button(ui, crate::tr!("ui-add-playlist"), icon::LIST_PLUS, true).clicked() {
+            acts.push(Action::AddToPlaylist(picked.clone()));
+        }
+        if own && button(ui, crate::tr!("ui-remove-playlist"), icon::LIST_MINUS, false).clicked() {
+            acts.push(Action::RemoveFromPlaylist(app.selection.rows.iter().copied().collect()));
+        }
+        let rate = match unlike_target {
+            Some(target) => widgets::unlike_pill(ui, crate::tr!("ui-unlike"), wide, target),
+            None => button(ui, crate::tr!("ui-like"), icon::HEART, false).clicked(),
+        };
+        if rate {
+            acts.push(Action::LikeMany(picked.clone(), !all_liked));
+        }
+        if button(ui, crate::tr!("ui-add-queue"), icon::LIST_MUSIC, false).clicked() {
+            acts.extend(picked.iter().cloned().map(Action::Enqueue));
+        }
+        if !matches!(page, Page::Library(LibTab::Downloads)) && button(ui, crate::tr!("settings-download"), icon::DOWNLOAD, false).clicked() {
+            acts.push(Action::DownloadMany(None, String::new(), Some(picked.clone())));
+        }
+    };
+    let select_all = if all { crate::tr!("ui-select-none") } else { crate::tr!("ui-select-all") };
     egui::Area::new(egui::Id::unique("selection-bar"))
         .order(egui::Order::Foreground)
         .pivot(Align2::CENTER_BOTTOM)
@@ -706,38 +742,33 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
             egui::Frame::new()
                 .fill(theme::menu_fill_solid())
                 .corner_radius(ui.visuals().menu_corner_radius)
-                .inner_margin(egui::Margin { left: 20, right: 10, top: 8, bottom: 8 })
+                .inner_margin(egui::Margin { left: if phone { 12 } else { 20 }, right: 10, top: 8, bottom: 8 })
                 .shadow(egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.45) })
                 .show(ui, |ui| {
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        let count = if picked.is_empty() { crate::tr!("ui-select-songs").to_owned() } else { tr!("ui-selected-count", count = picked.len()) };
-                        ui.label(RichText::new(count).font(theme::semibold(14.0)).color(theme::text()));
-                        ui.add_space(10.0);
+                    if phone {
+                        ui.set_width(area.width() - 46.0);
+                        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                        // As tall as its buttons from the start, for the count to line up with them.
+                        ui.allocate_ui_with_layout(vec2(ui.available_width(), 38.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            count(ui);
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                done |= widgets::icon_button(ui, icon::X, 18.0, crate::tr!("ui-done-selecting"), false).clicked();
+                                toggle_all = pill(ui, select_all, Some(icon::LIST_CHECKS), false).clicked();
+                            });
+                        });
                         if !picked.is_empty() {
-                            if button(ui, crate::tr!("ui-add-playlist"), icon::LIST_PLUS, true).clicked() {
-                                acts.push(Action::AddToPlaylist(picked.clone()));
-                            }
-                            if own && button(ui, crate::tr!("ui-remove-playlist"), icon::LIST_MINUS, false).clicked() {
-                                acts.push(Action::RemoveFromPlaylist(app.selection.rows.iter().copied().collect()));
-                            }
-                            let rate = match unlike_target {
-                                Some(target) => widgets::unlike_pill(ui, crate::tr!("ui-unlike"), wide, target),
-                                None => button(ui, crate::tr!("ui-like"), icon::HEART, false).clicked(),
-                            };
-                            if rate {
-                                acts.push(Action::LikeMany(picked.clone(), !all_liked));
-                            }
-                            if button(ui, crate::tr!("ui-add-queue"), icon::LIST_MUSIC, false).clicked() {
-                                acts.extend(picked.iter().cloned().map(Action::Enqueue));
-                            }
-                            if !matches!(page, Page::Library(LibTab::Downloads)) && button(ui, crate::tr!("settings-download"), icon::DOWNLOAD, false).clicked() {
-                                acts.push(Action::DownloadMany(None, String::new(), Some(picked.clone())));
-                            }
+                            ui.horizontal_wrapped(|ui| actions(app, ui, &mut acts));
                         }
-                        toggle_all = button(ui, if all { crate::tr!("ui-select-none") } else { crate::tr!("ui-select-all") }, icon::LIST_CHECKS, false).clicked();
-                        done |= widgets::icon_button(ui, icon::X, 18.0, crate::tr!("ui-done-selecting"), false).clicked();
-                    });
+                    } else {
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            count(ui);
+                            ui.add_space(10.0);
+                            actions(app, ui, &mut acts);
+                            toggle_all = button(ui, select_all, icon::LIST_CHECKS, false).clicked();
+                            done |= widgets::icon_button(ui, icon::X, 18.0, crate::tr!("ui-done-selecting"), false).clicked();
+                        });
+                    }
                 });
         });
     if toggle_all {
@@ -747,7 +778,8 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
             app.selection.rows = shown.map_or_else(|| (0..n).collect(), |s| s.into_iter().collect());
         }
     }
-    if done || !acts.is_empty() {
+    // Signed out, adding them to a playlist only asks to sign in, so they stay picked.
+    if done || (!acts.is_empty() && (app.logged_in || !matches!(acts[..], [Action::AddToPlaylist(_)]))) {
         app.selection.clear();
     }
     app.actions.extend(acts);
