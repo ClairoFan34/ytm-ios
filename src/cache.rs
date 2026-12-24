@@ -7,10 +7,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+/// Covers and thumbnails.
+const COVERS: &str = "thumbs";
+
 /// Folders in the data folder that are only a cache.
 const DIRS: &[&str] = &[
     // Covers and thumbnails, kept so the next launch shows them at once.
-    "thumbs",
+    COVERS,
     // Romanized and translated lyrics.
     "translations",
     // Lyrics fetched for songs, kept so a replay or restart doesn't ask again.
@@ -39,6 +42,63 @@ pub fn clear(data_dir: &Path, keep_updates: bool) -> u64 {
     // Songs finishing now aren't written back after it.
     crate::audio_cache::bump_epoch(data_dir);
     DIRS.iter().filter(|d| !(keep_updates && **d == UPDATES)).map(|d| clear_dir(&data_dir.join(d))).sum()
+}
+
+/// What Settings › Storage frees at once.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Part {
+    /// All of the cache, but downloaded updates with `keep_updates`.
+    All { keep_updates: bool },
+    Covers,
+    /// Songs kept as they played.
+    Played,
+    /// The cache's other folders.
+    Rest,
+    /// Every downloaded song.
+    Downloads,
+}
+
+/// Bytes each part takes up.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Sizes {
+    pub covers: u64,
+    pub played: u64,
+    pub rest: u64,
+    pub downloads: u64,
+    /// How many songs are downloaded.
+    pub songs: usize,
+}
+
+impl Sizes {
+    fn measure(data_dir: &Path) -> Self {
+        let (songs, downloads) = crate::downloads::usage();
+        let (covers, played) = (dir_size(&data_dir.join(COVERS)), dir_size(&crate::audio_cache::dir(data_dir)));
+        Self { covers, played, rest: size(data_dir).saturating_sub(covers + played), downloads, songs }
+    }
+
+    /// The cache alone.
+    fn cache(&self) -> u64 {
+        self.covers + self.played + self.rest
+    }
+
+    pub fn total(&self) -> u64 {
+        self.cache() + self.downloads
+    }
+}
+
+/// Frees `part`. Returns the bytes freed, and how many songs couldn't be deleted.
+fn free(data_dir: &Path, part: Part) -> (u64, usize) {
+    let dirs = |of: &dyn Fn(&str) -> bool| DIRS.iter().filter(|d| of(d)).map(|d| clear_dir(&data_dir.join(d))).sum();
+    match part {
+        Part::All { keep_updates } => (clear(data_dir, keep_updates), 0),
+        Part::Covers => (dirs(&|d| d == COVERS), 0),
+        Part::Played => {
+            crate::audio_cache::bump_epoch(data_dir);
+            (dirs(&|d| d == crate::audio_cache::DIR), 0)
+        }
+        Part::Rest => (dirs(&|d| d != COVERS && d != crate::audio_cache::DIR), 0),
+        Part::Downloads => crate::downloads::delete_all(),
+    }
 }
 
 pub fn dir_size(dir: &Path) -> u64 {
@@ -155,12 +215,11 @@ pub struct Storage {
 
 #[derive(Default)]
 struct Inner {
-    size: Option<u64>,
-    /// Of which the songs kept on disk.
-    audio: Option<u64>,
+    sizes: Option<Sizes>,
     clearing: bool,
-    /// What the last clear freed, until it's said.
-    freed: Option<u64>,
+    /// What the last clear was of, the bytes it freed and the songs it couldn't delete,
+    /// until it's said.
+    freed: Option<(Part, u64, usize)>,
 }
 
 /// Measured again this often while Settings shows it: covers keep coming in.
@@ -174,31 +233,34 @@ impl Storage {
             self.measured = Some(now);
             let (inner, dir, ctx) = (self.inner.clone(), data_dir.to_owned(), ctx.clone());
             std::thread::spawn(move || {
-                let (n, audio) = (size(&dir), dir_size(&crate::audio_cache::dir(&dir)));
-                let mut g = inner.lock().unwrap();
-                (g.size, g.audio) = (Some(n), Some(audio));
-                drop(g);
+                let sizes = Sizes::measure(&dir);
+                inner.lock().unwrap().sizes = Some(sizes);
                 ctx.request_repaint();
             });
         }
-        self.inner.lock().unwrap().size
+        self.known()
+    }
+
+    /// Each part's, measured with it.
+    pub fn sizes(&self) -> Option<Sizes> {
+        self.inner.lock().unwrap().sizes
     }
 
     /// The size last measured, without measuring again.
     pub fn known(&self) -> Option<u64> {
-        self.inner.lock().unwrap().size
+        self.sizes().map(|s| s.cache())
     }
 
     /// What the songs kept on disk take, of the size; measured with it.
     pub fn audio_size(&self) -> Option<u64> {
-        self.inner.lock().unwrap().audio
+        self.sizes().map(|s| s.played)
     }
 
     pub fn clearing(&self) -> bool {
         self.inner.lock().unwrap().clearing
     }
 
-    pub fn clear(&mut self, ctx: &egui::Context, data_dir: &Path, keep_updates: bool) {
+    pub fn clear(&mut self, ctx: &egui::Context, data_dir: &Path, part: Part) {
         let mut g = self.inner.lock().unwrap();
         if g.clearing {
             return;
@@ -207,18 +269,18 @@ impl Storage {
         drop(g);
         let (inner, dir, ctx) = (self.inner.clone(), data_dir.to_owned(), ctx.clone());
         std::thread::spawn(move || {
-            let freed = clear(&dir, keep_updates);
-            let (left, audio) = (size(&dir), dir_size(&crate::audio_cache::dir(&dir)));
-            log::info!("storage: cleared the cache, {freed} bytes freed, {left} left");
+            let (freed, failed) = free(&dir, part);
+            let left = Sizes::measure(&dir);
+            log::info!("storage: cleared {part:?}, {freed} bytes freed, {} left", left.total());
             let mut g = inner.lock().unwrap();
-            (g.size, g.audio, g.freed, g.clearing) = (Some(left), Some(audio), Some(freed), false);
+            (g.sizes, g.freed, g.clearing) = (Some(left), Some((part, freed, failed)), false);
             drop(g);
             ctx.request_repaint();
         });
     }
 
     /// What the last clear freed, once.
-    pub fn take_freed(&self) -> Option<u64> {
+    pub fn take_freed(&self) -> Option<(Part, u64, usize)> {
         self.inner.lock().unwrap().freed.take()
     }
 }
@@ -266,6 +328,32 @@ mod tests {
         assert_eq!(clear(&dir, false), 1000);
         assert_eq!(size(&dir), 0);
         for kept in ["lyrics/song.lrc", "webview/Cookies", "app.ron", "lyrics_jwt"] {
+            assert!(dir.join(kept).exists(), "{kept}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_part_is_cleared_without_the_others() {
+        let dir = std::env::temp_dir().join("ytm-rs-cache-parts-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        for (path, len) in [("thumbs/a", 100), ("audio_cache/song.cache", 40), ("lyrics_cache/b", 5), ("translations/c", 6), ("lyrics/song.lrc", 7), ("downloads.json", 2), ("offline-playlists.json", 3)] {
+            let p = dir.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, vec![0u8; len]).unwrap();
+        }
+        let sizes = || {
+            let s = Sizes::measure(&dir);
+            (s.covers, s.played, s.rest)
+        };
+        assert_eq!(sizes(), (100, 40, 11));
+        assert_eq!(free(&dir, Part::Covers), (100, 0));
+        assert_eq!(sizes(), (0, 40, 11));
+        assert_eq!(free(&dir, Part::Rest), (11, 0));
+        assert_eq!(sizes(), (0, 40, 0));
+        assert_eq!(free(&dir, Part::Played), (40, 0));
+        assert_eq!(sizes(), (0, 0, 0));
+        for kept in ["lyrics/song.lrc", "downloads.json", "offline-playlists.json"] {
             assert!(dir.join(kept).exists(), "{kept}");
         }
         let _ = std::fs::remove_dir_all(&dir);

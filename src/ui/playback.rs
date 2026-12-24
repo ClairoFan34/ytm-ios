@@ -1081,7 +1081,8 @@ impl App {
     /// Keep the queue topped up so autoplay never stalls at the end; a playlist still
     /// coming in goes first.
     pub(super) fn top_up(&mut self) {
-        if self.autoplay && self.radio_pending.is_none() && !self.jam.guest() && self.queue.fill.is_none() && self.queue.at_end() && self.queue.repeat != Repeat::All
+        // Offline mode plays what's on the phone, and a radio isn't.
+        if self.autoplay && !self.offline_mode.on() && self.radio_pending.is_none() && !self.jam.guest() && self.queue.fill.is_none() && self.queue.at_end() && self.queue.repeat != Repeat::All
             && let Some(t) = self.current().cloned()
         {
             self.ask_radio(t, None);
@@ -1136,7 +1137,7 @@ impl App {
 
     /// What track gapless handoff should stage after the current song (`Queue::gapless_next`).
     fn gapless_next(&self, repeat_one: bool) -> Option<&Track> {
-        self.queue.gapless_next(repeat_one, &self.hidden_tracks)
+        self.queue.gapless_next(repeat_one, &self.passed_over())
     }
 
     /// Stage the next track's decoder ahead of the current song's end for gapless handoff.
@@ -1503,6 +1504,7 @@ impl App {
         }
         if let Some(t) = self.queue.upcoming()
             && self.staged.as_ref().is_none_or(|s| s.track.id != t.id)
+            && !(self.offline_mode.on() && self.passed_over().contains(&t.id))
         {
             self.backend.request(Req::Prefetch { video_id: t.id.clone(), song_of: self.song_of(t), ask: asked_of_sources(t, self.jam.active()), restored: None });
         }
@@ -1510,7 +1512,7 @@ impl App {
 
     /// Advance the queue past hidden songs (`Queue::advance_past`).
     fn advance_skipping_hidden(&mut self) -> bool {
-        self.queue.advance_past(&self.hidden_tracks)
+        self.queue.advance_past(&self.passed_over())
     }
 
     pub(super) fn next(&mut self) {
@@ -1569,7 +1571,7 @@ impl App {
         if self.jam.guest() {
             return jam::request(self, crate::jam::Cmd::Prev);
         }
-        if self.queue.back_past(&self.hidden_tracks) {
+        if self.queue.back_past(&self.passed_over()) {
             self.play_current();
         }
     }

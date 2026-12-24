@@ -91,6 +91,7 @@ impl App {
     /// The app is on screen again, or the car's screen came up.
     pub(super) fn came_back(&mut self, now: f64) {
         self.catch_up.came_back(now, crate::unix_secs());
+        self.offline_mode.came_back(now);
     }
 
     /// Every frame.

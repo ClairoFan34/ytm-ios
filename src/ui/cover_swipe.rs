@@ -197,7 +197,7 @@ pub(super) fn update(app: &mut App, ctx: &egui::Context, under: egui::Id) {
 
 fn beside(app: &App, side: Side) -> Option<&Track> {
     // A guest's skips are the host's to make, and the host's to know what's next.
-    app.queue.beside(side == Side::Next, &app.hidden_tracks).or_else(|| app.jam.guest().then(|| app.current()).flatten())
+    app.queue.beside(side == Side::Next, &app.passed_over_lately()).or_else(|| app.jam.guest().then(|| app.current()).flatten())
 }
 
 /// The cover's at `rest` this pass, for a finger to find. How far off it to draw it.
@@ -221,7 +221,7 @@ pub(super) fn neighbour(app: &App, ctx: &egui::Context, side: f32) -> Option<(Ar
         Some(left) => left,
         None => {
             let at = if s.offset < 0.0 { Side::Next } else { Side::Before };
-            (at, Arc::new(app.queue.beside(at == Side::Next, &app.hidden_tracks)?.clone()))
+            (at, Arc::new(app.queue.beside(at == Side::Next, &app.passed_over_lately())?.clone()))
         }
     };
     let step = step(ctx, side);
@@ -231,7 +231,7 @@ pub(super) fn neighbour(app: &App, ctx: &egui::Context, side: f32) -> Option<(Ar
 /// Has the covers either side loaded, so a swipe brings in a picture and not its empty place.
 pub(super) fn preload(app: &App, ctx: &egui::Context, px: u32) {
     for side in [Side::Next, Side::Before] {
-        if let Some(t) = app.queue.beside(side == Side::Next, &app.hidden_tracks) {
+        if let Some(t) = app.queue.beside(side == Side::Next, &app.passed_over_lately()) {
             super::widgets::preload_cover(ctx, &t.thumbs, px);
         }
     }

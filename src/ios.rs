@@ -10,6 +10,7 @@ unsafe extern "C" {
     fn aeri_open_url(url: *const c_char);
     fn aeri_haptic(firm: bool);
     fn aeri_watch_return();
+    fn aeri_watch_network();
     fn aeri_keyboard_height() -> f64;
     fn aeri_pick_route(x: f64, y: f64, w: f64, h: f64);
 }
@@ -66,6 +67,13 @@ pub fn keep_screen_on(on: bool) {
 pub fn watch_return() {
     // SAFETY: no arguments; it only adds an observer.
     unsafe { aeri_watch_return() }
+}
+
+/// Says whether there's a connection, and each time that changes (`Event::Network` in
+/// src/ui/car.rs).
+pub fn watch_network() {
+    // SAFETY: no arguments; it only starts a monitor, once.
+    unsafe { aeri_watch_network() }
 }
 
 /// How much of the bottom of the screen the keyboard covers, in UIKit's points; 0 with it

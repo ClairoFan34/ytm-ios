@@ -185,7 +185,9 @@ fn tabs(app: &mut App, ui: &mut Ui, row: Rect) {
         // Settings opens over a page: the page's tab isn't where you are then.
         let here = here && (page == Page::Settings || !settings);
         let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), here, 0.15);
-        let color = theme::lerp_color(theme::text_dim(), app.accent_color(), s);
+        // Offline mode has only the downloads, in the library.
+        let away = app.offline_mode.on() && !matches!(page, Page::Library(_) | Page::Settings);
+        let color = theme::lerp_color(if away { theme::with_alpha(theme::text_dim(), 0.4) } else { theme::text_dim() }, app.accent_color(), s);
         icon_at(ui, pos2(r.center().x, r.top() + 19.0), glyph, 21.0, color);
         // A newer Aeri is out: Settings › About says so.
         if page == Page::Settings && app.updater.as_ref().is_some_and(|u| matches!(u.state(), crate::update::State::Available { .. })) {

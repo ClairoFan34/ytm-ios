@@ -2,6 +2,7 @@
 // (src/ios.rs, ios/rfd). The blocking ones wait on their own thread, never the main one.
 #import <AVFoundation/AVFoundation.h>
 #import <AVKit/AVKit.h>
+#import <Network/Network.h>
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <WebKit/WebKit.h>
@@ -264,6 +265,21 @@ void aeri_watch_return(void) {
     [NSNotificationCenter.defaultCenter addObserverForName:UISceneDidActivateNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
         if ([n.object isKindOfClass:UIWindowScene.class]) aeri_car_event("\"Returned\"");
     }];
+}
+
+// Says whether there's a connection, now and each time that changes (src/ui/offline_mode.rs).
+void aeri_watch_network(void) {
+    static nw_path_monitor_t monitor;
+    if (monitor) return;
+    monitor = nw_path_monitor_create();
+    nw_path_monitor_set_queue(monitor, dispatch_get_main_queue());
+    nw_path_monitor_set_update_handler(monitor, ^(nw_path_t path) {
+        // Satisfiable: a connection comes up as soon as one is wanted.
+        nw_path_status_t status = nw_path_get_status(path);
+        bool on = status == nw_path_status_satisfied || status == nw_path_status_satisfiable;
+        aeri_car_event(on ? "{\"Network\":true}" : "{\"Network\":false}");
+    });
+    nw_path_monitor_start(monitor);
 }
 
 // A tap felt under the finger: light for a button, firmer for a menu held open or a swipe.

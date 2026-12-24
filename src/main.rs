@@ -303,6 +303,7 @@ fn main() -> eframe::Result {
             {
                 ios::audio_session();
                 ios::watch_return();
+                ios::watch_network();
             }
             let (audio_tx, audio_rx) = unbounded();
             let audio = audio::spawn(volume, log_volume, device, audio_tx, wake);

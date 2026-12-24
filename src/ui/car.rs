@@ -97,6 +97,8 @@ enum Event {
     Previous,
     /// The app is on the phone's screen again (ios/native.m).
     Returned,
+    /// There's a connection, or there's none any more (ios/native.m).
+    Network(bool),
 }
 
 #[derive(Serialize, Default)]
@@ -350,6 +352,9 @@ impl App {
             if matches!(e, Event::Returned | Event::Connected(true)) {
                 self.came_back(ctx.input(|i| i.time));
             }
+            if let Event::Network(on) = e {
+                self.offline_mode.network(on, ctx.input(|i| i.time));
+            }
             self.car_event(e);
         }
         self.sync_widget(ctx, did);
@@ -383,7 +388,7 @@ impl App {
                 }
             }
             // `sync_car` has caught up.
-            Event::Returned => {}
+            Event::Returned | Event::Network(_) => {}
             Event::Shown(screen) => {
                 self.car_shown(&screen);
                 if !matches!(screen, Screen::Home | Screen::Explore | Screen::Library | Screen::Downloads) && !self.car.open.contains(&screen) {

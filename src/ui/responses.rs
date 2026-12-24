@@ -1003,7 +1003,7 @@ impl App {
             Resp::LoggedIn(v) => self.on_logged_in(v, now),
             Resp::Error(e) => self.on_error(e, None, false),
             Resp::LoadFailed { load, failed } => match *failed {
-                Resp::Offline => self.on_offline(Some(load)),
+                Resp::Offline => self.on_offline(Some(load), now),
                 Resp::Error(e) => self.on_error(e, Some(load), false),
                 other => self.on_resp(other, now),
             },
@@ -1015,9 +1015,10 @@ impl App {
                     self.refresh();
                     self.online_wait = wait;
                 }
+                self.signal_answered(reached, now);
                 self.catch_up_answered(reached, now);
             }
-            Resp::Offline => self.on_offline(None),
+            Resp::Offline => self.on_offline(None, now),
         }
     }
 
@@ -1030,7 +1031,8 @@ impl App {
         self.uploads = Some(t);
     }
 
-    fn on_offline(&mut self, load: Option<u64>) {
+    fn on_offline(&mut self, load: Option<u64>, now: f64) {
+        self.offline_mode.unreached(now);
         // On Downloads already, it doesn't point there.
         let here = self.page == super::Page::Library(super::LibTab::Downloads);
         self.on_error(super::offline_text(here).to_owned(), load, true);

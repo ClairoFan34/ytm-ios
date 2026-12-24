@@ -2279,8 +2279,8 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
     ui.add_space(12.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
-        let podcasts = app.show_podcasts;
-        for t in LibTab::ALL.into_iter().filter(|t| podcasts || *t != LibTab::Podcasts) {
+        let (podcasts, offline) = (app.show_podcasts, app.offline_mode.on());
+        for t in LibTab::ALL.into_iter().filter(|t| (podcasts || *t != LibTab::Podcasts) && (!offline || *t == LibTab::Downloads)) {
             if chip(ui, t.label(), tab == t).clicked() {
                 // Tabs swap in place (no history entry); the current one refreshes.
                 if tab == t {
@@ -2361,6 +2361,10 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             list(ui, &rows, &app.liked, up, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None }, &mut app.actions);
         }
         LibTab::Downloads => {
+            if super::offline_mode::supported() {
+                super::offline_mode::row(app, ui);
+                ui.add_space(8.0);
+            }
             if super::offline_playlists::draw(app, ui, &rows) {
                 return;
             }
@@ -2509,6 +2513,7 @@ pub(super) enum SettingsTab {
     Discord,
     General,
     Downloads,
+    Storage,
     Shortcuts,
     Advanced,
     About,
@@ -2532,12 +2537,13 @@ mod tab_icons {
     pub const GAMEPAD: &str = "M6 11h4M8 9v4M15 12h.01M18 10h.01M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z";
     pub const KEYBOARD: &str = "M10 8h.01M12 12h.01M14 8h.01M16 12h.01M18 8h.01M6 8h.01M7 16h10M8 12h.01M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z";
     pub const WRENCH: &str = "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z";
+    pub const DRIVE: &str = "M22 12H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11zM6 16h.01M10 16h.01";
     pub const INFO: &str = "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0M12 16v-4M12 8h.01";
 }
 
 impl SettingsTab {
     /// In the order they're listed.
-    pub(super) const ALL: [Self; 18] = [
+    pub(super) const ALL: [Self; 19] = [
         Self::Playback,
         Self::Sound,
         Self::Equalizer,
@@ -2553,13 +2559,18 @@ impl SettingsTab {
         Self::Discord,
         Self::General,
         Self::Downloads,
+        Self::Storage,
         Self::Shortcuts,
         Self::Advanced,
         Self::About,
     ];
 
     /// Not the ones about windows, the desktop or a keyboard, on an iPhone.
+    /// Storage is a category of its own there, and a part of Advanced elsewhere.
     pub(super) fn shown(self) -> bool {
+        if self == Self::Storage {
+            return cfg!(target_os = "ios");
+        }
         !(cfg!(target_os = "ios") && matches!(self, Self::Mini | Self::AppIcon | Self::Discord | Self::Shortcuts))
     }
 
@@ -2570,7 +2581,7 @@ impl SettingsTab {
             (tr!("settings-group-listening"), &[Playback, Sound, Equalizer, Lyrics, Videos, Content]),
             (tr!("settings-group-look"), &[Themes, Appearance, Mini, AppIcon]),
             (tr!("settings-group-accounts"), &[Account, Connections, Discord]),
-            (tr!("settings-group-app"), &[General, Downloads, Shortcuts, Advanced, About]),
+            (tr!("settings-group-app"), &[General, Downloads, Storage, Shortcuts, Advanced, About]),
         ]
     }
 
@@ -2592,6 +2603,7 @@ impl SettingsTab {
             Self::Discord => "Discord",
             Self::General => tr!("settings-general"),
             Self::Downloads => tr!("settings-downloads"),
+            Self::Storage => tr!("settings-storage"),
             Self::Shortcuts => tr!("settings-keyboard-shortcuts"),
             Self::Advanced => tr!("settings-advanced"),
             Self::About => tr!("settings-about"),
@@ -2616,6 +2628,7 @@ impl SettingsTab {
             Self::Discord => Path(tab_icons::GAMEPAD),
             Self::General => Glyph(icon::SETTINGS),
             Self::Downloads => Glyph(icon::DOWNLOAD),
+            Self::Storage => Path(tab_icons::DRIVE),
             Self::Shortcuts => Path(tab_icons::KEYBOARD),
             Self::Advanced => Path(tab_icons::WRENCH),
             Self::About => Path(tab_icons::INFO),
@@ -3002,6 +3015,7 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
             settings_window(app, ui);
         }
         SettingsTab::Downloads => settings_downloads(app, ui),
+        SettingsTab::Storage => settings_storage(app, ui),
         SettingsTab::Shortcuts => {
             settings_section(ui, tab.label(), None, None, |ui| {
                 super::hotkeys::settings_rows(app, ui, &[crate::hotkeys::Cmd::OpenSettings]);
@@ -3013,7 +3027,9 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
             settings_advanced(app, ui);
             settings_section(ui, tr!("settings-network"), None, None, |ui| network(app, ui));
             // Last, as most apps keep it.
-            settings_storage(app, ui);
+            if !SettingsTab::Storage.shown() {
+                settings_storage(app, ui);
+            }
         }
         SettingsTab::About => {
             settings_updates(app, ui);
@@ -3740,6 +3756,10 @@ fn settings_videos(app: &mut App, ui: &mut Ui) {
 /// Settings › Downloads.
 fn settings_downloads(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-downloads"), None, Some(tr!("settings-downloads-note")), |ui| {
+        if super::offline_mode::supported() {
+            super::offline_mode::row(app, ui);
+            divider(ui);
+        }
         let folder = crate::downloads::folder().display().to_string();
         setting_row(ui, tr!("settings-download-folder"), Some(&folder), |ui| {
             if pill(ui, tr!("settings-change"), None, false).clicked() {
@@ -3856,9 +3876,6 @@ fn settings_downloads(app: &mut App, ui: &mut Ui) {
 
 /// Settings › Storage: how much room the cache takes, and clearing it.
 fn settings_storage(app: &mut App, ui: &mut Ui) {
-    if let Some(freed) = app.storage.take_freed() {
-        app.toast(tr!("settings-cache-cleared", size = crate::cache::size_text(freed)));
-    }
     let now = ui.input(|i| i.time);
     let size = app.storage.size(ui.ctx(), app.backend.data_dir(), now);
     let clearing = app.storage.clearing();
@@ -3868,11 +3885,15 @@ fn settings_storage(app: &mut App, ui: &mut Ui) {
             Some(n) => crate::cache::size_text(n),
             None => tr!("settings-measuring").to_owned(),
         };
-        setting_row(ui, tr!("settings-cache"), Some(&desc), |ui| {
-            if pill(ui, tr!("settings-clear-cache"), None, false).clicked() && !clearing {
-                app.dialog = Some(super::Dialog::ConfirmClearCache);
-            }
-        });
+        if SettingsTab::Storage.shown() {
+            super::storage::rows(app, ui, &desc);
+        } else {
+            setting_row(ui, tr!("settings-cache"), Some(&desc), |ui| {
+                if pill(ui, tr!("settings-clear-cache"), None, false).clicked() && !clearing {
+                    app.dialog = Some(super::Dialog::ConfirmClearCache);
+                }
+            });
+        }
         divider(ui);
         let label = tr!("settings-audio-cache");
         setting_row(ui, label, Some(tr!("settings-audio-cache-desc")), |ui| {

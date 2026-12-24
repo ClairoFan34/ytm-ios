@@ -1638,6 +1638,48 @@ pub fn delete(video_id: &str) -> anyhow::Result<Option<PathBuf>> {
     Ok(path)
 }
 
+/// How many songs are downloaded, and the bytes they and their lyrics take. Disk work.
+pub fn usage() -> (usize, u64) {
+    let (paths, lyrics) = {
+        let st = STATE.read().unwrap();
+        (st.index.values().map(|e| e.path.clone()).collect::<Vec<_>>(), st.file.parent().map(|d| d.join("lyrics")))
+    };
+    let files: Vec<u64> = paths.iter().filter_map(|p| Some(std::fs::metadata(find(p)?).ok()?.len())).collect();
+    (files.len(), files.iter().sum::<u64>() + lyrics.map_or(0, |d| crate::cache::dir_size(&d)))
+}
+
+/// Every downloaded song off disk, as `delete` does one, and the folders of albums and
+/// playlists that leaves empty. Files the app didn't download stay. Returns the bytes
+/// freed, and how many songs couldn't be deleted.
+pub fn delete_all() -> (u64, usize) {
+    let (_, before) = usage();
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let (ids, root) = {
+        let st = STATE.read().unwrap();
+        (st.index.keys().cloned().collect::<Vec<_>>(), st.folder.clone())
+    };
+    let (mut failed, mut dirs) = (0, HashSet::new());
+    for id in &ids {
+        match delete_held(id) {
+            Ok(path) => dirs.extend(path.iter().flat_map(|p| p.ancestors().skip(1)).take_while(|d| *d != root && d.starts_with(&root)).map(Path::to_owned)),
+            Err(e) => {
+                failed += 1;
+                log::warn!("{id}: couldn't be deleted: {e:#}");
+            }
+        }
+    }
+    drop(_writing);
+    write_index();
+    // The deepest first. One with anything left in it isn't removed.
+    let mut dirs: Vec<PathBuf> = dirs.into_iter().collect();
+    dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
+    for d in dirs {
+        let _ = std::fs::remove_dir(d);
+    }
+    log::info!("deleted {} downloaded songs, {failed} couldn't be", ids.len() - failed);
+    (before.saturating_sub(usage().1), failed)
+}
+
 /// `delete`, with `WRITING` held and the index left to the caller to save.
 fn delete_held(video_id: &str) -> anyhow::Result<Option<PathBuf>> {
     let (path, shared) = {
@@ -3089,6 +3131,21 @@ mod tests {
         assert!(relist(&both_kept, &[("PLk".into(), Vec::new()), ("PLj".into(), Vec::new())]).is_empty());
         assert!(both.exists());
         set_cleanup(false);
+
+        // Everything at once (Settings › Storage): every song's file, and the folder a list
+        // had to itself. A file the app didn't put there stays, and the folder it's in.
+        let alone = save(&song("w1", "W1"), b"not mp4", 0, None, None, None, Some(&ListFolder { id: "PLw".into(), name: "Alone".into(), artist: None })).unwrap();
+        let shared = save(&song("w2", "W2"), b"not mp4", 0, None, None, None, Some(&ListFolder { id: "PLv".into(), name: "Shared".into(), artist: None })).unwrap();
+        let theirs = shared.with_file_name("theirs.txt");
+        std::fs::write(&theirs, b"mine").unwrap();
+        let (count, bytes) = usage();
+        assert!(count >= 4 && bytes > 0);
+        assert_eq!(delete_all(), (bytes, 0));
+        assert_eq!(usage(), (0, 0));
+        assert!(all().is_empty() && !both.exists() && !hand.exists());
+        assert!(!alone.parent().unwrap().exists() && theirs.exists() && music.exists());
+        let written: HashMap<String, Entry> = serde_json::from_slice(&std::fs::read(dir.join("downloads.json")).unwrap()).unwrap();
+        assert!(written.is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -35,6 +35,7 @@ mod move_downloads;
 mod notes;
 mod presence;
 mod nowplaying;
+mod offline_mode;
 mod offline_playlists;
 mod pace;
 mod pages;
@@ -54,6 +55,7 @@ mod seek_wheel;
 mod shell;
 mod shuffle;
 mod sing;
+mod storage;
 mod titlebar;
 mod volume_wheel;
 pub use titlebar::{custom as custom_titlebar, init as init_titlebar, inset as titlebar_inset, set_hwnd as set_titlebar_hwnd};
@@ -410,6 +412,8 @@ enum Dialog {
     ConfirmDeleteUpload { entity: String, title: String },
     /// Clearing the cache (Settings › Storage), asked about first.
     ConfirmClearCache,
+    /// Deleting every downloaded song (Settings › Storage), asked about first.
+    ConfirmDeleteDownloads,
     /// Clearing the listening history (Settings › Storage), asked about first.
     ConfirmClearHistory,
     /// Adding one of the user's own audio sources (Settings › Playback › Sources), each
@@ -711,6 +715,7 @@ pub struct App {
     car: car::Car,
     /// What other devices changed, asked for on coming back to the app (iPhone).
     catch_up: catch_up::CatchUp,
+    offline_mode: offline_mode::OfflineMode,
     /// Albums, playlists and selections downloading now.
     download_runs: Vec<crate::backend::DownloadRun>,
     /// Page snapshots reused by every frame; rebuilt only when their source data changes.
@@ -1506,6 +1511,7 @@ impl App {
             offline_play_pending: None,
             car: Default::default(),
             catch_up: catch_up::CatchUp::new(crate::unix_secs()),
+            offline_mode: offline_mode::OfflineMode::new(offline_mode::supported() && get("offline_mode").is_some_and(|v| v == "1")),
             download_runs: Vec::new(),
             download_progress_snapshot: Arc::new(Vec::new()),
             kept_downloaded_snapshot: Arc::new(Vec::new()),
@@ -2413,7 +2419,7 @@ impl App {
     fn clear_cache(&mut self, ctx: &egui::Context) {
         use crate::update::State;
         let keep_updates = self.updater.as_ref().is_some_and(|u| matches!(u.state(), State::Downloading { .. } | State::Ready { .. }));
-        self.storage.clear(ctx, self.backend.data_dir(), keep_updates);
+        self.storage.clear(ctx, self.backend.data_dir(), crate::cache::Part::All { keep_updates });
     }
 
 
@@ -2753,6 +2759,8 @@ impl eframe::App for App {
         self.sync_history();
         self.sync_server_queue(refocused, now);
         self.sync_catch_up(ctx, now);
+        self.sync_offline_mode(ctx, now);
+        self.poll_storage();
         self.tick_updates(ctx, now);
         let np = widgets::NowPlaying {
             song: self.playing_song(),
@@ -3431,6 +3439,7 @@ impl App {
         storage.set_string("high_quality", b(self.high_quality));
         storage.set_string("backup_stream", b(self.backup_stream));
         storage.set_string("audio_cache", b(self.audio_cache));
+        storage.set_string("offline_mode", b(self.offline_mode.by_hand));
         storage.set_string("listening_history", b(self.listening_on));
         storage.set_string("audio_cache_gb", self.audio_cache_gb.to_string());
         storage.set_string("local_network", b(self.local_network));
