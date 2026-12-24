@@ -194,7 +194,7 @@ fn tabs(app: &mut App, ui: &mut Ui, row: Rect) {
         let g = widgets::galley_based(ui, label, theme::regular(10.5), color, w - 6.0, widgets::ui_base());
         ui.painter().galley(pos2(r.center().x - g.size().x / 2.0, r.top() + 34.0), g, color);
         if resp.clicked() {
-            app.actions.push(Action::Go(page));
+            app.actions.push(Action::GoTab(page));
         }
     }
 }

@@ -50,6 +50,7 @@ mod row_drag;
 mod row_swipe;
 mod saved;
 mod settings_file;
+mod scroll_back;
 mod seek_wheel;
 mod shell;
 mod shuffle;
@@ -290,6 +291,8 @@ pub enum Action {
     Description(String, String),
     PreviewAlbumCover(Vec<crate::model::Thumb>),
     Go(Page),
+    /// A tab along the bottom of a phone.
+    GoTab(Page),
     QueueJump(usize),
     QueueRemove(usize),
     /// The songs the picking in the queue picked out, the one playing staying.
@@ -647,6 +650,8 @@ pub struct App {
     track_art: Option<crate::art::Art>,
     /// How far the page is scrolled.
     page_scrolled: f32,
+    /// Where the page was left, while it loads again.
+    scroll_back: scroll_back::ScrollBack,
     loading: bool,
     /// The current page's request failed with nothing cached: show a retry, not a skeleton.
     load_failed: bool,
@@ -705,6 +710,9 @@ pub struct App {
     /// Playlists a sort was asked of, until they load in that order (or it fails).
     sorting: HashMap<String, lists::SortWait>,
     artist: Option<ArtistPage>,
+    /// On a phone, the artists opened just before it, latest first: Back shows one at once
+    /// (and refreshes it quietly).
+    artists_left: Vec<ArtistPage>,
     /// Subscribes and unsubscribes: the one under way, and what they settled.
     subscriptions: actions::Subscriptions,
     library: Option<Library>,
@@ -1486,6 +1494,7 @@ impl App {
             page_changed: 0.0,
             page_insets: [0.0, 0.0],
             page_scrolled: 0.0,
+            scroll_back: Default::default(),
             video_art_at: 0.0,
             track_art: None,
             loading: false,
@@ -1514,6 +1523,7 @@ impl App {
             lists: Lists::default(),
             sorting: HashMap::new(),
             artist: None,
+            artists_left: Vec::new(),
             subscriptions: actions::Subscriptions::default(),
             library: None,
             made_playlists: Vec::new(),
@@ -2023,8 +2033,27 @@ impl App {
         }
         let prev = std::mem::replace(&mut self.page, page);
         self.back.push(prev);
+        if phone::on() {
+            cap_back(&mut self.back);
+        }
         self.forward.clear();
         self.page_loaded();
+    }
+
+    /// A phone's tab along the bottom: its page, with nothing to go back to, as in other
+    /// iPhone apps. Settings opens over the page, which keeps its way back.
+    fn go_tab(&mut self, page: Page) {
+        let over = page == Page::Settings;
+        self.go(page);
+        if !over {
+            self.back.clear();
+            self.forward.clear();
+        }
+    }
+
+    /// Whether Back has anywhere to go, or anything to close.
+    fn can_go_back(&self) -> bool {
+        self.fullscreen || self.np_open || self.settings_open || self.search_all_shown().is_some() || !self.back.is_empty()
     }
 
     /// In full screen, back leaves it, as Esc does.
@@ -2114,6 +2143,13 @@ impl App {
         self.xfer.page_shown(&self.page);
         if let Some(id) = self.page_list().map(str::to_owned) {
             self.lists.move_to_front(&id);
+        }
+        if let Page::Artist(id) = &self.page
+            && self.artist.as_ref().is_none_or(|a| &a.id != id)
+            && let Some(i) = self.artists_left.iter().position(|a| &a.id == id)
+        {
+            let a = self.artists_left.remove(i);
+            self.show_artist(a);
         }
         let req = match &self.page.clone() {
             Page::Home if self.home_due() => {
@@ -2208,6 +2244,15 @@ impl App {
                 self.loading = true;
                 self.backend.request_load(Req::SearchIn { query: q, scope }, self.page_load);
             }
+        }
+    }
+
+    /// The artist page to show. On a phone the one before it is kept for Back.
+    pub(super) fn show_artist(&mut self, a: ArtistPage) {
+        self.artists_left.retain(|k| k.id != a.id);
+        if let Some(old) = self.artist.replace(a).filter(|old| phone::on() && self.artist.as_ref().is_some_and(|a| a.id != old.id)) {
+            self.artists_left.insert(0, old);
+            self.artists_left.truncate(ARTISTS_LEFT);
         }
     }
 
@@ -4242,6 +4287,36 @@ mod time_tests {
         assert_eq!(fmt_running(240.0, 236.2, true), "-0:00 / 3:56");
         // No length: the time so far, as before.
         assert_eq!(fmt_running(12.0, 0.0, true), "0:12 / 0:00");
+    }
+}
+
+/// How many pages a phone's Back remembers. Only where they are, not what's on them.
+const BACK_MOST: usize = 50;
+
+/// How many artists a phone keeps for Back, besides the one shown.
+const ARTISTS_LEFT: usize = 4;
+
+/// Forgets the pages left longest ago past [`BACK_MOST`].
+fn cap_back(back: &mut Vec<Page>) {
+    let over = back.len().saturating_sub(BACK_MOST);
+    back.drain(..over);
+}
+
+#[cfg(test)]
+mod back_tests {
+    use super::{BACK_MOST, Page, cap_back};
+
+    #[test]
+    fn back_forgets_the_pages_left_longest_ago() {
+        let page = |i: usize| Page::Album(i.to_string());
+        let mut back = Vec::new();
+        for i in 0..BACK_MOST + 30 {
+            back.push(page(i));
+            cap_back(&mut back);
+        }
+        assert_eq!(back.len(), BACK_MOST);
+        assert_eq!(back.first(), Some(&page(30)));
+        assert_eq!(back.last(), Some(&page(BACK_MOST + 29)));
     }
 }
 

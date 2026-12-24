@@ -55,11 +55,16 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     }
     // Each page (each album, each search) keeps its own scroll position.
     // A search's Show all too, so closing it goes back to where the results were.
-    let mut area = egui::ScrollArea::vertical().id_salt(("page", &page, app.search_all_shown())).auto_shrink(false);
+    let salt = egui::Id::unique(("page", &page, app.search_all_shown()));
+    let mut area = egui::ScrollArea::vertical().id_salt(salt).auto_shrink(false);
     // At the window's right edge: clear of where it resizes the window.
     ui.spacing_mut().scroll.bar_outer_margin += super::titlebar::edge_inset();
     // Dev hook: YTM_SCROLL=<px> pins the page scroll, for screenshots of lower sections.
     if let Some(y) = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
+        area = area.vertical_scroll_offset(y);
+    }
+    let left_at = if super::phone::on() { app.scroll_back.before(ui, salt, app.page_changed) } else { None };
+    if let Some(y) = left_at {
         area = area.vertical_scroll_offset(y);
     }
     let out = area.show(ui, |ui| {
@@ -90,6 +95,16 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         }
     });
     app.page_scrolled = out.state.clamped_offset().y;
+    if super::phone::on() {
+        let coming = if app.loading || app.load_failed {
+            super::scroll_back::Coming::Nothing
+        } else if app.page_list().is_some_and(|id| app.receiving(id)) {
+            super::scroll_back::Coming::More
+        } else {
+            super::scroll_back::Coming::All
+        };
+        app.scroll_back.after(ui.ctx(), &out.state, out.content_size.y - out.inner_rect.height(), coming);
+    }
     selection_bar(app, ui.ctx(), &page, out.inner_rect);
     // Infinite scroll on a feed: fetch the next shelves when nearing the bottom.
     let mood = match &page {

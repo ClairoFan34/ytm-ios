@@ -425,7 +425,7 @@ impl App {
                 if let Some(channel) = &a.channel_id {
                     a.subscribed = self.subscriptions.shown(channel, a.subscribed, a.asked);
                 }
-                self.artist = Some(a);
+                self.show_artist(a);
             }
             Resp::ArtistReleases { id, asked, shelf, page } => {
                 let Some(artist) = self.artist.as_mut().filter(|a| a.id == id && a.asked == asked) else { return };
@@ -1381,6 +1381,7 @@ impl App {
         self.scoped.clear();
         // Whether it's subscribed is this account's (or channel's) to say.
         self.artist = None;
+        self.artists_left.clear();
         self.subscriptions = Default::default();
         // Your own playlists show differently (and private ones not at all) to another
         // account, and its likes aren't this one's.

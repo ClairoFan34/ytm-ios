@@ -200,6 +200,7 @@ impl App {
                 }
             }
             Action::Go(p) => self.go(p),
+            Action::GoTab(p) => self.go_tab(p),
             Action::QueueJump(i) => {
                 // Its row may be gone: the queue changed since it was clicked.
                 if i >= self.queue.entries.len() {
