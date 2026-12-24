@@ -23,6 +23,29 @@ static UIViewController *topController(void) {
     return top;
 }
 
+// What the notch, the status bar and the home indicator take: top, left, bottom, right. Of the
+// app's own window: a sheet or the keyboard can be the key one.
+void aeri_safe_area(double *out) {
+    static __weak UIWindow *window;
+    if (!window)
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes)
+            if ([scene isKindOfClass:UIWindowScene.class] && [scene.session.role isEqualToString:UIWindowSceneSessionRoleApplication])
+                for (UIWindow *w in ((UIWindowScene *)scene).windows)
+                    if (!window || w.isKeyWindow) window = w;
+    UIEdgeInsets in = window ? window.safeAreaInsets : UIEdgeInsetsZero;
+    // A phone on its side: UIKit goes on giving this window the upright edges after a turn, and
+    // when it starts that way. The notch is at one side then; both are kept clear, as UIKit does
+    // it, so a turn the other way moves nothing. The status bar is away (winit's view controller).
+    CGSize size = window.bounds.size;
+    if (size.width > size.height && UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone) {
+        CGFloat side = MAX(in.left, in.right);
+        // Under 40 it's a status bar alone: a phone with a home button has nothing in the way.
+        if (side == 0 && in.top > 40) side = in.top;
+        in = UIEdgeInsetsMake(0, side, in.bottom > 0 ? 21 : 0, side);
+    }
+    out[0] = in.top, out[1] = in.left, out[2] = in.bottom, out[3] = in.right;
+}
+
 static NSString *str(const char *s) { return s ? [NSString stringWithUTF8String:s] : @""; }
 
 // ---- A web page in a sheet: the sign-ins and the lyrics check ----

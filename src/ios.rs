@@ -14,6 +14,7 @@ unsafe extern "C" {
     fn aeri_watch_return();
     fn aeri_watch_network();
     fn aeri_keyboard_height() -> f64;
+    fn aeri_safe_area(out: *mut f64);
     fn aeri_pick_route(x: f64, y: f64, w: f64, h: f64);
 }
 
@@ -83,6 +84,15 @@ pub fn watch_network() {
 pub fn keyboard_height() -> f32 {
     // SAFETY: no arguments; written and read on the main thread, which egui draws on.
     unsafe { aeri_keyboard_height() as f32 }
+}
+
+/// What the notch, the status bar and the home indicator take off each edge of the window
+/// now, in UIKit's points: top, left, bottom, right.
+pub fn safe_area() -> [f32; 4] {
+    let mut out = [0.0f64; 4];
+    // SAFETY: it writes four numbers; on the main thread, which egui draws on.
+    unsafe { aeri_safe_area(out.as_mut_ptr()) }
+    out.map(|v| v as f32)
 }
 
 /// A small tap under the finger.

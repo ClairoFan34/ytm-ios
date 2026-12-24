@@ -2526,7 +2526,7 @@ impl App {
 
     fn bar_height(&self) -> f32 {
         if phone::on() {
-            return phone::BAR_H;
+            return phone::bar_h();
         }
         let c = &self.look().chrome;
         if c.player_bar == crate::preset::PlayerBar::Floating { c.bar_height + c.bar_margin[1] } else { c.bar_height }
@@ -3254,6 +3254,13 @@ impl eframe::App for App {
                         }
                         p.set_clip_rect(window);
                         p.rect_filled(foot, 0.0, frame.fill);
+                        // And out beside the notch, on a phone on its side.
+                        let row = ui.max_rect();
+                        for side in [row.with_min_x(window.left()).with_max_x(row.left()), row.with_min_x(row.right()).with_max_x(window.right())] {
+                            if side.width() > 0.0 {
+                                p.rect_filled(side, 0.0, frame.fill);
+                            }
+                        }
                     }
                     match over_np {
                         Some(layer) => {
@@ -3296,9 +3303,15 @@ impl eframe::App for App {
             // As wide as it's drawn: the rail's width once collapsed.
             let full_side = shell::sidebar_w(self, &ctx);
             let collapse = shell::sidebar_collapse(self, &ctx);
-            let side_w = if phone::on() { 0.0 } else { full_side - (full_side - shell::rail_w(self)) * collapse };
+            let side_w = if phone::sideways() { phone::RAIL_W } else if phone::on() { 0.0 } else { full_side - (full_side - shell::rail_w(self)) * collapse };
             // A phone has tabs instead (`phone`).
-            let side_rect = if phone::on() { egui::Rect::from_min_size(screen.min, egui::vec2(0.0, screen.height())) } else { egui::Panel::left("nav").resizable(false)
+            let side_rect = if phone::sideways() {
+                egui::Panel::left("phone-rail").resizable(false)
+                    .exact_size(side_w)
+                    .frame(egui::Frame::new())
+                    .show_separator_line(false)
+                    .show(ui, |ui| phone::rail(self, ui)).response.rect
+            } else if phone::on() { egui::Rect::from_min_size(screen.min, egui::vec2(0.0, screen.height())) } else { egui::Panel::left("nav").resizable(false)
                 .exact_size(side_w)
                 .frame(side_frame)
                 .show_separator_line(false)
@@ -3364,7 +3377,7 @@ impl eframe::App for App {
             }
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
             let _content = egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: if phone::on() { 16 } else { 28 }, right: 0, top: titlebar::top_margin(14, 42.0), bottom: 0 }))
+                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: if phone::on() { 16 } else { 28 }, right: 0, top: if phone::sideways() { 8 } else { titlebar::top_margin(14, 42.0) }, bottom: 0 }))
                 .show(ui, |ui| {
                     let glass = crate::shader::glass_ready() && !light;
                     let under_top = glass && app_style.glass.top_bar.is_some();
@@ -3432,7 +3445,9 @@ impl eframe::App for App {
             self.settings_open = false;
         }
         let under_bar = if self.fullscreen { 0.0 } else { self.bar_height() };
-        pages::settings_sheet(self, &ctx, screen.with_max_y(screen.bottom() - under_bar));
+        // A phone's tabs stay in reach too, on its side.
+        let beside_rail = if phone::sideways() { phone::RAIL_W } else { 0.0 };
+        pages::settings_sheet(self, &ctx, screen.with_max_y(screen.bottom() - under_bar).with_min_x(screen.left() + beside_rail));
         // A click on the sidebar closes it all the way down, beside the bar too.
         if let Some(r) = side_foot.filter(|_| self.settings_open) {
             let area = egui::Area::new(egui::Id::unique("settings-side-foot")).order(egui::Order::Middle).fixed_pos(r.min).constrain(false);
@@ -3489,6 +3504,8 @@ impl eframe::App for App {
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         self.zoom = ctx.zoom_factor();
+        #[cfg(target_os = "ios")]
+        phone::note_insets(ctx, raw);
         dev::dev_script(ctx, raw);
         if self.focus_mini_active
             && raw.events.iter().any(|e| matches!(e, egui::Event::PointerButton { pressed: true, .. }))

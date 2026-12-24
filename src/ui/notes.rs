@@ -284,7 +284,7 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
     let (mut close, mut restart) = (false, false);
     let accent = app.accent_color();
     widgets::modal_extras(ctx, egui::Id::unique("release-notes"));
-    let modal = egui::Modal::new(egui::Id::unique("release-notes")).frame(surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+    let modal = egui::Modal::new(egui::Id::unique("release-notes")).frame(surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| super::phone::dialog_fits(ui, |ui| {
         let w = 540.0_f32.min(ctx.content_rect().width() - 48.0);
         ui.set_width(w);
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
@@ -350,7 +350,7 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
                 }
             });
         });
-    });
+    }));
     if close || modal.should_close() {
         app.notes_dialog = None;
     }

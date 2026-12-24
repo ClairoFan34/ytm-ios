@@ -1607,25 +1607,50 @@ pub fn modal_extras(ctx: &egui::Context, id: egui::Id) {
     }
 }
 
+/// A menu or dropdown: egui's popup, whose rows scroll on a phone too short for them all.
+pub struct Menu<'a>(egui::Popup<'a>);
+
+impl<'a> Menu<'a> {
+    pub fn ctx(&self) -> &egui::Context {
+        self.0.ctx()
+    }
+
+    pub fn close_behavior(self, behavior: egui::PopupCloseBehavior) -> Self {
+        Self(self.0.close_behavior(behavior))
+    }
+
+    pub fn align(self, align: egui::RectAlign) -> Self {
+        Self(self.0.align(align))
+    }
+
+    pub fn align_alternatives(self, others: &'a [egui::RectAlign]) -> Self {
+        Self(self.0.align_alternatives(others))
+    }
+
+    pub fn show<R>(self, contents: impl FnOnce(&mut Ui) -> R) -> Option<egui::InnerResponse<R>> {
+        self.0.show(|ui| super::phone::fits(ui, contents))
+    }
+}
+
 /// A button's menu, in the theme's look.
-pub fn menu_popup<'a>(resp: &Response) -> egui::Popup<'a> {
+pub fn menu_popup<'a>(resp: &Response) -> Menu<'a> {
     let id = egui::Popup::default_response_id(resp);
     popup_extras(&resp.ctx, id, egui::Popup::is_id_open(&resp.ctx, id));
-    egui::Popup::menu(resp).frame(theme::menu_frame(&resp.ctx.global_style()))
+    Menu(egui::Popup::menu(resp).frame(theme::menu_frame(&resp.ctx.global_style())))
 }
 
 /// [`menu_popup`] open while `open` is, for a dropdown inside another menu: egui keeps
 /// one menu open at a time, so opening this one the usual way would close that menu.
-pub fn menu_popup_bool<'a>(resp: &Response, open: &'a mut bool) -> egui::Popup<'a> {
+pub fn menu_popup_bool<'a>(resp: &Response, open: &'a mut bool) -> Menu<'a> {
     popup_extras(&resp.ctx, egui::Popup::default_response_id(resp), *open);
-    egui::Popup::menu(resp).open_bool(open).frame(theme::menu_frame(&resp.ctx.global_style()))
+    Menu(egui::Popup::menu(resp).open_bool(open).frame(theme::menu_frame(&resp.ctx.global_style())))
 }
 
 /// A menu that a right-click anywhere on `resp` opens at the pointer, even over the
 /// buttons and links inside it, which take the click themselves. Any other click on
 /// it closes the menu.
-pub fn right_click_menu<'a>(resp: &Response) -> egui::Popup<'a> {
-    menu_popup(resp)
+pub fn right_click_menu<'a>(resp: &Response) -> Menu<'a> {
+    let popup = menu_popup(resp).0
         .open_memory(if resp.container_secondary_clicked() {
             Some(egui::SetOpenCommand::Bool(true))
         } else if resp.container_clicked() {
@@ -1633,17 +1658,18 @@ pub fn right_click_menu<'a>(resp: &Response) -> egui::Popup<'a> {
         } else {
             None
         })
-        .at_pointer_fixed()
+        .at_pointer_fixed();
+    Menu(popup)
 }
 
 /// A right-click menu, in the theme's look.
-pub fn context_popup<'a>(resp: &Response) -> egui::Popup<'a> {
+pub fn context_popup<'a>(resp: &Response) -> Menu<'a> {
     let id = egui::Popup::default_response_id(resp);
     popup_extras(&resp.ctx, id, egui::Popup::is_id_open(&resp.ctx, id));
     if resp.long_touched() {
         super::phone::tap(super::phone::Tap::Firm);
     }
-    egui::Popup::context_menu(resp).frame(theme::menu_frame(&resp.ctx.global_style()))
+    Menu(egui::Popup::context_menu(resp).frame(theme::menu_frame(&resp.ctx.global_style())))
 }
 
 /// Sets up a menu or dropdown: `width` wide, or as wide as its widest [`menu_action`] or
@@ -1700,6 +1726,10 @@ pub fn menu_submenu(ui: &mut Ui, glyph: Option<char>, label: &str, contents: imp
 pub(super) fn show_submenu(ui: &mut Ui, response: &Response, contents: impl FnOnce(&mut Ui)) {
     use egui::containers::menu::{MenuConfig, SubMenu};
     let id = SubMenu::id_from_widget_id(response.id);
+    // A finger scrolling the menu passes over the row: only a tap on it opens it.
+    if super::phone::on() && !submenu_open_id(ui, id) && ui.input(|i| i.pointer.any_down()) {
+        return;
+    }
     // The menu's own rows below this one keep the time it opened, so they don't slide in
     // again with the submenu's.
     let menu_opened = ui.ctx().data(|d| d.get_temp::<f64>(egui::Id::unique("menu-opened")));
@@ -1709,7 +1739,7 @@ pub(super) fn show_submenu(ui: &mut Ui, response: &Response, contents: impl FnOn
         egui::containers::menu::menu_style(s);
         s.visuals.window_fill = theme::menu_fill();
     });
-    SubMenu::new().config(config).show(ui, response, contents);
+    SubMenu::new().config(config).show(ui, response, |ui| super::phone::fits(ui, contents));
     if let Some(since) = menu_opened {
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("menu-opened"), since));
     }
@@ -2876,7 +2906,7 @@ pub fn shelf_header_buttons(ui: &mut Ui, title: &str, strap: Option<&str>, strap
     let mut res = (false, false);
     let mut clicked = None;
     let look = &crate::preset::active().app;
-    ui.add_space(26.0);
+    ui.add_space(if super::phone::sideways() { 10.0 } else { 26.0 });
     ui.horizontal(|ui| {
         if let Some(url) = strap_thumb {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());

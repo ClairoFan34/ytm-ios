@@ -318,7 +318,7 @@ impl App {
             if !song_changed {
                 let id = egui::Id::unique(("lyrics-search-window", d.video_id.as_str()));
                 let mut open = true;
-                let size = egui::vec2(440.0_f32.min(ctx.content_rect().width() - 48.0), (ctx.content_rect().height() - 120.0).clamp(360.0, 620.0));
+                let size = egui::vec2(440.0_f32.min(ctx.content_rect().width() - 48.0), (ctx.content_rect().height() - 120.0).clamp(360.0, 620.0).min(if super::phone::sideways() { ctx.content_rect().height() - 64.0 } else { f32::INFINITY }));
                 let window = egui::Window::new(crate::tr!("dialog-lyrics-title"))
                     .id(id)
                     .fixed_size(size)
@@ -394,7 +394,7 @@ impl App {
         ));
         // The same modal card as "Delete playlist?" and the update dialog.
         widgets::modal_extras(ctx, modal_id);
-        let modal = egui::Modal::new(modal_id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+        let modal = egui::Modal::new(modal_id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| super::phone::dialog_fits(ui, |ui| {
             ui.set_width(440.0_f32.min(ctx.content_rect().width() - 48.0));
             egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
@@ -583,7 +583,7 @@ impl App {
                     Dialog::ManualLyrics(_) | Dialog::ConfirmDelete { .. } | Dialog::ConfirmRemoveFolder { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmDeleteDownloads | Dialog::ConfirmClearHistory | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
                 }
             });
-        });
+        }));
         let dismissed = modal.should_close() || ctx.input(|i| i.key_pressed(egui::Key::Escape));
         if !done && !dismissed {
             self.dialog = Some(dialog);
@@ -739,7 +739,7 @@ impl App {
     fn backup_stream_dialog(&mut self, ctx: &egui::Context) {
         let id = egui::Id::unique("backup-stream-dialog");
         widgets::modal_extras(ctx, id);
-        let modal = egui::Modal::new(id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+        let modal = egui::Modal::new(id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| super::phone::dialog_fits(ui, |ui| {
             ui.set_width(400.0_f32.min(ctx.content_rect().width() - 48.0));
             egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
                 ui.label(egui::RichText::new(tr!("settings-backup-stream-prompt-title")).font(theme::bold(22.0)).color(theme::text()));
@@ -755,7 +755,7 @@ impl App {
                     (enable, open, dismiss)
                 }).inner
             }).inner
-        });
+        }));
         let (enable, open, dismiss) = modal.inner;
         let pressed_outside = modal.is_top_modal && ctx.input(|input| {
             input.events.iter().any(|event| {
@@ -1090,7 +1090,7 @@ fn song_info_dialog(ui: &mut Ui, track: &Track, credits: &SongCredits, audio: Op
         SongCredits::Failed => line(ui, crate::tr!("dialog-credits-failed"), theme::regular(14.0), theme::text_dim()),
         SongCredits::Loaded(credits) if credits.is_empty() => line(ui, crate::tr!("dialog-no-credits"), theme::regular(14.0), theme::text_dim()),
         SongCredits::Loaded(credits) => {
-            egui::ScrollArea::vertical().max_height(360.0).auto_shrink([false, true]).show(ui, |ui| {
+            let rows = |ui: &mut Ui| {
                 for (i, c) in credits.iter().enumerate() {
                     if i > 0 {
                         ui.add_space(14.0);
@@ -1101,7 +1101,13 @@ fn song_info_dialog(ui: &mut Ui, track: &Track, credits: &SongCredits, audio: Op
                         ui.add_space(4.0);
                     }
                 }
-            });
+            };
+            // On a phone's side the whole dialog scrolls: not a second time in it.
+            if super::phone::sideways() {
+                rows(ui);
+            } else {
+                egui::ScrollArea::vertical().max_height(360.0).auto_shrink([false, true]).show(ui, rows);
+            }
         }
     }
     ui.add_space(24.0);
@@ -1317,7 +1323,7 @@ fn download_confirmation(ctx: &egui::Context, prompt: &DownloadConfirmation, acc
     };
     let id = egui::Id::unique("confirm-download");
     widgets::modal_extras(ctx, id);
-    let modal = egui::Modal::new(id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+    let modal = egui::Modal::new(id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| super::phone::dialog_fits(ui, |ui| {
         ui.set_width(440.0_f32.min(ctx.content_rect().width() - 48.0));
         egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
@@ -1328,7 +1334,7 @@ fn download_confirmation(ctx: &egui::Context, prompt: &DownloadConfirmation, acc
             let (ok, _, cancel) = dialog_buttons(ui, &crate::tr!("dialog-download-count", count = *count), None, true, accent);
             (ok, cancel)
         }).inner
-    });
+    }));
     let (ok, cancel) = modal.inner;
     if ok {
         Some(true)
@@ -1344,7 +1350,7 @@ fn download_confirmation(ctx: &egui::Context, prompt: &DownloadConfirmation, acc
 fn question(ctx: &egui::Context, heading: &str, body: &str, label: &str, accent: Color32) -> Option<bool> {
     let id = egui::Id::unique("confirm-question");
     widgets::modal_extras(ctx, id);
-    let modal = egui::Modal::new(id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+    let modal = egui::Modal::new(id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| super::phone::dialog_fits(ui, |ui| {
         ui.set_width(440.0_f32.min(ctx.content_rect().width() - 48.0));
         egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
@@ -1355,7 +1361,7 @@ fn question(ctx: &egui::Context, heading: &str, body: &str, label: &str, accent:
             let (ok, _, cancel) = dialog_buttons(ui, label, None, true, accent);
             (ok, cancel)
         }).inner
-    });
+    }));
     let (ok, cancel) = modal.inner;
     if ok {
         Some(true)
@@ -1371,7 +1377,7 @@ fn question(ctx: &egui::Context, heading: &str, body: &str, label: &str, accent:
 fn confirm(ctx: &egui::Context, heading: &str, body: &str, label: &str, name: &str) -> Option<bool> {
     let mut answer = None;
     widgets::modal_extras(ctx, egui::Id::unique("confirm-delete"));
-    let modal = egui::Modal::new(egui::Id::unique("confirm-delete")).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+    let modal = egui::Modal::new(egui::Id::unique("confirm-delete")).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| super::phone::dialog_fits(ui, |ui| {
         ui.set_width(400.0_f32.min(ctx.content_rect().width() - 48.0));
         egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
@@ -1396,7 +1402,7 @@ fn confirm(ctx: &egui::Context, heading: &str, body: &str, label: &str, name: &s
                 }
             });
         });
-    });
+    }));
     if answer.is_none() && (modal.should_close() || ctx.input(|i| i.key_pressed(egui::Key::Escape))) {
         answer = Some(false);
     }

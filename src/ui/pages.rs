@@ -31,9 +31,9 @@ fn card_wide() -> f32 {
 }
 
 /// The side of the cover at the top of an album or playlist: about two thirds of a phone's
-/// width.
+/// width, and less than its height on its side.
 fn header_side(room: f32) -> f32 {
-    if super::phone::on() { (room * 0.66).round().clamp(180.0, 300.0) } else { 232.0 }
+    if super::phone::sideways() { 168.0 } else if super::phone::on() { (room * 0.66).round().clamp(180.0, 300.0) } else { 232.0 }
 }
 
 pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
@@ -1862,7 +1862,8 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let editable = app.logged_in && !is_album && c.owned && !matches!(id, "LM" | "SE");
     let preview = is_album && !c.thumbs.is_empty();
     // A phone has the words and buttons under the cover, in the middle, not beside it.
-    let phone = super::phone::on();
+    // On its side there's the width for beside.
+    let phone = super::phone::on() && !super::phone::sideways();
     let header = |ui: &mut Ui| {
         let sense = if editable || preview { Sense::click() } else { Sense::hover() };
         let (img, img_resp) = if phone {
@@ -1874,7 +1875,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             })
             .inner
         } else {
-            ui.allocate_exact_size(Vec2::splat(232.0), sense)
+            ui.allocate_exact_size(Vec2::splat(header_side(0.0)), sense)
         };
         let img = if look.app.header_art_hover != 1.0 { Rect::from_center_size(img.center(), img.size() * (1.0 + (look.app.header_art_hover - 1.0) * theme::anim_bool(ui.ctx(), "header-art-h", img_resp.hovered(), 0.2))) } else { img };
         match look.app.header_art_shadow {
@@ -1913,7 +1914,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         }
         ui.vertical(|ui| {
             let full = ui.available_width();
-            ui.add_space(24.0);
+            ui.add_space(if super::phone::sideways() { 0.0 } else { 24.0 });
             ui.vertical(|ui| {
                 ui.set_max_width(full.min(760.0));
                 let kind = if is_album { tr!("ui-album") } else if c.is_show() { tr!("ui-podcast") } else { tr!("transfer-playlist") };
@@ -2199,7 +2200,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     // Hero banner fading into the page.
     let w = ui.available_width();
     // On a phone nearer square: a wide strip that narrow would show little of the picture.
-    let hero_h = if super::phone::on() { (w * 0.75).round() } else { (w * 0.34).clamp(240.0, 380.0) };
+    let hero_h = if super::phone::sideways() { (w * 0.3).clamp(150.0, 200.0) } else if super::phone::on() { (w * 0.75).round() } else { (w * 0.34).clamp(240.0, 380.0) };
     let (hero, _) = ui.allocate_exact_size(vec2(w, hero_h), Sense::hover());
     if let Some(t) = a.banner.iter().max_by_key(|t| t.width) {
         ui.painter().rect_filled(hero, theme::corner(14.0), theme::glass_panel(0.07));
@@ -2258,8 +2259,8 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             && pill(ui, crate::tr!("ui-radio"), Some(icon::RADIO), false).clicked() {
                 acts.push(radio(first, &a.mix));
             }
-        // Its enabled scope doesn't wrap by itself: on a phone it'd widen the page.
-        if super::phone::on() {
+        // Its enabled scope doesn't wrap by itself: on an upright phone it'd widen the page.
+        if super::phone::on() && !super::phone::sideways() {
             ui.end_row();
         }
         // Greyed out while a subscribe or unsubscribe runs: a click then wouldn't count.
@@ -2954,7 +2955,7 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
     FILTER.set(SettingsFilter { words, ..Default::default() });
     let narrow = region.width() < SETTINGS_NARROW;
     // Clear of the window's own buttons, which stay over it.
-    let top = if super::titlebar::custom() || cfg!(target_os = "macos") { 44.0 } else { 16.0 };
+    let top = if super::titlebar::custom() || cfg!(target_os = "macos") { 44.0 } else if super::phone::sideways() { 6.0 } else { 16.0 };
     let sheet = if narrow {
         region.with_min_y(region.top() + top)
     } else {
@@ -5777,7 +5778,7 @@ fn play_on_picker(app: &mut App, ui: &mut Ui) {
 
 /// "Play on", in `popup` (`opened` this frame): this computer's sound cards, then speakers
 /// on the network. For Settings › Playback and the player bar's button.
-pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, width: f32) {
+pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: widgets::Menu, width: f32) {
     use crate::destination::{self, Destination};
     // Listed when opened, so a device that just connected shows up. Only then: the player
     // bar draws this every frame, and listing asks the system each time.
