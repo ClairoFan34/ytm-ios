@@ -2378,14 +2378,22 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                         app.actions.push(Action::Shuffle(songs.clone()));
                     }
                 }
-                if pill(ui, crate::tr!("nav-open-folder"), Some(icon::FOLDER_OPEN), false).clicked() {
+                // On a phone it would push the rest off the screen. Settings › Downloads has it.
+                if !super::phone::on() && pill(ui, crate::tr!("nav-open-folder"), Some(icon::FOLDER_OPEN), false).clicked() {
                     crate::downloads::open_folder();
                 }
                 if !songs.is_empty() {
                     select_pill(ui, &mut app.selection, &app.page);
-                    find_box_right(ui, &mut app.find, &mut app.selection, &app.page, songs);
+                    if !super::phone::on() {
+                        find_box_right(ui, &mut app.find, &mut app.selection, &app.page, songs);
+                    }
                 }
             });
+            // Beside the buttons there's no room for it on a phone.
+            if super::phone::on() && !songs.is_empty() {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| find_box_right(ui, &mut app.find, &mut app.selection, &app.page, songs));
+            }
             // Side by side, as many to a line as fit at 280 wide or more.
             let mut cancel = None;
             let (gap, full) = (8.0, ui.available_width());
@@ -2407,7 +2415,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             }
             ui.add_space(6.0);
             ui.label(
-                RichText::new(crate::tr!("nav-offline-downloads"))
+                RichText::new(if super::offline_mode::supported() { crate::tr!("offline-mode-downloads") } else { crate::tr!("nav-offline-downloads") })
                     .font(theme::regular(13.0))
                     .color(theme::text_dim()),
             );

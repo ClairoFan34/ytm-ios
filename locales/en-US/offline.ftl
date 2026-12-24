@@ -7,6 +7,8 @@ offline-mode-by-itself = No signal, so only your downloaded songs are shown. Thi
 offline-mode-lost = No signal. Showing your downloaded songs.
 offline-mode-back = You're back online
 offline-mode-only = Offline mode is on. Only your downloaded songs are shown.
+# Over the list of downloaded songs, as nav-offline-downloads on a computer.
+offline-mode-downloads = Songs saved on this device. They play from their files, so they work offline and without signing in.
 
 ## Settings › Storage (iPhone)
 
