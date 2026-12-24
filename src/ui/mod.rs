@@ -13,6 +13,7 @@ mod bar_swipe;
 mod car;
 mod car_mode;
 mod catch_up;
+mod coast;
 mod collections;
 mod colorpick;
 mod comments;

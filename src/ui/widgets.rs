@@ -4,6 +4,7 @@
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
 
 use super::Action;
+use super::coast::Coast;
 use crate::model::{Card, Link, Target, Thumb, Track, pick_thumb, sized};
 use crate::theme::{self, icon};
 use crate::ytm::SongRating;
@@ -1201,6 +1202,24 @@ pub fn preload_cover(ctx: &egui::Context, thumbs: &[Thumb], px: u32) {
     }
 }
 
+/// Whether something at `rect`, out of sight, is next to come in at the side of a shelf
+/// scrolled by a finger: its cover loads ahead, so it doesn't come in blank.
+fn coming_up(ui: &Ui, rect: Rect) -> bool {
+    /// How many of its own widths off it may be.
+    const AHEAD: f32 = 2.0;
+    super::coast::on(ui.ctx()) && ui.clip_rect().expand2(vec2(rect.width() * AHEAD, 0.0)).intersects(rect)
+}
+
+/// Starts loading what [`cover_px_shown`] shows of a cover `size` big.
+fn preload_shown(ui: &Ui, thumbs: &[Thumb], size: Vec2, wide: bool) {
+    let px = fetch_px((size.max_elem() * ui.ctx().pixels_per_point()) as u32);
+    let Some(t) = pick_thumb(thumbs, px.min(544)) else { return };
+    let big = if wants_bigger(px, &t, wide) { crate::model::ytimg_max(&t.url) } else { None };
+    for url in [Some(crate::model::sized_for(&t.url, px, wide)), big].into_iter().flatten() {
+        let _ = egui::Image::new(url).load_for_size(ui.ctx(), size);
+    }
+}
+
 /// The cover as a disc rotated by `angle` (radians): a textured triangle fan, since
 /// egui's image rotation doesn't round corners. Fetched at `px` (see [`paint_cover_px`]);
 /// the song's cover, or the one in its file like [`paint_song_cover`].
@@ -1256,6 +1275,9 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     let height = img_h + 58.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if !ui.is_rect_visible(rect) {
+        if coming_up(ui, rect) {
+            preload_shown(ui, &c.thumbs, size, wide);
+        }
         return;
     }
     let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -2393,6 +2415,9 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     };
     let (rect, base) = ui.allocate_exact_size(vec2(ui.available_width(), rl.height), Sense::hover());
     if !ui.is_rect_visible(rect) {
+        if coming_up(ui, rect) {
+            preload_shown(ui, &t.thumbs, Vec2::splat(rl.thumb_px), false);
+        }
         return base;
     }
     // While dragging, only the drop place should show. Not from the press: the row's drag
@@ -3064,7 +3089,14 @@ pub fn h_scroll_widths<R>(ui: &mut Ui, id: &str, nudge: i32, widths: &[f32], gap
         return h_scroll(ui, id, nudge, widths.len(), widths[0], gap, add);
     }
     let full = ui.available_width();
-    let layout = mixed_page_layout(widths, gap, full);
+    let mut layout = mixed_page_layout(widths, gap, full);
+    if super::coast::on(ui.ctx()) {
+        // A finger stops it anywhere, and the cards go on to the edge: cut to the nearest
+        // page's whole cards, that cut would jump about as it moves.
+        let last = (layout.content_width - full).max(0.0);
+        layout.stops.iter_mut().for_each(|s| *s = s.min(last));
+        layout.page_widths.fill(full);
+    }
     h_scroll_with(ui, id, nudge, full, layout.content_width, &layout.xs, &layout.stops, &layout.page_widths, layout.stops.len() > 1, add)
 }
 
@@ -3146,6 +3178,10 @@ fn scroll_strip<R>(
             d.remove::<f32>(coast_id);
         });
     }
+    // Where a finger has it, or has thrown it (see `coast`).
+    let touch = super::coast::on(ui.ctx());
+    let rolls_id = sid.with("rolls");
+    let mut rolls = if touch && go.is_none() { Coast::load(ui.ctx(), rolls_id) } else { None };
     // Clip to whole cards for the active/target page rather than falling back to `full`.
     let size_id = sid.with("size");
     let mut held = None;
@@ -3160,12 +3196,36 @@ fn scroll_strip<R>(
     // Sideways scrolling over the shelf (touchpad, Shift+wheel) takes over from any glide,
     // or the glide would put it back.
     if cards.is_some_and(|r| ui.rect_contains_pointer(r)) && ui.input(|i| i.smooth_scroll_delta.x != 0.0) {
-        (target, coast) = (None, None);
+        (target, coast, rolls) = (None, None, None);
         stop_glide(ui.ctx());
     }
     let viewport = page_width_for(stops, page_widths, target.unwrap_or(current), full);
     let drag_max = (content_width - viewport).max(0.0);
+    let ends = egui::Rangef::new(0.0, drag_max);
+    let mut rolling = false;
+    if touch && !matches!(drag, ShelfDrag::Idle) {
+        // The finger has it now, out of an arrow's glide too.
+        (target, coast) = (None, None);
+        stop_glide(ui.ctx());
+        rolls.get_or_insert(Coast::new(current));
+    }
+    if let Some(c) = rolls.as_mut().filter(|c| !c.moved(ui.ctx())) {
+        let dt = ui.input(|i| i.stable_dt).min(0.1);
+        // One that shows all its cards doesn't stretch.
+        let room = if drag_max > 0.5 { 1.0 } else { 0.0 };
+        match drag {
+            ShelfDrag::Catch => c.speed = 0.0,
+            ShelfDrag::Move(dx) | ShelfDrag::Coast(dx) => c.drag(-dx * room, ends, viewport),
+            ShelfDrag::Throw(dx, speed) => {
+                c.drag(-dx * room, ends, viewport);
+                c.speed = -speed * room;
+                rolling = c.step(dt, ends);
+            }
+            ShelfDrag::Idle => rolling = c.step(dt, ends),
+        }
+    }
     match drag {
+        _ if touch => {}
         ShelfDrag::Move(dx) => {
             (target, coast) = (None, None);
             stop_glide(ui.ctx());
@@ -3177,7 +3237,7 @@ fn scroll_strip<R>(
             coast = Some(c);
             ui.ctx().data_mut(|d| d.insert_temp(coast_id, c));
         }
-        ShelfDrag::Idle => {}
+        ShelfDrag::Idle | ShelfDrag::Catch | ShelfDrag::Throw(..) => {}
     }
     use egui::scroll_area::{DragScroll, ScrollSource};
     let mut area = egui::ScrollArea::horizontal()
@@ -3185,7 +3245,18 @@ fn scroll_strip<R>(
         .max_width(viewport)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .scroll_source(ScrollSource { drag: DragScroll::Never, ..ScrollSource::default() });
-    if let Some(x) = held {
+    // Not to spring or roll by itself as well.
+    let kinetic = rolls.map(|_| std::mem::replace(&mut ui.spacing_mut().scroll.kinetic, egui::style::KineticScrollStyle { decay_time: 0.0, stop_distance: 0.5, rubber_band: false }));
+    if let Some(c) = rolls {
+        area = area.horizontal_scroll_offset(c.at);
+        // Still held, or on its way; stopped, it's the scroll area's own again.
+        if rolling || !matches!(drag, ShelfDrag::Idle | ShelfDrag::Throw(..)) {
+            c.store(ui.ctx(), rolls_id);
+        }
+        if rolling {
+            ui.ctx().request_repaint();
+        }
+    } else if let Some(x) = held {
         area = area.horizontal_scroll_offset(x);
     } else if let Some(t) = target.or(coast) {
         let v = ui.ctx().animate_value_with_time(anim_id, t, 0.35 * theme::speed());
@@ -3205,6 +3276,13 @@ fn scroll_strip<R>(
         ui.set_min_width(content_width);
         add(ui)
     }).inner);
+    if let Some(k) = kinetic {
+        ui.spacing_mut().scroll.kinetic = k;
+    }
+    // A finger that comes down to stop it isn't a tap on the card under it.
+    if rolling && rolls.is_some_and(|c| c.speed.abs() > 40.0) {
+        ui.interact(Rect::from_min_size(out.inner_rect.min, vec2(out.inner_rect.width(), out.content_size.y)), sid.with("catch"), Sense::CLICK);
+    }
     ui.ctx().data_mut(|d| {
         // Not `inner_rect`'s height: that's all the room left below, over the next shelves.
         d.insert_temp(size_id, vec2(out.inner_rect.width(), out.content_size.y));
@@ -3221,6 +3299,10 @@ pub(super) enum ShelfDrag {
     Idle,
     Move(f32),
     Coast(f32),
+    /// Where [`super::coast`] moves it: a finger came down on it.
+    Catch,
+    /// There too: let go, with a last move of so much, at this many points a second.
+    Throw(f32, f32),
 }
 
 /// A drag on a shelf. A finger, once it has gone a few points, scrolls only the way it
@@ -3233,12 +3315,16 @@ pub(super) fn shelf_drag(ui: &Ui, resp: &Response, state_id: egui::Id) -> ShelfD
     const LOCK: f32 = 6.0;
     /// How much of the speed at letting go it coasts on: points per point/second.
     const COAST: f32 = 0.3;
+    let touch = super::coast::on(ui.ctx());
+    // The page, thrown up or down from here.
+    let page_id = state_id.with("page");
+    let mut page = if touch && !ui.input(|i| i.pointer.any_pressed()) { Coast::load(ui.ctx(), page_id) } else { None };
     let (mut moved, mut axis, mut finger): (Vec2, Option<usize>, bool) = ui.ctx().data(|d| d.get_temp(state_id)).unwrap_or((Vec2::ZERO, None, false));
     if resp.drag_started() {
         // Told once: the frame a finger lifts has no touches left in it.
         (moved, axis, finger) = (Vec2::ZERO, None, ui.input(|i| i.any_touches()));
     }
-    let mut out = ShelfDrag::Idle;
+    let mut out = if touch && resp.drag_started() { ShelfDrag::Catch } else { ShelfDrag::Idle };
     if resp.dragged_by(egui::PointerButton::Primary) {
         // From the press on: the pointer's own delta would count a move made just before it.
         let delta = if resp.drag_started() { resp.total_drag_delta().unwrap_or_default() } else { resp.drag_delta() };
@@ -3248,7 +3334,8 @@ pub(super) fn shelf_drag(ui: &Ui, resp: &Response, state_id: egui::Id) -> ShelfD
             // Locked now, past what still counts as a click: what it went before counts too.
             None if moved.length() > LOCK => {
                 axis = Some(usize::from(finger && moved.y.abs() >= moved.x.abs()));
-                moved
+                // On a phone it sets off from there, without a jump.
+                if touch { moved * (1.0 - LOCK / moved.length()) } else { moved }
             }
             None => Vec2::ZERO,
         };
@@ -3266,8 +3353,13 @@ pub(super) fn shelf_drag(ui: &Ui, resp: &Response, state_id: egui::Id) -> ShelfD
         if resp.drag_stopped_by(egui::PointerButton::Primary)
             && let Some(a) = axis
         {
-            let speed = (ui.input(|i| i.pointer.velocity())[a] * COAST).clamp(-2000.0, 2000.0);
-            if a == 0 {
+            let (thrown, last) = ui.input(|i| (i.pointer.velocity()[a], i.pointer.delta()[a]));
+            let speed = (thrown * COAST).clamp(-2000.0, 2000.0);
+            if touch && a == 0 {
+                out = ShelfDrag::Throw(last, thrown);
+            } else if touch {
+                page = Some(Coast::new(last).going(thrown));
+            } else if a == 0 {
                 // With the last move, when it came in with the letting go.
                 out = ShelfDrag::Coast(speed + ui.input(|i| i.pointer.delta().x));
             } else if speed.abs() > 1.0 {
@@ -3275,6 +3367,14 @@ pub(super) fn shelf_drag(ui: &Ui, resp: &Response, state_id: egui::Id) -> ShelfD
             }
         }
         (moved, axis) = (Vec2::ZERO, None);
+    }
+    if let Some(mut c) = page.filter(|c| !c.moved(ui.ctx())) {
+        let on = c.step(ui.input(|i| i.stable_dt).min(0.1), egui::Rangef::EVERYTHING);
+        ui.scroll_with_delta_animation(vec2(0.0, c.at), ScrollAnimation::none());
+        if on {
+            Coast::new(0.0).going(c.speed).store(ui.ctx(), page_id);
+            ui.ctx().request_repaint();
+        }
     }
     ui.ctx().data_mut(|d| d.insert_temp(state_id, (moved, axis, finger)));
     out
@@ -3798,6 +3898,108 @@ mod shelf_touch_tests {
         let gone = p.seen().shelf[0];
         let back = p.drag(How::Finger, p.on(0, 100.0), vec2(250.0, 0.0), 10);
         assert!(back.shelf[0] < gone - 100.0, "the shelf didn't come back: from {gone} to {back:?}");
+    }
+
+    /// How far the top shelf goes each frame, for `frames` of them.
+    fn paces(p: &mut Page, frames: usize) -> Vec<f32> {
+        (0..frames)
+            .map(|_| {
+                let was = p.seen().shelf[0];
+                p.idle(1);
+                p.seen().shelf[0] - was
+            })
+            .collect()
+    }
+
+    fn iphone() -> Page {
+        let p = Page::new(true);
+        super::super::coast::turn_on(&p.ctx);
+        p
+    }
+
+    #[test]
+    fn on_an_iphone_a_thrown_shelf_slows_down_bit_by_bit() {
+        let mut p = iphone();
+        // 15 points a frame.
+        p.drag(How::Finger, p.on(0, 600.0), vec2(-150.0, 0.0), 10);
+        let let_go = p.seen().shelf[0];
+        let paces = paces(&mut p, 240);
+        assert!((12.0..=15.5).contains(&paces[0]), "it goes on as fast as the finger went: {paces:?}");
+        let most = paces.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+        // The places are whole pixels.
+        assert!(most <= 2.0, "it changes speed by {most} in a frame: {paces:?}");
+        assert!(p.seen().shelf[0] - let_go > 300.0, "{:?}", p.seen());
+        assert_eq!(paces[230..], [0.0; 10], "it doesn't stop");
+        assert_eq!((p.seen().page, p.clicks), (0.0, 0));
+    }
+
+    #[test]
+    fn on_an_iphone_a_tap_stops_a_thrown_shelf_and_opens_nothing() {
+        let mut p = iphone();
+        p.drag(How::Finger, p.on(0, 600.0), vec2(-150.0, 0.0), 10);
+        p.idle(5);
+        let at = p.seen().shelf[0];
+        p.drag(How::Finger, p.on(0, 300.0), Vec2::ZERO, 3);
+        p.idle(60);
+        assert_eq!((p.seen().shelf[0], p.clicks), (at, 0));
+        // At rest, a tap is a tap.
+        p.drag(How::Finger, p.on(0, 300.0), Vec2::ZERO, 3);
+        p.idle(2);
+        assert_eq!((p.seen().shelf[0], p.clicks), (at, 1));
+    }
+
+    #[test]
+    fn on_an_iphone_a_shelf_stretches_past_its_end_and_comes_back() {
+        let mut p = iphone();
+        let held = p.drag(How::Finger, p.on(0, 200.0), vec2(200.0, 0.0), 10);
+        assert!((-130.0..-40.0).contains(&held.shelf[0]), "{held:?}");
+        p.idle(90);
+        assert_eq!(p.seen().shelf[0], 0.0);
+        // One that shows all its cards has nowhere to go.
+        p.count = 2;
+        p.idle(2);
+        let held = p.drag(How::Finger, p.on(0, 200.0), vec2(200.0, 0.0), 10);
+        assert_eq!(held.shelf[0], 0.0);
+    }
+
+    #[test]
+    fn on_an_iphone_a_swipe_up_from_the_cards_throws_the_page() {
+        let mut p = iphone();
+        let held = p.drag(How::Finger, p.on(0, 400.0), vec2(4.0, -100.0), 10);
+        assert!(held.page > 60.0, "{held:?}");
+        let mut last = p.seen().page;
+        let mut paces = Vec::new();
+        for _ in 0..240 {
+            p.idle(1);
+            paces.push(p.seen().page - last);
+            last = p.seen().page;
+        }
+        assert!(paces[..5].iter().all(|&d| d >= 7.0), "it hesitates: {paces:?}");
+        assert!(paces.windows(2).skip(1).all(|w| w[1] <= w[0] + 1.0), "{paces:?}");
+        assert_eq!(paces[230..], [0.0; 10]);
+        assert_eq!(p.seen().shelf, [0.0, 0.0]);
+        // And a finger anywhere stops it.
+        p.drag(How::Finger, p.on(1, 400.0), vec2(0.0, 80.0), 10);
+        p.idle(3);
+        p.drag(How::Finger, pos2(400.0, 20.0), Vec2::ZERO, 2);
+        let at = p.seen().page;
+        p.idle(30);
+        assert_eq!(p.seen().page, at);
+    }
+
+    #[test]
+    fn on_an_iphone_an_arrow_takes_over_and_a_finger_takes_it_back() {
+        let mut p = iphone();
+        p.drag(How::Finger, p.on(0, 600.0), vec2(-150.0, 0.0), 10);
+        p.idle(3);
+        p.nudge = 1;
+        p.idle(90);
+        let at = p.seen().shelf[0];
+        assert!(at > 0.0 && at % 160.0 == 0.0, "{at}");
+        p.nudge = 1;
+        p.idle(5);
+        let back = p.drag(How::Finger, p.on(0, 100.0), vec2(200.0, 0.0), 10);
+        assert!(back.shelf[0] < at + 150.0, "{at} then {back:?}");
     }
 
     #[test]
