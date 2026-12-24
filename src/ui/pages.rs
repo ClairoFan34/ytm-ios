@@ -566,9 +566,18 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
 }
 
 /// The Sort button and the box that narrow a page's song list, against the right edge of
-/// its row of buttons.
+/// its row of buttons. On a phone the row is a line of its own, and they start it.
 fn find_box_right(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page, tracks: &[Track]) {
-    find_tools(ui, find, sel, page, tracks, &[], false, false, &mut Vec::new(), true);
+    find_tools(ui, find, sel, page, tracks, &[], false, false, &mut Vec::new(), !super::phone::on());
+}
+
+/// [`find_box_right`] under a phone's row of buttons: beside them there's no room for it,
+/// and it would be drawn over the last one.
+fn find_box_below(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page, tracks: &[Track]) {
+    if super::phone::on() && !tracks.is_empty() {
+        ui.add_space(8.0);
+        ui.horizontal(|ui| find_box_right(ui, find, sel, page, tracks));
+    }
 }
 
 /// The Sort button, then the find box; `right`: against the right edge of the row. Your own
@@ -629,6 +638,15 @@ fn sort_options(page: &Page) -> Vec<(Sort, &'static str)> {
     options
 }
 
+/// What [`sort_pill`] says: the order picked, when it isn't the list's own.
+fn sort_label(find: &ListFind, page: &Page) -> String {
+    let now = find.sort(page);
+    match sort_options(page).into_iter().find(|(s, _)| *s == now && now != Sort::Default) {
+        Some((_, name)) => tr!("ui-sort-by", name = name),
+        None => crate::tr!("ui-sort").to_owned(),
+    }
+}
+
 /// A list's Sort button, with its orders in a menu. Away while the list is still coming in.
 fn sort_pill(ui: &mut Ui, find: &mut ListFind, page: &Page) {
     let options = sort_options(page);
@@ -636,11 +654,7 @@ fn sort_pill(ui: &mut Ui, find: &mut ListFind, page: &Page) {
         return;
     }
     let now = find.sort(page);
-    let label = match options.iter().find(|(s, _)| *s == now && now != Sort::Default) {
-        Some((_, name)) => tr!("ui-sort-by", name = *name),
-        None => crate::tr!("ui-sort").to_owned(),
-    };
-    let resp = pill(ui, &label, None, false);
+    let resp = pill(ui, &sort_label(find, page), None, false);
     widgets::menu_popup(&resp).show(|ui| {
         widgets::menu_body(ui, 190.0);
         for (s, name) in options {
@@ -2486,7 +2500,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             list(ui, &rows, &app.liked, h, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None }, &mut app.actions);
         }
         LibTab::Uploads => {
-            ui.horizontal(|ui| {
+            let buttons = |ui: &mut Ui| {
                 if pill(ui, crate::tr!("nav-upload-music"), Some(icon::UPLOAD), true).clicked() {
                     app.pick_uploads(ui.ctx());
                 }
@@ -2497,10 +2511,20 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                     // Picked songs download together from the selection bar.
                     select_pill(ui, &mut app.selection, &app.page);
                 }
-                if let Some(up) = &app.uploads {
-                    find_box_right(ui, &mut app.find, &mut app.selection, &app.page, up);
-                }
-            });
+                if !super::phone::on()
+                    && let Some(up) = &app.uploads {
+                        find_box_right(ui, &mut app.find, &mut app.selection, &app.page, up);
+                    }
+            };
+            // A narrow phone takes Select onto a second line rather than off the screen.
+            if super::phone::on() {
+                ui.horizontal_wrapped(buttons);
+            } else {
+                ui.horizontal(buttons);
+            }
+            if let Some(up) = &app.uploads {
+                find_box_below(ui, &mut app.find, &mut app.selection, &app.page, up);
+            }
             ui.add_space(6.0);
             ui.label(RichText::new(crate::tr!("nav-upload-drop")).font(theme::regular(13.0)).color(theme::text_dim()));
             ui.add_space(12.0);
@@ -2544,11 +2568,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                     }
                 }
             });
-            // Beside the buttons there's no room for it on a phone.
-            if super::phone::on() && !songs.is_empty() {
-                ui.add_space(8.0);
-                ui.horizontal(|ui| find_box_right(ui, &mut app.find, &mut app.selection, &app.page, songs));
-            }
+            find_box_below(ui, &mut app.find, &mut app.selection, &app.page, songs);
             // Side by side, as many to a line as fit at 280 wide or more.
             let mut cancel = None;
             let (gap, full) = (8.0, ui.available_width());
@@ -2606,8 +2626,11 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                         app.actions.push(Action::Shuffle(liked.clone()));
                     }
                     select_pill(ui, &mut app.selection, &app.page);
-                    find_box_right(ui, &mut app.find, &mut app.selection, &app.page, liked);
+                    if !super::phone::on() {
+                        find_box_right(ui, &mut app.find, &mut app.selection, &app.page, liked);
+                    }
                 });
+                find_box_below(ui, &mut app.find, &mut app.selection, &app.page, liked);
                 ui.add_space(10.0);
             }
             list(ui, &rows, &app.liked, liked, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None }, &mut app.actions);
@@ -2629,6 +2652,8 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 LibTab::Songs | LibTab::Saved | LibTab::History | LibTab::Uploads | LibTab::Downloads => unreachable!(),
             };
             let page = &app.page;
+            // A phone's New playlist and New folder can leave too little room for Sort.
+            let mut sort_below = false;
             ui.horizontal(|ui| {
                 if tab == LibTab::Playlists && pill(ui, crate::tr!("ui-new-playlist"), None, false).clicked() {
                     app.actions.push(Action::NewPlaylist(Vec::new()));
@@ -2637,9 +2662,16 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                     app.actions.push(Action::NameFolder(None, None));
                 }
                 if !cards.is_empty() {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| sort_pill(ui, &mut app.find, page));
+                    sort_below = super::phone::on() && ui.available_width() < widgets::pill_width(ui, &sort_label(&app.find, page), None);
+                    if !sort_below {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| sort_pill(ui, &mut app.find, page));
+                    }
                 }
             });
+            if sort_below {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| sort_pill(ui, &mut app.find, page));
+            }
             ui.add_space(14.0);
             // A part that didn't load is empty only for now, so it gets no message.
             let failed = match tab {
@@ -3442,8 +3474,8 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
-        // Only an iPhone has the widgets.
-        if cfg!(target_os = "ios") {
+        // Only an iPhone has the widgets, and not the small download.
+        if cfg!(target_os = "ios") && super::car::widgets_installed() {
             let title = tr!("settings-widget-order");
             setting_row(ui, title, Some(tr!("settings-widget-order-desc")), |ui| {
                 let btn = dropdown_button(ui, app.widget_order.label(), 160.0, title);

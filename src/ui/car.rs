@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 mod widget;
-pub use widget::WidgetOrder;
+pub use widget::{WidgetOrder, installed as widgets_installed};
 
 use super::collections::pinned_first;
 use super::lists::{LIBRARY_SONGS, LIKED_MUSIC};

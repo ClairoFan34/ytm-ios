@@ -1,7 +1,9 @@
 #!/bin/sh
 # Build the iPhone app, ytm-ios:
 #   ios/build.sh sim            Aeri.app for the simulator (debug), in target/ios/app-sim
-#   ios/build.sh ipa            an unsigned ytm-ios.ipa to sideload, in target/ios
+#   ios/build.sh ipa            two unsigned apps to sideload, in target/ios:
+#                               ytm-ios-full.ipa, with the widgets (two app IDs), and
+#                               ytm-ios-small.ipa, the app alone (one app ID)
 # A sideloading tool (AltStore, SideStore, Sideloadly) signs the .ipa with your Apple ID.
 # AERI_BUNDLE_ID sets another bundle identifier.
 set -e
@@ -29,7 +31,6 @@ rm -rf "$app"
 mkdir -p "$app"
 cp "target/ios/$target/$profile/ytm-rs" "$app/ytm-rs"
 sed -e "s/@VERSION@/$version/g" -e "s/@BUNDLE_ID@/$id/g" -e "s/@PLATFORM@/$platform/g" ios/Info.plist > "$app/Info.plist"
-ios/share/build.sh "$app" $sdk "$id"
 
 # The app icon: iOS wants 1024 px with no transparency, and rounds the corners itself. Those in
 # ios/icons can take its place (Settings › App icon), by the names in src/appicon.rs: they're
@@ -66,6 +67,15 @@ else
     # without it the app and its widgets would get no App Group to share.
     sed "s/@GROUP@/group.$id/" ios/widget/groups.entitlements > "$tmp/groups.entitlements"
     codesign --force --sign - --entitlements "$tmp/groups.entitlements" "$app"
-    (cd target/ios && rm -f ytm-ios.ipa && zip -qry ytm-ios.ipa Payload)
-    echo "Made target/ios/ytm-ios.ipa ($(du -h target/ios/ytm-ios.ipa | cut -f1))"
+    cd target/ios
+    rm -f ytm-ios.ipa ytm-ios-full.ipa ytm-ios-small.ipa
+    zip -qry ytm-ios-full.ipa Payload
+    # The small one: no widgets, so no App Group to share with them either. The Shortcuts
+    # actions are the app's own and stay.
+    rm -rf small && mkdir -p small && cp -R Payload small/
+    rm -rf small/Payload/Aeri.app/PlugIns
+    /usr/libexec/PlistBuddy -c "Delete :AeriAppGroup" small/Payload/Aeri.app/Info.plist
+    codesign --force --sign - small/Payload/Aeri.app
+    (cd small && zip -qry ../ytm-ios-small.ipa Payload)
+    for f in ytm-ios-full.ipa ytm-ios-small.ipa; do echo "Made target/ios/$f ($(du -h $f | cut -f1))"; done
 fi
