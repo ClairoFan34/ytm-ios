@@ -118,3 +118,6 @@ sing-model-all = All vocals
 sing-model-lead = Lead vocal only
 sing-model-all-desc = Takes out every voice, backing vocals too.
 sing-model-lead-desc = Keeps backing vocals and harmonies. A doubled or layered lead voice can stay in.
+player-car-mode = Car mode
+player-car-mode-exit = Exit
+player-car-mode-liked = Liked
