@@ -115,7 +115,7 @@ import WidgetKit
 @_cdecl("aeri_widget_opened") public func aeriWidgetOpened(_ what: UnsafePointer<CChar>) {
     let event: String? = switch Opens(rawValue: String(cString: what)) {
     case .toggle: "\"Toggle\""
-    case .liked: Shared.read()?.liked.map { "{\"Tap\":\($0)}" }
+    case .liked: Shared.read()?.liked.map { PlayPlaylist.event($0) }
     case nil: nil
     }
     guard let event else { return }

@@ -3442,6 +3442,23 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
+        // Only an iPhone has the widgets.
+        if cfg!(target_os = "ios") {
+            let title = tr!("settings-widget-order");
+            setting_row(ui, title, Some(tr!("settings-widget-order-desc")), |ui| {
+                let btn = dropdown_button(ui, app.widget_order.label(), 160.0, title);
+                widgets::menu_popup(&btn).show(|ui| {
+                    widgets::menu_body(ui, 160.0);
+                    for order in super::car::WidgetOrder::ALL {
+                        if option_row(ui, order.label(), order == app.widget_order).clicked() {
+                            app.widget_order = order;
+                            ui.close();
+                        }
+                    }
+                });
+            });
+            divider(ui);
+        }
         // Off (and shown off) while crossfade is on: songs overlap rather than chaining end to end.
         ui.add_enabled_ui(!app.crossfade, |ui| {
             setting_row(ui, tr!("settings-gapless-playback"), Some(tr!("settings-gapless-playback-desc")), |ui| {

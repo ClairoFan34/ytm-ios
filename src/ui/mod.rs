@@ -641,9 +641,9 @@ pub struct App {
     queue_list: Option<queue::QueueList>,
     /// The name of a source played straight from its card, which isn't kept (see `playing_from`).
     played_title: Option<(Target, String)>,
-    /// Asked to play (shuffled?) before its songs are here: a playlist's first page, or
+    /// Asked to play (in which order?) before its songs are here: a playlist's first page, or
     /// an album's or artist's songs (`Req::PlayCollection`).
-    play_pending: Option<(Target, bool)>,
+    play_pending: Option<(Target, playback::Order)>,
     /// Albums and playlists asked to go next (`true`) or into the queue before their songs
     /// are here (`Req::PlayCollection`), in the order asked.
     queue_pending: Vec<(Target, bool)>,
@@ -956,6 +956,8 @@ pub struct App {
     /// the song whose radio is on its way for it.
     smart_shuffle: bool,
     shuffle_unplayed_albums: bool,
+    /// How a list starts from the iPhone's widgets.
+    widget_order: car::WidgetOrder,
     smart_seed: Option<String>,
     /// The last song ended with nothing after it: radio carries on from there.
     ended: bool,
@@ -1742,6 +1744,7 @@ impl App {
             radio_top_up: None,
             smart_shuffle: get("smart_shuffle").is_some_and(|v| v == "1"),
             shuffle_unplayed_albums: get("shuffle_unplayed_albums").is_some_and(|v| v == "1"),
+            widget_order: get("widget_order").map(|v| car::WidgetOrder::from_key(&v)).unwrap_or_default(),
             smart_seed: None,
             ended: false,
             seek_drag: None,
@@ -3615,6 +3618,7 @@ impl App {
         storage.set_string("double_click_to_play", b(self.double_click_to_play));
         storage.set_string("smart_shuffle", b(self.smart_shuffle));
         storage.set_string("shuffle_unplayed_albums", b(self.shuffle_unplayed_albums));
+        storage.set_string("widget_order", self.widget_order.key().to_owned());
         storage.set_string("jam_name", self.jam.name.clone());
         let cache = self.logged_in.then(|| AccountCache {
             name: self.account_name.clone(),
@@ -3918,6 +3922,9 @@ struct Session {
     /// Shuffled: the order to go back to, so shuffle is still on after a restart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     unshuffled: Option<Vec<String>>,
+    /// Started by a widget its own way: whether shuffle is on for the next list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    next_shuffle: Option<bool>,
     /// Shuffled: the songs Smart shuffle mixed in, which shuffle going off takes out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     mixed: Vec<String>,

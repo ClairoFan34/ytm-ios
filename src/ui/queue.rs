@@ -213,6 +213,9 @@ pub struct Queue {
     /// Shuffle is on: the songs' ids in the order they had, to go back to when it's off.
     /// A new queue starts with it off.
     unshuffled: Option<Vec<String>>,
+    /// This queue was started shuffled or in order for itself alone (`replace_once`):
+    /// whether shuffle is on for the next one.
+    next_shuffle: Option<bool>,
     /// The queue is a playlist played while its songs were still coming in: the rest
     /// join the queue as they arrive.
     pub fill: Option<QueueFill>,
@@ -240,6 +243,7 @@ pub struct Saved {
     fill: Option<QueueFill>,
     /// Shuffle as it was: the order to go back to.
     unshuffled: Option<Vec<String>>,
+    next_shuffle: Option<bool>,
     /// What the change left: its songs and the one playing.
     left: Fingerprint,
     /// Pages of the playlist it was filling from that came in since (and whether more
@@ -256,7 +260,7 @@ const SAVED_AFTER: usize = 150;
 
 impl Queue {
     pub fn new(repeat: Repeat) -> Self {
-        Self { entries: Vec::new(), elsewhere: Default::default(), index: None, repeat, unshuffled: None, fill: None, hide_explicit: false, mixed: Default::default(), sel: Default::default(), pending_plays: Default::default(), played: Default::default() }
+        Self { entries: Vec::new(), elsewhere: Default::default(), index: None, repeat, unshuffled: None, next_shuffle: None, fill: None, hide_explicit: false, mixed: Default::default(), sel: Default::default(), pending_plays: Default::default(), played: Default::default() }
     }
 
     /// The picks from row `from` on move down one: a song joining at or above them.
@@ -297,6 +301,7 @@ impl Queue {
     /// Shuffle off, leaving the songs as they are.
     pub fn clear_shuffle(&mut self) {
         self.unshuffled = None;
+        self.next_shuffle = None;
         self.mixed.clear();
     }
 
@@ -360,6 +365,7 @@ impl Queue {
         self.reset_play_history();
         self.elsewhere.clear();
         self.unshuffled = None;
+        self.next_shuffle = None;
         self.mixed.clear();
         self.sel.clear();
         true
@@ -368,10 +374,36 @@ impl Queue {
     /// `replace`, with shuffle carrying over as repeat does: on, the song picked plays first
     /// and the rest are shuffled behind it, as the Shuffle button would (#376).
     pub fn replace_keeping_shuffle(&mut self, tracks: Vec<impl Into<Entry>>, start: usize, fill: Option<QueueFill>) -> bool {
-        let shuffled = self.shuffled();
+        let shuffled = self.shuffles_next();
         let played = self.replace(tracks, start, fill);
         if played && shuffled {
             self.toggle_shuffle();
+        }
+        played
+    }
+
+    /// Whether the next queue started plainly is shuffled.
+    pub fn shuffles_next(&self) -> bool {
+        self.next_shuffle.unwrap_or(self.shuffled())
+    }
+
+    /// Restored with the session: see `replace_once`.
+    pub fn set_next_shuffle(&mut self, on: Option<bool>) {
+        self.next_shuffle = on;
+    }
+
+    /// Of `shuffles_next`, what a saved session has to keep.
+    pub fn next_shuffle(&self) -> Option<bool> {
+        self.next_shuffle
+    }
+
+    /// Play `tracks` from the top, or shuffled, whatever shuffle was; the next queue goes by
+    /// what it was, unless the Shuffle button is pressed meanwhile. False as `replace`.
+    pub fn replace_once(&mut self, tracks: Vec<impl Into<Entry>>, fill: Option<QueueFill>, shuffled: bool) -> bool {
+        let next = self.shuffles_next();
+        let played = if shuffled { self.replace_shuffled(tracks, fill) } else { self.replace(tracks, 0, fill) };
+        if played {
+            self.next_shuffle = (next != shuffled).then_some(next);
         }
         played
     }
@@ -386,6 +418,7 @@ impl Queue {
         self.index = Some(0);
         self.elsewhere.clear();
         self.unshuffled = None;
+        self.next_shuffle = None;
         self.mixed.clear();
         self.fill = None;
         self.sel.clear();
@@ -415,6 +448,7 @@ impl Queue {
         self.index = Some(index);
         self.fill = None;
         self.unshuffled = unshuffled;
+        self.next_shuffle = None;
         self.mixed.clear();
         self.sel.clear();
         self.drop_explicit();
@@ -591,6 +625,7 @@ impl Queue {
     /// On, optionally keep previously started songs behind the playback cursor.
     /// Off, go on from the current song in the original order (see `unshuffle`).
     pub fn toggle_shuffle_with_history(&mut self, unplayed_only: bool) {
+        self.next_shuffle = None;
         // The songs come back in another order: nothing stays picked.
         self.sel.clear();
         if let Some(order) = self.unshuffled.take() {
@@ -770,7 +805,7 @@ impl Queue {
             return None;
         }
         let waiting = self.fill.as_ref().is_some_and(|f| f.ran_out);
-        (self.entries, self.elsewhere, self.index, self.fill, self.unshuffled) = (s.entries, s.elsewhere, s.index, s.fill, s.unshuffled);
+        (self.entries, self.elsewhere, self.index, self.fill, self.unshuffled, self.next_shuffle) = (s.entries, s.elsewhere, s.index, s.fill, s.unshuffled, s.next_shuffle);
         self.mixed.clear();
         self.sel.clear();
         for (tracks, more) in s.pages {
@@ -805,7 +840,7 @@ impl Queue {
     }
 
     fn save(&self) -> Saved {
-        Saved { entries: self.entries.clone(), elsewhere: self.elsewhere.clone(), index: self.index, fill: self.fill.clone(), unshuffled: self.unshuffled.clone(), left: Default::default(), pages: Vec::new() }
+        Saved { entries: self.entries.clone(), elsewhere: self.elsewhere.clone(), index: self.index, fill: self.fill.clone(), unshuffled: self.unshuffled.clone(), next_shuffle: self.next_shuffle, left: Default::default(), pages: Vec::new() }
     }
 
     fn left(&self, mut before: Saved) -> Saved {
@@ -1867,6 +1902,53 @@ mod tests {
         // Pages after it's off join in order.
         q.fill_from("PL1", 1, vec![track("40")], false, true).unwrap();
         assert_eq!(ids(&q).last(), Some(&"40"));
+    }
+
+    /// A widget's Shuffled or In order is for its own queue: the next goes by what shuffle was.
+    #[test]
+    fn a_queue_started_once_its_own_way_leaves_shuffle_as_it_was() {
+        let list: Vec<Track> = (0..40).map(|i| track(&i.to_string())).collect();
+        let order: Vec<String> = list.iter().map(|t| t.id.clone()).collect();
+        for (was, once) in [(false, false), (false, true), (true, false), (true, true)] {
+            let start = || {
+                let mut q = Queue::new(Repeat::Off);
+                q.replace(list.clone(), 0, None);
+                if was {
+                    q.toggle_shuffle();
+                }
+                assert!(q.replace_once(list.clone(), None, once));
+                assert_eq!((q.shuffled(), q.index), (once, Some(0)));
+                assert_eq!(ids(&q) == order, !once, "{was} {once}");
+                q
+            };
+            let mut q = start();
+            // One widget's list after another.
+            assert!(q.replace_once(list.clone(), None, !once) && q.replace_once(list.clone(), None, once));
+            assert!(q.replace_keeping_shuffle(list.clone(), 0, None));
+            assert_eq!(q.shuffled(), was, "the next list, after {once}");
+            assert!(q.replace_keeping_shuffle(list.clone(), 0, None));
+            assert_eq!(q.shuffled(), was, "and the one after");
+
+            // Nothing to play: nothing changes.
+            let mut q = start();
+            assert!(!q.replace_once(Vec::<Track>::new(), None, !once));
+            assert_eq!((q.shuffled(), q.shuffles_next()), (once, was));
+
+            // Quit and opened again meanwhile.
+            let q = start();
+            let (saved, i) = q.saved().unwrap();
+            let mut back = Queue::new(Repeat::Off);
+            back.adopt(saved, i, q.saved_order());
+            back.set_next_shuffle(q.next_shuffle());
+            assert!(back.replace_keeping_shuffle(list.clone(), 0, None));
+            assert_eq!(back.shuffled(), was, "after a restart");
+
+            // The Shuffle button has the last word.
+            let mut q = start();
+            q.toggle_shuffle();
+            assert!(q.replace_keeping_shuffle(list.clone(), 0, None));
+            assert_eq!(q.shuffled(), !once);
+        }
     }
 
     #[test]

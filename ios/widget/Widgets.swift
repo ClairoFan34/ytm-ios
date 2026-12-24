@@ -27,6 +27,8 @@ struct Entry: TimelineEntry {
     var state: WidgetState?
     var shared = true
     var covers: [String: UIImage] = [:]
+    /// The Playlists widget's own choice.
+    var order = PlayOrder.setting
 
     /// `shows`: the covers that are drawn. A widget has little memory.
     static func now(_ shows: (WidgetState) -> [String?]) -> Entry {
@@ -280,11 +282,31 @@ private struct LikedMusicView: View {
 
 // ---- Playlists ----
 
-struct PlaylistsWidget: Widget {
-    private let provider = Provider { state, family in state.playlists.prefix(PlaylistsView.columns(family) * 2).map(\.cover) }
+/// Its Edit Widget.
+struct PlaylistsOptions: WidgetConfigurationIntent {
+    static let title: LocalizedStringResource = "Playlists"
+    static let description = IntentDescription("How a playlist you tap starts.")
 
+    @Parameter(title: "Play", default: .setting) var order: PlayOrder
+}
+
+struct PlaylistsProvider: AppIntentTimelineProvider {
+    private func now(_ options: PlaylistsOptions, _ context: Context) -> Entry {
+        var entry = Entry.now { $0.playlists.prefix(PlaylistsView.columns(context.family) * 2).map(\.cover) }
+        entry.order = options.order
+        return entry
+    }
+    func placeholder(in context: Context) -> Entry { Entry() }
+    func snapshot(for options: PlaylistsOptions, in context: Context) async -> Entry { now(options, context) }
+    func timeline(for options: PlaylistsOptions, in context: Context) async -> Timeline<Entry> {
+        Timeline(entries: [now(options, context)], policy: .never)
+    }
+}
+
+struct PlaylistsWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "Playlists", provider: provider) { entry in
+        // Its kind is the one it had before it could be edited, so those already placed stay.
+        AppIntentConfiguration(kind: "Playlists", intent: PlaylistsOptions.self, provider: PlaylistsProvider()) { entry in
             PlaylistsView(entry: entry).containerBackground(.background, for: .widget)
         }
         .configurationDisplayName("Playlists")
@@ -319,7 +341,7 @@ private struct PlaylistsView: View {
     }
 
     private func tile(_ list: WidgetState.Playlist) -> some View {
-        Button(intent: PlayPlaylist(tap: list.tap)) {
+        Button(intent: PlayPlaylist(tap: list.tap, order: entry.order)) {
             Group {
                 if list.symbol != nil {
                     Image(uiImage: Drawn.liked).resizable().keepsColors()

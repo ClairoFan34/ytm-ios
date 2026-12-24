@@ -17,6 +17,23 @@ use super::{App, PlayingAs, Repeat, Session, Sleep, StagedNext, VideoChoice, jam
 /// How long a SponsorBlock skip takes to show in the position: no second one meanwhile.
 const SKIP_SETTLE: Duration = Duration::from_millis(1500);
 
+/// How a list asked for starts.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Order {
+    /// From its first song, with shuffle on or off as it was.
+    Usual,
+    /// Shuffled, and shuffle stays on.
+    Shuffled,
+    /// Shuffled or not for this list alone (`Queue::replace_once`): a widget's choice.
+    Once(bool),
+}
+
+impl From<bool> for Order {
+    fn from(shuffled: bool) -> Self {
+        if shuffled { Self::Shuffled } else { Self::Usual }
+    }
+}
+
 enum Start {
     Usual,
     Swap,
@@ -411,6 +428,45 @@ impl App {
         }
     }
 
+    /// Play all of a list as asked.
+    pub(super) fn play_ordered(&mut self, tracks: Vec<impl Into<Entry>>, fill: Option<QueueFill>, order: Order) {
+        match order {
+            Order::Shuffled => self.play_shuffled(tracks, fill),
+            // Someone else's jam goes by its host's shuffle.
+            Order::Once(shuffled) if !self.jam.guest() => self.play_once(tracks, fill, shuffled, Start::Usual),
+            Order::Usual | Order::Once(_) => self.play_list_filling(tracks, 0, fill),
+        }
+    }
+
+    fn play_once(&mut self, tracks: Vec<impl Into<Entry>>, fill: Option<QueueFill>, shuffled: bool, start: Start) {
+        let tracks: Vec<Entry> = tracks.into_iter().map(Into::into).collect();
+        let hidden = self.hide_explicit && !tracks.is_empty() && tracks.iter().all(|e| e.track.explicit);
+        let queued = super::jam::to_come(self);
+        let played = self.queue.replace_once(tracks, fill, shuffled);
+        if played {
+            super::jam::requeue(self, queued);
+            if shuffled {
+                super::jam::queue_came_back(self);
+            }
+        }
+        if hidden {
+            self.toast(crate::tr!("status-no-clean-tracks"));
+        }
+        self.start_queue(played, start);
+        if played {
+            self.smart_mix();
+        }
+    }
+
+    /// All of a kept playlist, from its files, as asked.
+    pub(super) fn play_kept_ordered(&mut self, tracks: Vec<Track>, start: usize, order: Order) {
+        match order {
+            Order::Usual => self.play_offline_list(tracks, start),
+            Order::Shuffled => self.play_shuffled(tracks, None),
+            Order::Once(shuffled) => self.play_once(tracks, None, shuffled, Start::Kept),
+        }
+    }
+
     /// A kept playlist starts in its saved order even if shuffle was on.
     pub(super) fn play_offline_list(&mut self, tracks: Vec<Track>, start: usize) {
         let queued = super::jam::to_come(self);
@@ -521,6 +577,7 @@ impl App {
             return;
         }
         self.queue.adopt(s.queue, s.index, s.unshuffled);
+        self.queue.set_next_shuffle(s.next_shuffle);
         self.queue_list = s.list;
         self.queue_source = self.queue_list.as_ref().and_then(super::queue::QueueList::target);
         self.played_title = self.queue_source.clone().zip(s.source_title);
@@ -701,6 +758,7 @@ impl App {
             queue,
             index,
             unshuffled: self.queue.saved_order(),
+            next_shuffle: self.queue.next_shuffle(),
             mixed: self.queue.saved_mixed(),
             position_ms: self.audio.status.position().as_millis() as u64,
             duration_ms: self.audio.status.duration_ms.load(Ordering::Relaxed),

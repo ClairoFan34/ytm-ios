@@ -112,6 +112,17 @@ struct PreviousSong: AudioPlaybackIntent {
     }
 }
 
+/// How a tapped playlist starts: `WidgetOrder` of src/ui/car/widget.rs, by the same names, and
+/// `setting` for the one picked in the app.
+enum PlayOrder: String, AppEnum {
+    case setting, app, shuffled, ordered
+
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Order"
+    static let caseDisplayRepresentations: [PlayOrder: DisplayRepresentation] = [
+        .setting: "Use the App’s Setting", .app: "Follow the App’s Shuffle", .shuffled: "Shuffled", .ordered: "In Order",
+    ]
+}
+
 struct PlayPlaylist: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "Play Playlist"
     static let authenticationPolicy = IntentAuthenticationPolicy.alwaysAllowed
@@ -120,12 +131,22 @@ struct PlayPlaylist: AudioPlaybackIntent {
     @available(iOS 27.0, *) static var allowedExecutionTargets: IntentExecutionTargets { .main }
 
     @Parameter(title: "Playlist") var tap: String
+    /// A `PlayOrder`. None from a widget drawn before there was a choice.
+    @Parameter(title: "Order") var order: String?
 
     init() {}
-    init(tap: String) { self.tap = tap }
+    init(tap: String, order: PlayOrder = .setting) {
+        self.tap = tap
+        self.order = order.rawValue
+    }
+
+    /// The `Event` for a tap on a playlist.
+    static func event(_ tap: String, _ order: PlayOrder = .setting) -> String {
+        order == .setting ? "{\"Widget\":{\"tap\":\(tap)}}" : "{\"Widget\":{\"tap\":\(tap),\"order\":\"\(order.rawValue)\"}}"
+    }
 
     func perform() async throws -> some IntentResult {
-        await send("{\"Tap\":\(tap)}")
+        await send(Self.event(tap, order.flatMap(PlayOrder.init) ?? .setting))
         return .result()
     }
 }

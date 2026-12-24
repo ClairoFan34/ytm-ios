@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{App, EVERY, LIBRARY_SONGS, LIKED_MUSIC, QueueList, Row, Screen, Tap, card_row, cover, json};
 use crate::model::{Card, ShelfKind, Target};
+use crate::ui::playback::Order;
 
 /// How many playlists the larger widget has room for; the small one shows the first four.
 const LISTS: usize = 8;
@@ -15,6 +16,50 @@ const LISTS: usize = 8;
 const RECENT: usize = 12;
 /// The names of those, for the ones neither the library nor Home has. In the data folder.
 const NAMES: &str = "widget-playlists.json";
+
+/// How a list started from a widget plays: Settings › Playback, and each Playlists widget's
+/// own (ios/widget/Shared.swift has the same names).
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum WidgetOrder {
+    /// With shuffle on or off as it is in the app.
+    #[default]
+    App,
+    Shuffled,
+    Ordered,
+}
+
+impl WidgetOrder {
+    pub const ALL: [Self; 3] = [Self::App, Self::Shuffled, Self::Ordered];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::App => crate::tr!("settings-widget-order-app"),
+            Self::Shuffled => crate::tr!("settings-widget-order-shuffled"),
+            Self::Ordered => crate::tr!("settings-widget-order-ordered"),
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::App => "app",
+            Self::Shuffled => "shuffled",
+            Self::Ordered => "ordered",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Self {
+        Self::ALL.into_iter().find(|o| o.key() == key).unwrap_or_default()
+    }
+
+    pub(super) fn order(self) -> Order {
+        match self {
+            Self::App => Order::Usual,
+            Self::Shuffled => Order::Once(true),
+            Self::Ordered => Order::Once(false),
+        }
+    }
+}
 
 #[derive(Serialize)]
 struct State {
@@ -316,6 +361,23 @@ mod tests {
         assert_eq!(recent, ["PL2", "PL1"]);
         (0..30).for_each(|n| to_front(&mut recent, &format!("PX{n}")));
         assert_eq!((recent.len(), recent[0].as_str()), (RECENT, "PX29"));
+    }
+
+    /// Settings, and what a widget sends: with an order of its own, without one, and as an
+    /// older version's widget, still on the home screen, does.
+    #[test]
+    fn a_widget_says_its_order() {
+        for o in WidgetOrder::ALL {
+            assert_eq!(WidgetOrder::from_key(o.key()), o);
+            assert_eq!(serde_json::from_str::<WidgetOrder>(&json(&o.key())).unwrap(), o);
+        }
+        assert_eq!(WidgetOrder::from_key("?"), WidgetOrder::App);
+        let tap = json(&Tap::All { screen: Screen::Kept("PL1".into()), shuffle: false });
+        for (more, wanted) in [("", None), (",\"order\":null", None), (",\"order\":\"shuffled\"", Some(WidgetOrder::Shuffled)), (",\"order\":\"ordered\"", Some(WidgetOrder::Ordered))] {
+            let event: Event = serde_json::from_str(&format!("{{\"Widget\":{{\"tap\":{tap}{more}}}}}")).unwrap();
+            assert!(matches!(event, Event::Widget { tap: Tap::All { .. }, order } if order == wanted), "{more}");
+        }
+        assert_eq!(WidgetOrder::ALL.map(WidgetOrder::order), [Order::Usual, Order::Once(true), Order::Once(false)]);
     }
 
     #[test]

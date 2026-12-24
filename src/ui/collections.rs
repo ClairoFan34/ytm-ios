@@ -9,6 +9,7 @@ use crate::ytm::Duplicates;
 
 use super::lists::{Arrival, Done, LIBRARY_SONGS, LIKED_MUSIC, Opened, Start, Taken};
 use super::pages::thousands;
+use super::playback::Order;
 use super::queue::{Entry, QueueFill, QueueList, Row};
 use super::{App, Dialog};
 
@@ -268,9 +269,29 @@ impl App {
         }
     }
 
+    /// Play an album or playlist: one kept already at once, a playlist that isn't with its
+    /// first page.
+    pub(super) fn play_collection(&mut self, target: Target, order: Order) {
+        if let Target::Album(id) | Target::Playlist(id) = &target
+            && self.opened(id).is_some()
+        {
+            let id = id.clone();
+            return self.play_opened(id, order);
+        }
+        // Its answer plays it, and doesn't also queue it for a request of before that failed.
+        self.queue_pending.retain(|(p, _)| *p != target);
+        self.toast(crate::tr!("status-starting-playback"));
+        self.drop_pending_play();
+        self.play_pending = Some((target.clone(), order));
+        match target {
+            Target::Playlist(id) => self.load_list(&id, false, false),
+            target => self.backend.request(Req::PlayCollection { target }),
+        }
+    }
+
     /// Play a kept album or playlist from the start; one still coming in fills the queue
     /// as the rest arrives.
-    pub(super) fn play_opened(&mut self, id: String, shuffled: bool) {
+    pub(super) fn play_opened(&mut self, id: String, order: Order) {
         let Some(o) = self.opened(&id).filter(|o| !o.c.tracks.is_empty()) else { return };
         let tracks = o.c.tracks.clone();
         let fill = self.receiving(&id).then(|| QueueFill { id: id.clone(), load: o.load, ran_out: false });
@@ -278,11 +299,7 @@ impl App {
         self.queue_list = QueueList::of(&target);
         self.queue_source = Some(target);
         let tracks = self.listed(tracks);
-        if shuffled {
-            self.play_shuffled(tracks, fill);
-        } else {
-            self.play_list_filling(tracks, 0, fill);
-        }
+        self.play_ordered(tracks, fill, order);
     }
 
     /// `tracks` to play, from the playlist the queue now plays from: each knows its row
@@ -343,13 +360,13 @@ impl App {
         }
         self.sync_card_count(&id);
         // Its card's play button was pressed before it was here (in someone else's jam the host plays).
-        if let Some((Target::Playlist(p), shuffled)) = &self.play_pending
+        if let Some((Target::Playlist(p), order)) = &self.play_pending
             && *p == id
         {
-            let shuffled = *shuffled;
+            let order = *order;
             self.play_pending = None;
             if !self.jam.guest() {
-                self.play_opened(id, shuffled);
+                self.play_opened(id, order);
             }
         }
     }

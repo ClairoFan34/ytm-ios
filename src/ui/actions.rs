@@ -122,19 +122,7 @@ impl App {
             }
             Action::TogglePlay => self.toggle(),
             Action::TransferPick(t) => transfer::use_pick(self, t),
-            // Kept already: at once. A playlist that isn't starts with its first page.
-            Action::PlayCollection(Target::Album(id) | Target::Playlist(id), shuffle) if self.opened(&id).is_some() => self.play_opened(id, shuffle),
-            Action::PlayCollection(target, shuffle) => {
-                // Its answer plays it, and doesn't also queue it for a request of before that failed.
-                self.queue_pending.retain(|(p, _)| *p != target);
-                self.toast(crate::tr!("status-starting-playback"));
-                self.drop_pending_play();
-                self.play_pending = Some((target.clone(), shuffle));
-                match target {
-                    Target::Playlist(id) => self.load_list(&id, false, false),
-                    target => self.backend.request(Req::PlayCollection { target }),
-                }
-            }
+            Action::PlayCollection(target, shuffle) => self.play_collection(target, shuffle.into()),
             // All of it here already: at once. Otherwise its songs are fetched in full first.
             Action::QueueCollection(Target::Album(id) | Target::Playlist(id), next) if self.opened(&id).is_some_and(|o| o.complete) => {
                 let tracks = self.opened(&id).map(|o| o.c.tracks.clone()).unwrap_or_default();

@@ -15,9 +15,11 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 mod widget;
+pub use widget::WidgetOrder;
 
 use super::collections::pinned_first;
 use super::lists::{LIBRARY_SONGS, LIKED_MUSIC};
+use super::playback::Order;
 use super::queue::{QueueFill, QueueList};
 use super::{Action, App, Repeat};
 use super::pages::browse_label;
@@ -84,6 +86,12 @@ enum Event {
     /// It was left for good.
     Closed(Screen),
     Tap(Tap),
+    /// The same from a widget, with that widget's own order if it was given one.
+    Widget {
+        tap: Tap,
+        #[serde(default)]
+        order: Option<WidgetOrder>,
+    },
     /// A cover to send over.
     Cover(String),
     Shuffle,
@@ -404,6 +412,8 @@ impl App {
                 self.car.asked.retain(|(s, _)| *s == Screen::Explore || used(s));
             }
             Event::Tap(tap) => self.car_tap(tap),
+            Event::Widget { tap: Tap::All { screen, .. }, order } => self.car_play_all(screen, order.unwrap_or(self.widget_order).order()),
+            Event::Widget { tap, .. } => self.car_tap(tap),
             Event::Cover(uri) => self.car.covers.push(uri),
             Event::Shuffle => self.toggle_shuffle(),
             Event::Toggle => self.toggle(),
@@ -528,6 +538,18 @@ impl App {
         }
     }
 
+    /// Plays all of this list, once it's here.
+    fn car_play_all(&mut self, screen: Screen, order: Order) {
+        match self.car_tracks(&screen) {
+            Some(tracks) => self.car_play(&screen, tracks, None, order),
+            None => {
+                if let Screen::List(target) = screen {
+                    self.play_collection(target, order);
+                }
+            }
+        }
+    }
+
     fn car_tap(&mut self, tap: Tap) {
         match tap {
             Tap::Row { screen: Screen::Queue, at, id } => {
@@ -546,16 +568,9 @@ impl App {
                 if self.playing_song().is(&id) && self.car_plays(&screen) {
                     return self.car_resume();
                 }
-                self.car_play(&screen, tracks, Some(at), false);
+                self.car_play(&screen, tracks, Some(at), Order::Usual);
             }
-            Tap::All { screen, shuffle } => match self.car_tracks(&screen) {
-                Some(tracks) => self.car_play(&screen, tracks, None, shuffle),
-                None => {
-                    if let Screen::List(target) = screen {
-                        self.apply(Action::PlayCollection(target, shuffle));
-                    }
-                }
-            },
+            Tap::All { screen, shuffle } => self.car_play_all(screen, shuffle.into()),
             Tap::Radio(id) => {
                 if self.playing_song().is(&id) {
                     return self.car_resume();
@@ -652,7 +667,7 @@ impl App {
     }
 
     /// Plays `tracks`, all of this list, from row `at` or from the top, as its page would.
-    fn car_play(&mut self, screen: &Screen, tracks: Vec<Track>, at: Option<usize>, shuffle: bool) {
+    fn car_play(&mut self, screen: &Screen, tracks: Vec<Track>, at: Option<usize>, order: Order) {
         // In someone else's jam: a song is asked of the host, a whole list can't be.
         if self.jam.guest() {
             return self.apply(match at {
@@ -661,19 +676,13 @@ impl App {
             });
         }
         self.drop_pending_play();
-        let start = at.unwrap_or(0);
         if let Screen::Kept(_) = screen {
             // Its files are only looked for, which takes no time worth a wait of its own.
             let checked = crate::downloads::check_playback_queue(tracks, at, self.allows_song_versions(), self.hide_explicit);
             let Some((tracks, start)) = checked.queue else { return self.toast(crate::tr!("nav-offline-track-missing")) };
             self.queue_source = None;
             self.queue_list = queue_list(screen);
-            if shuffle {
-                self.play_shuffled(tracks, None);
-            } else {
-                self.play_offline_list(tracks, start);
-            }
-            return;
+            return self.play_kept_ordered(tracks, start, order);
         }
         let mut fill = None;
         self.queue_source = None;
@@ -687,10 +696,9 @@ impl App {
         }
         self.queue_list = queue_list(screen);
         let tracks = self.listed(tracks);
-        if shuffle {
-            self.play_shuffled(tracks, fill);
-        } else {
-            self.play_list_filling(tracks, start, fill);
+        match at {
+            Some(at) => self.play_list_filling(tracks, at, fill),
+            None => self.play_ordered(tracks, fill, order),
         }
     }
 
