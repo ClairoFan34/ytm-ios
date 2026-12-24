@@ -205,6 +205,165 @@ pub fn receive(ui: &Ui, drag: &mut Option<RowDrag>, list: Id, rows: Rows) -> Opt
     None
 }
 
+// The queue's own moves slide: while a song is held the others glide aside to leave its
+// place open, and let go, it glides into it. The line is left for songs from other lists.
+
+/// How long a row takes to cover most of its way, at the theme's usual speed.
+const SLIDE_SECS: f32 = 0.09;
+
+/// A list whose rows slide, as it is this frame: the song held and the place that's open for
+/// it, both counted in the list as it is.
+#[derive(Clone, Copy)]
+pub struct Held {
+    pub from: usize,
+    pub to: usize,
+}
+
+/// A song just let go, still on its way into its place.
+#[derive(Clone)]
+struct Landing {
+    id: String,
+    to: usize,
+    /// Where its row's top was let go, on screen; then how far that is from its place.
+    y: f32,
+    off: Option<f32>,
+    /// Given up then: a place out of sight is never built to take it.
+    until: f64,
+}
+
+/// Kept for each list between frames. `round` counts the drops: rows are moved in the list
+/// itself by one, so what they had slid by is forgotten.
+#[derive(Clone, Default)]
+struct Sliding {
+    round: u64,
+    landing: Option<Landing>,
+}
+
+fn sliding_id(list: Id) -> Id {
+    list.with("sliding")
+}
+
+/// The place the song held over `list` would take, before the rows are built.
+pub fn held(ui: &Ui, drag: &Option<RowDrag>, list: Id, rows: Rows) -> Option<Held> {
+    let from = drag.as_ref().filter(|d| d.list == list && d.seen + 1 >= ui.ctx().cumulative_frame_nr())?.from;
+    let pos = ui.input(|i| i.pointer.latest_pos().or(i.pointer.interact_pos()));
+    let width = ui.max_rect().x_range();
+    let over = pos.filter(|p| p.x >= width.min - SIDE_MARGIN && p.x <= width.max + SIDE_MARGIN);
+    let h = row_height(ui);
+    // The row under the pointer is the one the song takes, going up or down.
+    let last = rows.end.saturating_sub(1).max(rows.lowest);
+    let to = over.map_or(from, |p| rows.gap_at(p.y - h / 2.0, h).clamp(rows.lowest, last));
+    Some(Held { from, to })
+}
+
+/// How far row `i` sits from its own place with the song at `from` moved to `to`, in a list
+/// whose rows are `h` tall with `gap` of space under the `current` one (which moves along
+/// with its song).
+fn shift(i: usize, from: usize, to: usize, current: Option<usize>, h: f32, gap: f32) -> f32 {
+    let moved = |k: usize| {
+        if k == from {
+            to
+        } else if from < k && k <= to {
+            k - 1
+        } else if to <= k && k < from {
+            k + 1
+        } else {
+            k
+        }
+    };
+    let y = |k: usize, current: Option<usize>| k as f32 * h + if current.is_some_and(|c| k > c) { gap } else { 0.0 };
+    y(moved(i), current.map(moved)) - y(i, current)
+}
+
+/// Builds row `i` (song `id`) of a sliding list where it is this frame: `current` and `gap`
+/// are as for [`shift`], and `still` moves it at once, for Reduce Motion.
+pub fn slid_row(ui: &mut Ui, list: Id, held: Option<Held>, (i, id): (usize, &str), current: Option<usize>, gap: f32, still: bool, row: impl FnOnce(&mut Ui)) {
+    let h = row_height(ui);
+    let slot = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), h - ui.spacing().item_spacing.y));
+    let state: Sliding = ui.data(|d| d.get_temp(sliding_id(list))).unwrap_or_default();
+    let dt = ui.input(|i| i.stable_dt).min(1.0 / 20.0);
+    let tau = if still { 0.0 } else { SLIDE_SECS * theme::motion() / 0.65 };
+    let keep = if tau > 0.0 { (-dt / tau).exp() } else { 0.0 };
+    let ease = |from: f32, to: f32| {
+        let y = to + (from - to) * keep;
+        if (y - to).abs() < 0.5 { to } else { y }
+    };
+
+    let picked = held.is_some_and(|h| h.from == i);
+    let key = list.with(("slide", state.round, i));
+    let was: f32 = ui.data(|d| d.get_temp(key)).unwrap_or(0.0);
+    let aim = held.map_or(0.0, |m| shift(i, m.from, m.to, current, h, gap));
+    let mut dy = ease(was, aim);
+    if dy != was {
+        ui.data_mut(|d| d.insert_temp(key, dy));
+    }
+    let mut landed = false;
+    if let Some(mut l) = state.landing.clone().filter(|l| !still && l.to == i && l.id == id && ui.input(|i| i.time) < l.until) {
+        let was = l.off.unwrap_or(l.y - slot.top());
+        let off = if l.off.is_none() { was } else { ease(was, 0.0) };
+        dy += off;
+        landed = true;
+        l.off = Some(off);
+        let landing = (off != 0.0).then_some(l);
+        ui.data_mut(|d| d.insert_temp(sliding_id(list), Sliding { landing, ..state }));
+    }
+    if dy != aim {
+        ui.ctx().request_repaint();
+    }
+
+    // Its own `Ui`, moved: the list's layout stays put, and the list still clips it.
+    let mut child = ui.new_child(egui::UiBuilder::new().id_salt("slid").max_rect(slot.translate(vec2(0.0, dy))));
+    // The song held is the one under the finger: its row is the open place.
+    if picked {
+        child.multiply_opacity(0.0);
+    } else if landed {
+        // Over the rows it passes.
+        let under = slot.translate(vec2(0.0, dy));
+        child.painter().rect_filled(under, theme::corner(8.0), theme::panel(0.92));
+    }
+    row(&mut child);
+    ui.allocate_rect(slot, Sense::hover());
+}
+
+/// `feedback` for a sliding list: no line, and the song let go glides into its place.
+pub fn feedback_slid(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, held: Option<Held>) -> Option<Dropped> {
+    let (from, id) = keep(ui, drag, list)?;
+    // The system took the finger away (a call, a gesture of its own): nothing moves.
+    if ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Touch { phase: egui::TouchPhase::Cancel, .. }))) {
+        *drag = None;
+        ui.ctx().request_repaint();
+        return None;
+    }
+    let (pos, down, dt) = ui.input(|i| (i.pointer.latest_pos().or(i.pointer.interact_pos()), i.pointer.primary_down(), i.stable_dt));
+    let clip = ui.clip_rect();
+    let width = ui.max_rect().x_range();
+    let handle = drag.as_ref().is_some_and(|d| d.handle);
+    let at = pos.map(|p| if handle { pos2(width.min + 28.0, p.y) } else { p });
+    if !down {
+        // Drawn this last frame too, so it doesn't blink out before its row arrives.
+        follow(ui, drag, at, width.span());
+        let entry = drag.take().and_then(|d| d.entry);
+        let to = held.map_or(from, |h| h.to);
+        let mut state: Sliding = ui.data(|d| d.get_temp(sliding_id(list))).unwrap_or_default();
+        // Its row's top, where the song following the pointer had it.
+        state.landing = at.map(|p| Landing { id: id.clone(), to, y: p.y - 28.0, off: None, until: ui.input(|i| i.time) + 1.0 });
+        if to != from {
+            state.round += 1;
+        }
+        ui.data_mut(|d| d.insert_temp(sliding_id(list), state));
+        let gap = if to > from { to + 1 } else { to };
+        return (to != from).then_some(Dropped { from, gap, id, entry });
+    }
+    if let Some(p) = pos.filter(|p| p.x >= width.min - SIDE_MARGIN && p.x <= width.max + SIDE_MARGIN) {
+        let speed = edge_speed(p.y, clip.top(), clip.bottom());
+        if speed != 0.0 {
+            ui.scroll_with_delta(Vec2::new(0.0, speed * dt));
+        }
+    }
+    follow(ui, drag, at, width.span());
+    None
+}
+
 /// The line where a dropped song would go, if it's in sight.
 fn line(ui: &Ui, y: f32, width: egui::Rangef, accent: egui::Color32) {
     if ui.clip_rect().y_range().contains(y) {
@@ -846,6 +1005,18 @@ mod tests {
         assert!(l.drag.is_some());
     }
 
+
+    #[test]
+    fn rows_make_way_for_the_song_held() {
+        let shifts = |from, to, current, gap| (0..6).map(|i| super::shift(i, from, to, current, 10.0, gap)).collect::<Vec<_>>();
+        // Down: those passed move up one, and the open place is where it'll go.
+        assert_eq!(shifts(1, 4, None, 0.0), [0.0, 30.0, -10.0, -10.0, -10.0, 0.0]);
+        // Up: those passed move down one.
+        assert_eq!(shifts(4, 1, None, 0.0), [0.0, 10.0, 10.0, 10.0, -30.0, 0.0]);
+        assert_eq!(shifts(2, 2, None, 0.0), [0.0; 6]);
+        // Past the song playing, which moves up and takes the space under it along.
+        assert_eq!(shifts(0, 3, Some(2), 4.0), [34.0, -10.0, -10.0, -10.0, 0.0, 0.0]);
+    }
 
     #[test]
     fn the_nearest_gap_counts() {

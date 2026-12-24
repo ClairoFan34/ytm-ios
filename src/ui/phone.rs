@@ -64,6 +64,14 @@ pub(super) fn tap(kind: Tap) {
     crate::ios::haptic(kind == Tap::Firm);
 }
 
+/// The iPhone's Settings › Accessibility › Motion › Reduce Motion.
+pub(super) fn reduce_motion() -> bool {
+    #[cfg(target_os = "ios")]
+    return crate::ios::reduce_motion();
+    #[cfg(not(target_os = "ios"))]
+    false
+}
+
 /// At the frame's end: a light tap if a finger pressed something in it. What only swallows
 /// a tap (an empty part of Now playing) says nothing of itself, so isn't something.
 pub(super) fn tapped(ctx: &egui::Context) {

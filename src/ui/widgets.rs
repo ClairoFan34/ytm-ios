@@ -2225,7 +2225,17 @@ pub fn visible_rows(ui: &mut Ui, n: usize, row: impl FnMut(&mut Ui, usize)) {
 }
 
 /// `visible_rows`, with `gap` of space under row `after`.
-pub fn visible_rows_gap(ui: &mut Ui, n: usize, after: usize, gap: f32, mut row: impl FnMut(&mut Ui, usize)) {
+pub fn visible_rows_gap(ui: &mut Ui, n: usize, after: usize, gap: f32, row: impl FnMut(&mut Ui, usize)) {
+    build_rows(ui, n, after, gap, 0, row);
+}
+
+/// `visible_rows_gap`, with a row more built past each edge: rows that slide come into
+/// sight from there.
+pub fn visible_rows_around(ui: &mut Ui, n: usize, after: usize, gap: f32, row: impl FnMut(&mut Ui, usize)) {
+    build_rows(ui, n, after, gap, 1, row);
+}
+
+fn build_rows(ui: &mut Ui, n: usize, after: usize, gap: f32, around: usize, mut row: impl FnMut(&mut Ui, usize)) {
     let h = row_height(ui);
     let top = ui.cursor().top();
     let clip = ui.clip_rect();
@@ -2236,6 +2246,7 @@ pub fn visible_rows_gap(ui: &mut Ui, n: usize, after: usize, gap: f32, mut row: 
     let first = if f < below { f.floor() } else { ((clip.top() - top - gap) / h).floor().max(below) };
     let first = (first.max(0.0) as usize).min(n);
     let last = ((((clip.bottom() - top) / h).ceil().max(0.0)) as usize + 1).clamp(first, n);
+    let (first, last) = (first.saturating_sub(around), (last + around).min(n));
     // The gap is in what's skipped once its row is.
     ui.add_space(first as f32 * h + if first > after { gap } else { 0.0 });
     for i in first..last {
