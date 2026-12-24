@@ -4,11 +4,18 @@ An unofficial YouTube Music app for iPhone, built from [Aeri](https://github.com
 
 **ytm-ios is not the official Aeri app, and it is not affiliated with or endorsed by Aeri's authors, YouTube or Google.** Please report iPhone problems [here](https://github.com/ClairoFan34/ytm-ios/issues), not to Aeri.
 
-<p align="center">
-  <img src="docs/ios/now-playing.jpg" width="31%" alt="Now playing: Juna by Clairo">
-  <img src="docs/ios/artist.jpg" width="31%" alt="PinkPantheress's artist page">
-  <img src="docs/ios/underscores.jpg" width="31%" alt="Now playing: Music by underscores">
-</p>
+<table>
+  <tr>
+    <th width="33%">Now playing</th>
+    <th width="33%">Artist page</th>
+    <th width="33%">Now playing</th>
+  </tr>
+  <tr>
+    <td><img src="docs/ios/now-playing.jpg" width="100%" alt="Now playing: Juna by Clairo"></td>
+    <td><img src="docs/ios/artist.jpg" width="100%" alt="PinkPantheress's artist page"></td>
+    <td><img src="docs/ios/underscores.jpg" width="100%" alt="Now playing: Music by underscores"></td>
+  </tr>
+</table>
 
 ## What it does
 
@@ -21,17 +28,26 @@ An unofficial YouTube Music app for iPhone, built from [Aeri](https://github.com
 - Downloads and an offline mode, with a page that shows and frees the space used
 - Playlist folders, new releases from artists you follow, and a choice of app icons
 
-<p align="center">
-  <img src="docs/ios/search.jpg" width="31%" alt="Search results for PinkPantheress">
-  <img src="docs/ios/queue.jpg" width="31%" alt="The queue after a Clairo song">
-  <img src="docs/ios/album.jpg" width="31%" alt="The album U by underscores">
-</p>
+<table>
+  <tr>
+    <th width="33%">Search</th>
+    <th width="33%">Queue</th>
+    <th width="33%">Album page</th>
+  </tr>
+  <tr>
+    <td><img src="docs/ios/search.jpg" width="100%" alt="Search results for PinkPantheress"></td>
+    <td><img src="docs/ios/queue.jpg" width="100%" alt="The queue after a Clairo song"></td>
+    <td><img src="docs/ios/album.jpg" width="100%" alt="The album U by underscores"></td>
+  </tr>
+</table>
 
 <p align="center">
+  <strong>Car mode, held sideways</strong><br>
   <img src="docs/ios/car-mode.jpg" width="95%" alt="Car mode on its side, playing Slugs by Slow Pulp">
 </p>
 
 <p align="center">
+  <strong>App icons to choose from</strong><br>
   <img src="docs/ios/icons.jpg" width="70%" alt="The app icons to choose from">
 </p>
 
