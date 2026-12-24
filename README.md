@@ -23,7 +23,9 @@ An unofficial YouTube Music app for iPhone, built from [Aeri](https://github.com
 - Synced lyrics, full screen
 - A queue with swipes to play next or remove a song
 - Car mode, with very large buttons for a mounted phone
-- Home Screen, Lock Screen and Control Center controls (full download), and a Shortcuts action to resume music
+- The usual iOS music controls in Control Center and on the Lock Screen (both downloads)
+- Home Screen and Lock Screen widgets, and an extra play button for Control Center or the Action button (full download only)
+- A Shortcuts action to resume music
 - Downloads and an offline mode, with a page that shows and frees the space used
 - Playlist folders, new releases from artists you follow, and a choice of app icons
 
@@ -61,7 +63,9 @@ You need an iPhone on iOS 17 or later.
    | Download | What you get | App IDs used |
    | --- | --- | --- |
    | `ytm-ios-full.ipa` | The app and its widgets. Pick this one if you're unsure, or use it in the car. | 2 |
-   | `ytm-ios-small.ipa` | The app alone, without the Home Screen, Lock Screen and car widgets or the Control Center and Action button play control. | 1 |
+   | `ytm-ios-small.ipa` | The app alone, without the Home Screen, Lock Screen and car widgets or the extra ytm-ios play button. | 1 |
+
+   Both show the usual iOS music player, with the song, pause and skip, in Control Center and on the Lock Screen. The "extra ytm-ios play button" is a separate button you can add to Control Center (iOS 18 or later) or set on the Action button, and only the full download has it.
 
 2. Sideload it with [AltStore](https://altstore.io), [SideStore](https://sidestore.io) or [Sideloadly](https://sideloadly.io), which sign it with your Apple ID. For the full one, keep the app extension, or the widgets will be missing.
 3. To update, install the new version over the old one. Deleting the app removes your downloads.
