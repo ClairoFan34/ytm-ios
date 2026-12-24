@@ -274,6 +274,30 @@ impl App {
                     h.loading_more = None;
                 }
             }
+            // Only into the mood still picked, under the videos switch it was asked with.
+            Resp::ChipFeed(params, page) => {
+                if let Some(c) = self.explore_chip.as_mut().filter(|c| c.params == params)
+                    && !home_is_stale(&page, self.home_videos)
+                {
+                    c.page = Some(HomeState {
+                        chips: Vec::new(),
+                        shelves: page.shelves,
+                        continuation: page.continuation,
+                        loading_more: None,
+                        picks_loading: false,
+                        picks_expanded: false,
+                    });
+                }
+            }
+            Resp::ChipFeedMore(params, page) => {
+                if let Some(h) = self.explore_chip.as_mut().filter(|c| c.params == params).and_then(|c| c.page.as_mut()) {
+                    h.loading_more = None;
+                    if !home_is_stale(&page, self.home_videos) {
+                        h.shelves.extend(page.shelves);
+                        h.continuation = page.continuation;
+                    }
+                }
+            }
             Resp::Explore(e) => {
                 self.explore = Some(e);
                 self.loading = false;
@@ -401,7 +425,7 @@ impl App {
                 if let Some(channel) = &a.channel_id {
                     a.subscribed = self.subscriptions.shown(channel, a.subscribed, a.asked);
                 }
-                self.artist = Some(a);
+                self.show_artist(a);
             }
             Resp::ArtistReleases { id, asked, shelf, page } => {
                 let Some(artist) = self.artist.as_mut().filter(|a| a.id == id && a.asked == asked) else { return };
@@ -597,6 +621,15 @@ impl App {
                 // way, so an answer about the ones shown before is dropped.
                 if self.playing_id() == Some(video_id.as_str()) && generation == self.lyrics_extras_gen {
                     self.lyrics_extras = Some((video_id, source, target, extras));
+                }
+            }
+            Resp::Art { key, art } if key.starts_with(super::PAGE_ART) => {
+                if let Some(page) = self.page_art.as_mut().filter(|p| p.coming && key.strip_prefix(super::PAGE_ART) == Some(p.id.as_str())) {
+                    page.coming = false;
+                    page.art = art.map(|mut art| {
+                        crate::art::soften(&mut art, page.blur.saturating_sub(6));
+                        art
+                    });
                 }
             }
             Resp::Art { key, art } => {
@@ -1350,6 +1383,7 @@ impl App {
         self.scoped.clear();
         // Whether it's subscribed is this account's (or channel's) to say.
         self.artist = None;
+        self.artists_left.clear();
         self.subscriptions = Default::default();
         // Your own playlists show differently (and private ones not at all) to another
         // account, and its likes aren't this one's.
@@ -1380,6 +1414,7 @@ impl App {
             self.refresh();
         }
         self.home = None;
+        self.explore_chip = None;
         self.home_loading = true;
         self.home_mood = false;
         // The last account's: the next launch waits for this one's.
@@ -1424,6 +1459,13 @@ impl App {
         if let Some(h) = &mut self.home {
             h.loading_more = None;
             h.picks_loading = false;
+        }
+        if page {
+            // Unpicked rather than loading forever: tapping it again asks again.
+            self.explore_chip.take_if(|c| c.page.is_none());
+            if let Some(h) = self.explore_chip.as_mut().and_then(|c| c.page.as_mut()) {
+                h.loading_more = None;
+            }
         }
         self.toast(e);
     }

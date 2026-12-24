@@ -174,11 +174,30 @@ fn ico_entries(ico: &'static [u8]) -> Vec<(u32, &'static [u8])> {
         .collect()
 }
 
+/// The icon the iPhone app comes with (ios/icon-1024.png). The others are in it by their ids
+/// (ios/icons, ios/build.sh), and iOS keeps which one is picked.
+#[cfg(target_os = "ios")]
+const BUILT_IN: &str = "official";
+
+#[cfg(target_os = "ios")]
+pub fn load(_: &Path) -> &'static str {
+    let id = crate::ios::app_icon();
+    if id.is_empty() { BUILT_IN } else { get(&id).id }
+}
+
+/// Asks iOS for another icon, which it tells the listener about.
+#[cfg(target_os = "ios")]
+pub fn set(id: &str) {
+    crate::ios::set_app_icon(if id == BUILT_IN { "" } else { id });
+}
+
+#[cfg(not(target_os = "ios"))]
 pub fn load(data_dir: &Path) -> &'static str {
     let id = std::fs::read_to_string(data_dir.join("app_icon")).unwrap_or_default();
     get(id.trim()).id
 }
 
+#[cfg(not(target_os = "ios"))]
 pub fn save(data_dir: &Path, id: &str) {
     if let Err(e) = std::fs::write(data_dir.join("app_icon"), id) {
         log::warn!("couldn't save the app icon choice: {e}");
@@ -258,7 +277,7 @@ pub fn sync_shortcuts(id: &'static str, data_dir: &Path) {
 /// ran the installer. On Linux they leave install.sh's menu entry as it was, so this brings
 /// it up to date. On macOS nothing changes Classic's behind the app's back.
 pub fn sync_shortcuts_at_launch(id: &'static str, data_dir: &Path) {
-    if cfg!(any(windows, target_os = "linux")) || id != CLASSIC {
+    if cfg!(any(windows, target_os = "linux")) || (id != CLASSIC && !cfg!(target_os = "ios")) {
         spawn_sync(id, data_dir, true);
     }
 }
@@ -1553,6 +1572,20 @@ mod tests {
         }
         // Like the other red icons (see `the_red_icons_have_no_zero_green_or_blue`).
         assert!(img.pixels().all(|p| p[1] >= 1 && p[2] >= 1));
+    }
+
+    /// ios/build.sh takes every picture in ios/icons under its file's name, which is what
+    /// Settings asks iOS for. "official" is the one the app has without being asked.
+    #[test]
+    fn the_iphone_app_has_every_icon() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("ios");
+        for v in ALL {
+            let path = if v.id == "official" { dir.join("icon-1024.png") } else { dir.join(format!("icons/{}.png", v.id)) };
+            let img = image::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            assert_eq!((img.width(), img.height()), (1024, 1024), "{}", v.id);
+            assert!(!img.color().has_alpha(), "{}: iOS takes no transparency", v.id);
+        }
+        assert_eq!(std::fs::read_dir(dir.join("icons")).unwrap().count(), ALL.len() - 1);
     }
 
     #[test]

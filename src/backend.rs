@@ -39,6 +39,10 @@ pub enum Req {
     Home(Option<String>, bool),
     /// Home's next page, with the same switch.
     HomeMore(String, bool),
+    /// A mood chip's feed shown apart from Home (a phone's Explore), by its params.
+    ChipFeed(String, bool),
+    /// Its next page: the params, the token and the switch.
+    ChipFeedMore(String, String, bool),
     MoreQuickPicks(String),
     Explore(Vec<String>),
     /// A Moods & genres category, by its browse params.
@@ -206,6 +210,7 @@ impl Req {
     fn name(&self) -> &'static str {
         match self {
             Req::Home(..) | Req::HomeMore(..) => crate::tr!("settings-home"),
+            Req::ChipFeed(..) | Req::ChipFeedMore(..) => crate::tr!("nav-explore"),
             Req::MoreQuickPicks(_) => crate::tr!("nav-quick-picks"),
             Req::Explore(_) => crate::tr!("nav-explore"),
             Req::Mood(_) => crate::tr!("nav-mood-genres"),
@@ -271,7 +276,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Suggestions { .. } | Req::Account | Req::Channels | Req::ServerQueue { .. } | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(..) | Req::Lyrics { .. } | Req::Segments { .. } | Req::Heatmap { .. } | Req::HookPreview { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::SongAlbum(_))
+        matches!(self, Req::Suggest { .. } | Req::Suggestions { .. } | Req::Account | Req::Channels | Req::ServerQueue { .. } | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(..) | Req::ChipFeedMore(..) | Req::Lyrics { .. } | Req::Segments { .. } | Req::Heatmap { .. } | Req::HookPreview { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::SongAlbum(_))
     }
 }
 
@@ -617,6 +622,9 @@ pub enum PlaylistChange {
 pub enum Resp {
     Home(ytm::HomePage),
     HomeMore(ytm::HomePage),
+    /// `Req::ChipFeed`'s answer, with the params asked for.
+    ChipFeed(String, ytm::HomePage),
+    ChipFeedMore(String, ytm::HomePage),
     QuickPicksMore { seed: String, tracks: Vec<Track> },
     Explore(Explore),
     Mood(ytm::MoodPage),
@@ -772,6 +780,8 @@ impl Resp {
             self,
             Resp::Home(_)
                 | Resp::HomeMore(_)
+                | Resp::ChipFeed(..)
+                | Resp::ChipFeedMore(..)
                 | Resp::QuickPicksMore { .. }
                 | Resp::Suggest { .. }
                 | Resp::SearchIn(_)
@@ -1793,6 +1803,11 @@ impl Backend {
             Ok(Some(match req {
                 Req::Home(params, videos) => Resp::Home(ytm::home(api, params.as_deref(), me, videos).await?),
                 Req::HomeMore(token, videos) => Resp::HomeMore(ytm::home_more(api, &token, me, videos).await?),
+                Req::ChipFeed(params, videos) => {
+                    let page = ytm::home(api, Some(&params), me, videos).await?;
+                    Resp::ChipFeed(params, page)
+                }
+                Req::ChipFeedMore(params, token, videos) => Resp::ChipFeedMore(params, ytm::home_more(api, &token, me, videos).await?),
                 Req::MoreQuickPicks(seed) => {
                     let tracks = ytm::radio(api, &seed, None, me, 0).await?;
                     Resp::QuickPicksMore { seed, tracks }

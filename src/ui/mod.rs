@@ -11,6 +11,7 @@ mod autoscroll;
 mod bar_swipe;
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 mod car;
+mod car_mode;
 mod catch_up;
 mod collections;
 mod colorpick;
@@ -23,6 +24,7 @@ mod theme_store;
 mod dev;
 mod dialogs;
 mod find;
+mod folders;
 mod hotkeys;
 mod integrations;
 mod jam;
@@ -51,6 +53,7 @@ mod row_drag;
 mod row_swipe;
 mod saved;
 mod settings_file;
+mod scroll_back;
 mod seek_wheel;
 mod shell;
 mod shuffle;
@@ -112,6 +115,8 @@ pub enum Page {
     Transfer,
     /// Listen together.
     Jam,
+    /// A phone's playlist folder, by its id (`folders`).
+    Folder(u64),
 }
 
 #[derive(Clone, Copy, PartialEq, Hash, Debug)]
@@ -214,6 +219,8 @@ fn start_page(choice: &Page, logged_in: bool, podcasts: bool) -> Page {
 pub enum AccentSource {
     /// The theme's own: a fixed colour, the cover's, or the system's.
     Theme,
+    /// The cover's, whatever the theme.
+    Cover,
     /// The system accent colour, whatever the theme.
     System,
     /// `theme.conf` (every colour) or `accent.txt` (just this one) in the data folder, for
@@ -223,10 +230,11 @@ pub enum AccentSource {
 }
 
 impl AccentSource {
-    /// Saved as "" (theme), "system", "file" or "#rrggbb"; older versions read "system"
-    /// and "file" as the theme's.
+    /// Saved as "" (theme), "cover", "system", "file" or "#rrggbb"; older versions read the
+    /// words as the theme's.
     fn from_key(v: &str) -> Self {
         match v {
+            "cover" => Self::Cover,
             "system" => Self::System,
             "file" => Self::File,
             v => crate::preset::hex(v).map_or(Self::Theme, Self::Custom),
@@ -236,6 +244,7 @@ impl AccentSource {
     fn key(self) -> String {
         match self {
             Self::Theme => String::new(),
+            Self::Cover => "cover".into(),
             Self::System => "system".into(),
             Self::File => "file".into(),
             Self::Custom(c) => egui::ecolor::HexColor::Hex6(c).to_string(),
@@ -245,6 +254,7 @@ impl AccentSource {
     pub fn label(self) -> &'static str {
         match self {
             Self::Theme => crate::tr!("ui-theme"),
+            Self::Cover => crate::tr!("ui-album-cover"),
             Self::System => crate::tr!("ui-system"),
             Self::File => crate::tr!("ui-from-file"),
             Self::Custom(_) => crate::tr!("settings-custom"),
@@ -287,6 +297,8 @@ pub enum Action {
     Description(String, String),
     PreviewAlbumCover(Vec<crate::model::Thumb>),
     Go(Page),
+    /// A tab along the bottom of a phone.
+    GoTab(Page),
     QueueJump(usize),
     QueueRemove(usize),
     /// The songs the picking in the queue picked out, the one playing staying.
@@ -326,6 +338,15 @@ pub enum Action {
     Share(Target),
     /// Keep a playlist at the top of the sidebar and Library › Playlists (true), or not.
     Pin(String, bool),
+    /// Choose the folder a playlist (by id) is in.
+    PickFolder(String),
+    /// Move a playlist into a folder, or out of its folder.
+    MoveToFolder(String, Option<u64>),
+    /// Ask a folder's name: this one's to rename it, or a new one's, for this playlist
+    /// to go in.
+    NameFolder(Option<u64>, Option<String>),
+    /// Remove a folder, asked about first. Its playlists stay.
+    RemoveFolder(u64),
     /// Leave a playlist out of the sidebar (true), or show it there again. Only in the app:
     /// the account keeps it.
     HideInSidebar(String, bool),
@@ -364,6 +385,8 @@ pub enum Action {
     /// Subscribe to the open artist (true), or unsubscribe.
     Subscribe(bool),
     HomeChip(Option<String>),
+    /// A phone's mood chips, at the top of Explore: the one picked, or none.
+    ExploreChip(Option<String>),
     OpenNowPlaying(bool),
     /// Into the mini player (true) or back to the full window.
     Mini(bool),
@@ -405,6 +428,9 @@ enum Dialog {
     /// `query` narrows the list down to the playlists whose names have its words.
     PickPlaylist { tracks: Vec<Track>, query: String, ticks: dialogs::Ticks },
     NewPlaylist { title: String, tracks: Vec<Track> },
+    PickFolder { playlist: String },
+    NameFolder { folder: Option<u64>, name: String, with: Option<String> },
+    ConfirmRemoveFolder { id: u64, name: String },
     /// `thumbs`: its cover now; `cover`: what Save does to it.
     EditPlaylist { id: String, title: String, description: String, privacy: Option<String>, thumbs: Vec<crate::model::Thumb>, cover: Option<NewCover> },
     ConfirmDelete { id: String, title: String },
@@ -523,6 +549,13 @@ pub struct HomeState {
     pub picks_expanded: bool,
 }
 
+pub struct ExploreChip {
+    /// The chip's, as Home sent it.
+    pub params: String,
+    /// Its feed, once it's in.
+    pub page: Option<HomeState>,
+}
+
 pub struct Channels {
     pub resp_rx: Receiver<Resp>,
     pub audio_rx: Receiver<AudioEvent>,
@@ -637,6 +670,8 @@ pub struct App {
     track_art: Option<crate::art::Art>,
     /// How far the page is scrolled.
     page_scrolled: f32,
+    /// Where the page was left, while it loads again.
+    scroll_back: scroll_back::ScrollBack,
     loading: bool,
     /// The current page's request failed with nothing cached: show a retry, not a skeleton.
     load_failed: bool,
@@ -676,6 +711,8 @@ pub struct App {
     /// The Home last asked for is a mood's, not the plain feed (kept for the next launch).
     home_mood: bool,
     explore: Option<Explore>,
+    /// The mood picked at the top of a phone's Explore.
+    explore_chip: Option<ExploreChip>,
     /// The Moods & genres category last opened.
     mood: Option<crate::ytm::MoodPage>,
     search: Option<SearchResults>,
@@ -693,6 +730,9 @@ pub struct App {
     /// Playlists a sort was asked of, until they load in that order (or it fails).
     sorting: HashMap<String, lists::SortWait>,
     artist: Option<ArtistPage>,
+    /// On a phone, the artists opened just before it, latest first: Back shows one at once
+    /// (and refreshes it quietly).
+    artists_left: Vec<ArtistPage>,
     /// Subscribes and unsubscribes: the one under way, and what they settled.
     subscriptions: actions::Subscriptions,
     library: Option<Library>,
@@ -771,6 +811,8 @@ pub struct App {
     pinned: Vec<String>,
     /// Playlists left out of the sidebar, still in Library › Playlists to show again.
     hidden: Vec<String>,
+    /// A phone's folders of playlists in Library.
+    folders: Vec<folders::Folder>,
 
     // playback
     /// Where long tracks (podcast episodes, mixes) were left, to pick up from there.
@@ -849,6 +891,10 @@ pub struct App {
     /// The colours of the animated cover's first frame (and its song's): the accent and
     /// background while it's on screen.
     clip_art: Option<(String, crate::art::Art)>,
+    /// The colours of the album whose page was opened last.
+    page_art: Option<PageArt>,
+    /// The album whose page the accent and background have the colours of.
+    page_colours: Option<String>,
     hide_search_videos: bool,
     /// Show music videos and video shelves in the Home feed.
     home_videos: bool,
@@ -943,6 +989,8 @@ pub struct App {
     accent_source: AccentSource,
     /// The play button and volume slider in the accent colour, like the progress line.
     accent_controls: bool,
+    /// An album's page takes its own cover's colours, not the song playing's.
+    page_covers: bool,
     anim_bg: bool,
     /// The animated background's speed and brightness, as multiples of the theme's.
     bg_speed: f32,
@@ -1048,6 +1096,8 @@ pub struct App {
 
     // now playing
     np_open: bool,
+    /// Car mode's big buttons over everything (`car_mode.rs`). Not kept for the next launch.
+    car_mode: bool,
     np_tab: NpTab,
     related: related::State,
     suggested: suggested::State,
@@ -1469,6 +1519,7 @@ impl App {
             page_changed: 0.0,
             page_insets: [0.0, 0.0],
             page_scrolled: 0.0,
+            scroll_back: Default::default(),
             video_art_at: 0.0,
             track_art: None,
             loading: false,
@@ -1497,6 +1548,7 @@ impl App {
             lists: Lists::default(),
             sorting: HashMap::new(),
             artist: None,
+            artists_left: Vec::new(),
             subscriptions: actions::Subscriptions::default(),
             library: None,
             made_playlists: Vec::new(),
@@ -1541,6 +1593,7 @@ impl App {
             sidebar_cache: None,
             pinned: get("pinned_playlists").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             hidden: get("hidden_playlists").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
+            folders: get("playlist_folders").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             resume: get("resume_points").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             left_lists: get("playlist_left_at").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             left_from: None,
@@ -1588,6 +1641,8 @@ impl App {
             cover_clip: None,
             album_asked: None,
             clip_art: None,
+            page_art: None,
+            page_colours: None,
             hide_search_videos: get("hide_search_videos").is_some_and(|v| v == "1"),
             home_videos,
             home_video_widescreen: get("home_video_widescreen").is_some_and(|v| v == "1"),
@@ -1704,6 +1759,7 @@ impl App {
             appearance: theme::Appearance::from_key(&dev_var("YTM_APPEARANCE").map(str::to_owned).or_else(|| get("appearance")).unwrap_or_default()),
             accent_source: AccentSource::from_key(&get("custom_accent").unwrap_or_default()),
             accent_controls: get("accent_controls").is_some_and(|v| v == "1"),
+            page_covers: get("page_covers").map_or(cfg!(target_os = "ios"), |v| v == "1"),
             anim_bg: get("anim_bg").is_none_or(|v| v == "1"),
             bg_speed: shell::load_factor(get("bg_speed"), shell::BG_SPEED),
             bg_brightness: shell::load_factor(get("bg_brightness"), shell::BG_BRIGHTNESS),
@@ -1764,6 +1820,7 @@ impl App {
             wheel: wheel::Glide::default(),
             autoscroll: autoscroll::Autoscroll::default(),
             np_open: false,
+            car_mode: false,
             np_tab: if get("np_art").is_some_and(|v| v == "1") { NpTab::Art } else { NpTab::Lyrics },
             related: Default::default(),
             queue_open: get("queue_open").is_some_and(|v| v == "1"),
@@ -1831,6 +1888,7 @@ impl App {
             smoke: None,
             zoom: 1.0,
             home_mood: false,
+            explore_chip: None,
         };
         app.queue.hide_explicit = hide_explicit;
         app.find.hide_explicit = hide_explicit;
@@ -1983,6 +2041,7 @@ impl App {
             p => p,
         };
         self.np_open = false;
+        self.car_mode = false;
         // Settings opens over the page, which stays where it is.
         if page == Page::Settings {
             self.settings_open = true;
@@ -2003,14 +2062,35 @@ impl App {
         }
         let prev = std::mem::replace(&mut self.page, page);
         self.back.push(prev);
+        if phone::on() {
+            cap_back(&mut self.back);
+        }
         self.forward.clear();
         self.page_loaded();
+    }
+
+    /// A phone's tab along the bottom: its page, with nothing to go back to, as in other
+    /// iPhone apps. Settings opens over the page, which keeps its way back.
+    fn go_tab(&mut self, page: Page) {
+        let over = page == Page::Settings;
+        self.go(page);
+        if !over {
+            self.back.clear();
+            self.forward.clear();
+        }
+    }
+
+    /// Whether Back has anywhere to go, or anything to close.
+    fn can_go_back(&self) -> bool {
+        self.fullscreen || self.np_open || self.settings_open || self.search_all_shown().is_some() || !self.back.is_empty()
     }
 
     /// In full screen, back leaves it, as Esc does.
     fn nav_back(&mut self, ctx: &egui::Context) {
         if self.fullscreen {
             self.set_fullscreen(ctx, false);
+        } else if self.car_mode {
+            self.car_mode = false;
         } else if self.np_open {
             self.np_open = false;
         } else if self.settings_open {
@@ -2052,6 +2132,9 @@ impl App {
         if self.page == Page::Home {
             self.home_stale = true;
         }
+        if self.page == Page::Explore && self.explore_chip.as_ref().is_some_and(|c| c.page.is_some()) {
+            self.request_explore_chip();
+        }
         let changed = self.page_changed;
         self.page_loaded();
         self.page_changed = changed;
@@ -2092,13 +2175,34 @@ impl App {
         if let Some(id) = self.page_list().map(str::to_owned) {
             self.lists.move_to_front(&id);
         }
+        if let Page::Artist(id) = &self.page
+            && self.artist.as_ref().is_none_or(|a| &a.id != id)
+            && let Some(i) = self.artists_left.iter().position(|a| &a.id == id)
+        {
+            let a = self.artists_left.remove(i);
+            self.show_artist(a);
+        }
         let req = match &self.page.clone() {
             Page::Home if self.home_due() => {
                 self.home_loading = true;
                 self.home_mood = false;
                 Some(Req::Home(None, self.home_videos))
             }
-            Page::Explore => Some(Req::Explore(self.preferred_artist_ids())),
+            Page::Explore => {
+                // A phone's mood chips come with Home's feed.
+                if phone::on() {
+                    if self.home_due() {
+                        self.home_loading = true;
+                        self.home_mood = false;
+                        self.request_home(None);
+                    }
+                    // One that failed while you were elsewhere.
+                    if self.explore_chip.as_ref().is_some_and(|c| c.page.is_none()) {
+                        self.request_explore_chip();
+                    }
+                }
+                Some(Req::Explore(self.preferred_artist_ids()))
+            }
             // Explore's own list: asked for only when opened without it (a restart, a link).
             Page::NewReleases if self.explore.is_none() => Some(Req::Explore(self.preferred_artist_ids())),
             Page::Mood(p) if self.mood.as_ref().is_none_or(|m| &m.params != p) => Some(Req::Mood(p.clone())),
@@ -2128,7 +2232,7 @@ impl App {
                 self.all_downloaded.clear();
                 None
             }
-            Page::Library(_) if self.logged_in => Some(Req::Library),
+            Page::Library(_) | Page::Folder(_) if self.logged_in => Some(Req::Library),
             _ => None,
         };
         // The spinner is only for a page with nothing to show yet.
@@ -2143,7 +2247,7 @@ impl App {
             Page::Library(LibTab::Songs) => self.opened(LIKED_MUSIC).is_some(),
             Page::Library(LibTab::Saved) => self.opened(LIBRARY_SONGS).is_some(),
             Page::Library(LibTab::Downloads) => true,
-            Page::Library(_) => self.library.is_some(),
+            Page::Library(_) | Page::Folder(_) => self.library.is_some(),
             _ => false,
         };
         let coming = self.page_list().is_some_and(|id| self.lists.loading(id));
@@ -2174,12 +2278,28 @@ impl App {
         }
     }
 
+    /// The artist page to show. On a phone the one before it is kept for Back.
+    pub(super) fn show_artist(&mut self, a: ArtistPage) {
+        self.artists_left.retain(|k| k.id != a.id);
+        if let Some(old) = self.artist.replace(a).filter(|old| phone::on() && self.artist.as_ref().is_some_and(|a| a.id != old.id)) {
+            self.artists_left.insert(0, old);
+            self.artists_left.truncate(ARTISTS_LEFT);
+        }
+    }
+
     fn next_load(&mut self) -> u64 {
         self.loads += 1;
         self.loads
     }
 
     /// Ask for Home (`params`: a mood chip's): Home waits for this one now.
+    /// Asks for the feed of the mood picked on Explore.
+    pub(super) fn request_explore_chip(&mut self) {
+        if let Some(c) = &self.explore_chip {
+            self.backend.request_load(Req::ChipFeed(c.params.clone(), self.home_videos), self.page_load);
+        }
+    }
+
     pub(super) fn request_home(&mut self, params: Option<String>) {
         self.home_stale = true;
         self.home_load = self.next_load();
@@ -2254,6 +2374,7 @@ impl App {
     fn base_accent(&self) -> Color32 {
         match self.accent_source {
             AccentSource::Custom(c) => c,
+            AccentSource::Cover => self.cover_accent(),
             AccentSource::System => theme::system_accent().unwrap_or_else(|| self.look().accent(self.cover_accent())),
             AccentSource::File => (self.file_theme().accent).or_else(|| theme::file_accent(&self.accent_file())).unwrap_or_else(|| self.look().accent(self.cover_accent())),
             AccentSource::Theme => self.look().accent(self.cover_accent()),
@@ -2303,9 +2424,15 @@ impl App {
         }
     }
 
-    /// The colours of the cover on screen: the animated cover's while it's up, else the
-    /// still cover's (when it's the song playing's).
+    /// The colours of the cover on screen: the open album's while its page has them, else
+    /// the animated cover's while it's up, else the still cover's (when it's the song
+    /// playing's).
     fn cover_colours(&self) -> Option<&crate::art::Art> {
+        if let Some(page) = self.page_art.as_ref().filter(|p| self.page_colours.as_deref() == Some(p.id.as_str()))
+            && let Some(art) = page.art.as_ref()
+        {
+            return Some(art);
+        }
         let id = self.current_id()?;
         self.cover_clip
             .as_ref()
@@ -2319,6 +2446,49 @@ impl App {
     /// The accent and background to [`Self::cover_colours`], crossfading there.
     fn show_cover_colours(&mut self, now: f64) {
         let Some(art) = self.cover_colours().cloned() else { return };
+        self.show_colours(art, now);
+    }
+
+    /// An album's page has the colours of its own cover: asked for as it opens, shown while
+    /// it's open and Now playing isn't, and after that the song playing's come back.
+    fn sync_page_colours(&mut self, now: f64) {
+        let covered = self.np_open && self.current().is_some();
+        let page = match &self.page {
+            Page::Album(id) if self.page_covers && !covered => Some(id.clone()),
+            _ => None,
+        };
+        if let Some(id) = &page {
+            let blur = self.look().background.blur_passes;
+            match self.page_art.as_ref().filter(|p| p.id == *id && p.blur == blur) {
+                // What shows stays until they're here.
+                Some(p) if p.coming => return,
+                Some(_) => {}
+                None => {
+                    let Some(open) = self.opened(id) else { return };
+                    let url = crate::model::pick(&open.c.thumbs, 120);
+                    let coming = url.is_some();
+                    if coming {
+                        self.backend.request(Req::Art { key: format!("{PAGE_ART}{id}"), url });
+                    }
+                    self.page_art = Some(PageArt { id: id.clone(), blur, art: None, coming });
+                    if coming {
+                        return;
+                    }
+                }
+            }
+        }
+        let page = page.filter(|_| self.page_art.as_ref().is_some_and(|p| p.art.is_some()));
+        if page == self.page_colours {
+            return;
+        }
+        self.page_colours = page;
+        // With nothing playing, back to the colours the app starts with.
+        let art = self.cover_colours().cloned().unwrap_or_else(crate::art::idle);
+        self.show_colours(art, now);
+    }
+
+    /// Crossfades the accent and background to `art`.
+    fn show_colours(&mut self, art: crate::art::Art, now: f64) {
         // From what shows now: a fade still under way hands over from its middle.
         let blend = self.art_blend_at(now);
         self.accent_from = theme::lerp_color(self.accent_from, self.accent, blend);
@@ -2629,7 +2799,8 @@ impl eframe::App for App {
         // A phone's screen also stays on over the lyrics, which are there to be read along.
         let reading = phone::on() && self.np_open && self.np_tab == NpTab::Lyrics && !self.no_lyrics();
         if let Some(a) = &mut self.awake {
-            a.set(crate::awake::Keep::of(playing, video, self.keep_screen_on || reading));
+            // Car mode's screen is for a mounted phone: it stays on, playing or not.
+            a.set(if self.car_mode { crate::awake::Keep::Display } else { crate::awake::Keep::of(playing, video, self.keep_screen_on || reading) });
         }
         self.request_lyric_extras();
         // Upload: files from the picker, or dropped onto the window.
@@ -2879,6 +3050,23 @@ impl eframe::App for App {
         }
 
         self.sync_look();
+        self.sync_page_colours(now);
+        if self.car_mode {
+            // Instead of everything else, so nothing under it can be touched.
+            nowplaying::closed(self, &ctx);
+            self.drop_cover_clip(now);
+            if self.video.take().is_some() {
+                self.video_frame = None;
+                self.glow = None;
+                self.restore_art();
+            }
+            theme::set_mode(&ctx, false);
+            car_mode::show(self, ui, now);
+            self.draw_dialog(&ctx);
+            shell::toast(self, &ctx);
+            phone::tapped(&ctx);
+            return;
+        }
         self.art_blend = self.art_blend_at(now);
         if self.art_blend < 1.0 {
             // The crossfade to new art (and its accent) finishes even while paused.
@@ -3458,6 +3646,7 @@ impl App {
         storage.set_string("list_sorts", serde_json::to_string(&self.find.sorts).unwrap_or_default());
         storage.set_string("pinned_playlists", serde_json::to_string(&self.pinned).unwrap_or_default());
         storage.set_string("hidden_playlists", serde_json::to_string(&self.hidden).unwrap_or_default());
+        storage.set_string("playlist_folders", serde_json::to_string(&self.folders).unwrap_or_default());
         storage.set_string("podcasts", b(self.show_podcasts));
         storage.set_string("comments", b(self.show_comments));
         storage.set_string("restricted_mode", b(self.restricted_mode));
@@ -3538,6 +3727,7 @@ impl App {
         }
         storage.set_string("lyric_font", theme::lyric_font_choice());
         storage.set_string("accent_controls", b(self.accent_controls));
+        storage.set_string("page_covers", b(self.page_covers));
         storage.set_string("anim_bg", b(self.anim_bg));
         // The drawer comes back the way the app was left, like its width does.
         storage.set_string("queue_open", b(self.queue_open));
@@ -3873,6 +4063,19 @@ fn too_big(size: egui::Vec2, monitor: egui::Vec2) -> bool {
     size.x > monitor.x + 24.0 || size.y > monitor.y + 24.0
 }
 
+/// Before an album's id, the key its page's colours are asked for by (`Req::Art`).
+const PAGE_ART: &str = "page:";
+
+/// An album page's own colours (`App::sync_page_colours`).
+struct PageArt {
+    id: String,
+    /// The theme's blur, which is baked into them.
+    blur: u32,
+    /// `None` while they're coming, or if they didn't.
+    art: Option<crate::art::Art>,
+    coming: bool,
+}
+
 /// The art the background fades out from, as the covers in it: one, or after skips in the
 /// middle of fades, a mix of several, each with its share and brightness. The background
 /// hands its pictures over the same way ([`crate::shader::Background::set_art`]).
@@ -4136,6 +4339,36 @@ mod time_tests {
         assert_eq!(fmt_running(240.0, 236.2, true), "-0:00 / 3:56");
         // No length: the time so far, as before.
         assert_eq!(fmt_running(12.0, 0.0, true), "0:12 / 0:00");
+    }
+}
+
+/// How many pages a phone's Back remembers. Only where they are, not what's on them.
+const BACK_MOST: usize = 50;
+
+/// How many artists a phone keeps for Back, besides the one shown.
+const ARTISTS_LEFT: usize = 4;
+
+/// Forgets the pages left longest ago past [`BACK_MOST`].
+fn cap_back(back: &mut Vec<Page>) {
+    let over = back.len().saturating_sub(BACK_MOST);
+    back.drain(..over);
+}
+
+#[cfg(test)]
+mod back_tests {
+    use super::{BACK_MOST, Page, cap_back};
+
+    #[test]
+    fn back_forgets_the_pages_left_longest_ago() {
+        let page = |i: usize| Page::Album(i.to_string());
+        let mut back = Vec::new();
+        for i in 0..BACK_MOST + 30 {
+            back.push(page(i));
+            cap_back(&mut back);
+        }
+        assert_eq!(back.len(), BACK_MOST);
+        assert_eq!(back.first(), Some(&page(30)));
+        assert_eq!(back.last(), Some(&page(BACK_MOST + 29)));
     }
 }
 
@@ -4484,6 +4717,25 @@ mod focus_mini_tests {
 /// sheet under it. A layer that isn't an `Area` needs telling where it is, every frame.
 fn bar_layer_state(ctx: &egui::Context, layer: egui::LayerId, rect: egui::Rect) {
     ctx.memory_mut(|m| m.areas_mut().set_state(layer, egui::AreaState { pivot_pos: Some(rect.min), size: Some(rect.size()), interactable: true, ..Default::default() }));
+}
+
+#[cfg(test)]
+mod accent_tests {
+    use super::AccentSource;
+
+    #[test]
+    fn the_accent_picked_is_kept() {
+        for (source, saved) in [
+            (AccentSource::Theme, ""),
+            (AccentSource::Cover, "cover"),
+            (AccentSource::System, "system"),
+            (AccentSource::File, "file"),
+            (AccentSource::Custom(egui::Color32::from_rgb(1, 2, 255)), "#0102ff"),
+        ] {
+            assert_eq!(source.key(), saved);
+            assert!(AccentSource::from_key(saved) == source, "{saved}");
+        }
+    }
 }
 
 #[cfg(test)]

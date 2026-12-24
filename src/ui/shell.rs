@@ -1283,12 +1283,18 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         }
         #[cfg(target_os = "macos")]
         ui.add_space((36.0 + ui.spacing().item_spacing.x) * sidebar_collapse(app, ui.ctx()));
+        // A phone's row has room for Back and the search box.
+        let phone = super::phone::on();
+        // Back is dimmed on a tab's own page, with nothing before it.
+        let opacity = ui.opacity();
+        if phone && !app.can_go_back() {
+            ui.multiply_opacity(0.35);
+        }
         let back = icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false);
+        ui.set_opacity(opacity);
         if back.clicked() {
             app.nav_back(ui.ctx());
         }
-        // A phone's row has room for Back and the search box.
-        let phone = super::phone::on();
         if !phone && icon_button(ui, icon::CHEVRON_RIGHT, 20.0, crate::tr!("nav-forward"), false).clicked() {
             app.nav_forward();
         }

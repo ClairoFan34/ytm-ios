@@ -111,3 +111,7 @@ dialog-move-downloads-to = New folder
 dialog-move-downloads = Move to Aeri
 dialog-move-downloads-keep = Keep the old folder
 dialog-move-downloads-moving = Moving your music…
+dialog-remove-folder-title = Remove folder?
+dialog-remove-folder-body = “{ $name }” will be removed. Its playlists stay in your library.
+dialog-folder-hint = My folder
+dialog-folder-note = Folders are kept on this phone only.

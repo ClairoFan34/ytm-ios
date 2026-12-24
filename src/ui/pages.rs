@@ -6,13 +6,14 @@ use std::sync::atomic::Ordering;
 
 use egui::{Align2, Color32, Rect, RichText, Sense, Ui, Vec2, pos2, vec2};
 
+use super::folders::Folder;
 use super::arrive;
 use super::widgets::{self, HeaderButton, RowOpts, card, card_sized, chip, h_scroll, h_scroll_widths, named, paint_cover, pill, shelf_arrows, shelf_header, shelf_header_action, track_row};
 use super::find::{ListFind, Sort};
 use super::row_drag::{self, RowDrag};
-use super::{Action, App, LibTab, Page, Selection};
+use super::{Action, App, HomeState, LibTab, Page, Selection};
 use crate::backend::{ArtistReleaseLoad, Collection, PlaylistSort, SearchResults, SearchSection};
-use crate::model::{Card, Link, ShelfKind, Target, Track};
+use crate::model::{Card, Chip, Link, ShelfKind, Target, Track};
 use crate::theme::{self, icon};
 use crate::ytm::{Scope, Spelling};
 
@@ -55,11 +56,16 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     }
     // Each page (each album, each search) keeps its own scroll position.
     // A search's Show all too, so closing it goes back to where the results were.
-    let mut area = egui::ScrollArea::vertical().id_salt(("page", &page, app.search_all_shown())).auto_shrink(false);
+    let salt = egui::Id::unique(("page", &page, app.search_all_shown()));
+    let mut area = egui::ScrollArea::vertical().id_salt(salt).auto_shrink(false);
     // At the window's right edge: clear of where it resizes the window.
     ui.spacing_mut().scroll.bar_outer_margin += super::titlebar::edge_inset();
     // Dev hook: YTM_SCROLL=<px> pins the page scroll, for screenshots of lower sections.
     if let Some(y) = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
+        area = area.vertical_scroll_offset(y);
+    }
+    let left_at = if super::phone::on() { app.scroll_back.before(ui, salt, app.page_changed) } else { None };
+    if let Some(y) = left_at {
         area = area.vertical_scroll_offset(y);
     }
     let out = area.show(ui, |ui| {
@@ -79,28 +85,52 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             Page::Album(id) | Page::Playlist(id) => collection(app, ui, id, now),
             Page::Artist(id) => artist(app, ui, id, now),
             Page::Library(tab) => library(app, ui, *tab, now),
+            Page::Folder(id) => folder(app, ui, *id, now),
             Page::Settings => {}
             Page::Transfer => super::transfer::page(app, ui, now),
             Page::Jam => super::jam::page(app, ui),
         }
         ui.add_space(40.0 + insets[1]);
+        // The last songs scroll clear of a phone's selection bar, which is several rows tall.
+        if super::phone::on() && app.selection.on(&page) {
+            ui.add_space(170.0);
+        }
     });
     app.page_scrolled = out.state.clamped_offset().y;
+    if super::phone::on() {
+        let coming = if app.loading || app.load_failed {
+            super::scroll_back::Coming::Nothing
+        } else if app.page_list().is_some_and(|id| app.receiving(id)) {
+            super::scroll_back::Coming::More
+        } else {
+            super::scroll_back::Coming::All
+        };
+        app.scroll_back.after(ui.ctx(), &out.state, out.content_size.y - out.inner_rect.height(), coming);
+    }
     selection_bar(app, ui.ctx(), &page, out.inner_rect);
-    // Infinite scroll on home: fetch the next shelves when nearing the bottom.
-    if page == Page::Home {
+    // Infinite scroll on a feed: fetch the next shelves when nearing the bottom.
+    let mood = match &page {
+        Page::Explore if super::phone::on() => app.explore_chip.as_ref().map(|c| c.params.clone()),
+        _ => None,
+    };
+    let feed = match &page {
+        Page::Home => app.home.as_mut(),
+        _ => app.explore_chip.as_mut().filter(|_| mood.is_some()).and_then(|c| c.page.as_mut()),
+    };
+    if let Some(h) = feed {
         let remaining = out.content_size.y - (out.state.clamped_offset().y + out.inner_rect.height());
-        if let Some(h) = &mut app.home {
-            // A failed fetch reports nothing (it's a quiet request): allow a retry later.
-            if h.loading_more.is_some_and(|t| now - t > 20.0) {
-                h.loading_more = None;
-            }
-            if remaining < 700.0 && h.loading_more.is_none()
-                && let Some(token) = h.continuation.clone()
-            {
-                h.loading_more = Some(now);
-                app.backend.request(crate::backend::Req::HomeMore(token, app.home_videos));
-            }
+        // A failed fetch reports nothing (it's a quiet request): allow a retry later.
+        if h.loading_more.is_some_and(|t| now - t > 20.0) {
+            h.loading_more = None;
+        }
+        if remaining < 700.0 && h.loading_more.is_none()
+            && let Some(token) = h.continuation.clone()
+        {
+            h.loading_more = Some(now);
+            app.backend.request(match mood {
+                Some(params) => crate::backend::Req::ChipFeedMore(params, token, app.home_videos),
+                None => crate::backend::Req::HomeMore(token, app.home_videos),
+            });
         }
     }
 }
@@ -588,7 +618,7 @@ fn sort_options(page: &Page) -> Vec<(Sort, &'static str)> {
         Page::Library(LibTab::History) => (crate::tr!("ui-recently-played"), true),
         Page::Library(LibTab::Uploads) => (crate::tr!("ui-recently-added"), true),
         Page::Library(LibTab::Downloads) => (crate::tr!("ui-newest-first"), true),
-        Page::Library(LibTab::Playlists | LibTab::Albums | LibTab::Artists | LibTab::Podcasts) => return vec![(Sort::Default, crate::tr!("ui-recent")), (Sort::Title, "A–Z"), (Sort::TitleDesc, "Z–A")],
+        Page::Folder(_) | Page::Library(LibTab::Playlists | LibTab::Albums | LibTab::Artists | LibTab::Podcasts) => return vec![(Sort::Default, crate::tr!("ui-recent")), (Sort::Title, "A–Z"), (Sort::TitleDesc, "Z–A")],
         _ => return Vec::new(),
     };
     let mut options = vec![(Sort::Default, own)];
@@ -689,14 +719,46 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
     let all = !picked.is_empty() && picked.len() == n;
     let all_liked = !picked.is_empty() && picked.iter().all(|t| app.liked.contains(&t.id));
     let unlike_target = all_liked.then(|| egui::Id::unique((page, picked.iter().map(|track| (&track.id, &track.stands_for)).collect::<Vec<_>>())));
+    // A phone's bar is too narrow for one row: the count and its own buttons above, what to
+    // do with the picks below, in words, as a finger has no tooltip to read.
+    let phone = super::phone::on();
     // Labelled buttons when there's room, icons with tooltips when the window is narrow.
-    let wide = area.width() > 820.0;
+    let wide = phone || area.width() > 820.0;
     let button = |ui: &mut Ui, label: &str, glyph: char, primary: bool| {
         if wide { pill(ui, label, Some(glyph), primary) } else { widgets::icon_button(ui, glyph, 18.0, label, false) }
     };
     let mut acts = Vec::new();
     let mut toggle_all = false;
     let mut done = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let count = |ui: &mut Ui| {
+        let count = if picked.is_empty() { crate::tr!("ui-select-songs").to_owned() } else { tr!("ui-selected-count", count = picked.len()) };
+        ui.label(RichText::new(count).font(theme::semibold(14.0)).color(theme::text()));
+    };
+    let actions = |app: &App, ui: &mut Ui, acts: &mut Vec<Action>| {
+        if picked.is_empty() {
+            return;
+        }
+        if button(ui, crate::tr!("ui-add-playlist"), icon::LIST_PLUS, true).clicked() {
+            acts.push(Action::AddToPlaylist(picked.clone()));
+        }
+        if own && button(ui, crate::tr!("ui-remove-playlist"), icon::LIST_MINUS, false).clicked() {
+            acts.push(Action::RemoveFromPlaylist(app.selection.rows.iter().copied().collect()));
+        }
+        let rate = match unlike_target {
+            Some(target) => widgets::unlike_pill(ui, crate::tr!("ui-unlike"), wide, target),
+            None => button(ui, crate::tr!("ui-like"), icon::HEART, false).clicked(),
+        };
+        if rate {
+            acts.push(Action::LikeMany(picked.clone(), !all_liked));
+        }
+        if button(ui, crate::tr!("ui-add-queue"), icon::LIST_MUSIC, false).clicked() {
+            acts.extend(picked.iter().cloned().map(Action::Enqueue));
+        }
+        if !matches!(page, Page::Library(LibTab::Downloads)) && button(ui, crate::tr!("settings-download"), icon::DOWNLOAD, false).clicked() {
+            acts.push(Action::DownloadMany(None, String::new(), Some(picked.clone())));
+        }
+    };
+    let select_all = if all { crate::tr!("ui-select-none") } else { crate::tr!("ui-select-all") };
     egui::Area::new(egui::Id::unique("selection-bar"))
         .order(egui::Order::Foreground)
         .pivot(Align2::CENTER_BOTTOM)
@@ -706,38 +768,33 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
             egui::Frame::new()
                 .fill(theme::menu_fill_solid())
                 .corner_radius(ui.visuals().menu_corner_radius)
-                .inner_margin(egui::Margin { left: 20, right: 10, top: 8, bottom: 8 })
+                .inner_margin(egui::Margin { left: if phone { 12 } else { 20 }, right: 10, top: 8, bottom: 8 })
                 .shadow(egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.45) })
                 .show(ui, |ui| {
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        let count = if picked.is_empty() { crate::tr!("ui-select-songs").to_owned() } else { tr!("ui-selected-count", count = picked.len()) };
-                        ui.label(RichText::new(count).font(theme::semibold(14.0)).color(theme::text()));
-                        ui.add_space(10.0);
+                    if phone {
+                        ui.set_width(area.width() - 46.0);
+                        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                        // As tall as its buttons from the start, for the count to line up with them.
+                        ui.allocate_ui_with_layout(vec2(ui.available_width(), 38.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            count(ui);
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                done |= widgets::icon_button(ui, icon::X, 18.0, crate::tr!("ui-done-selecting"), false).clicked();
+                                toggle_all = pill(ui, select_all, Some(icon::LIST_CHECKS), false).clicked();
+                            });
+                        });
                         if !picked.is_empty() {
-                            if button(ui, crate::tr!("ui-add-playlist"), icon::LIST_PLUS, true).clicked() {
-                                acts.push(Action::AddToPlaylist(picked.clone()));
-                            }
-                            if own && button(ui, crate::tr!("ui-remove-playlist"), icon::LIST_MINUS, false).clicked() {
-                                acts.push(Action::RemoveFromPlaylist(app.selection.rows.iter().copied().collect()));
-                            }
-                            let rate = match unlike_target {
-                                Some(target) => widgets::unlike_pill(ui, crate::tr!("ui-unlike"), wide, target),
-                                None => button(ui, crate::tr!("ui-like"), icon::HEART, false).clicked(),
-                            };
-                            if rate {
-                                acts.push(Action::LikeMany(picked.clone(), !all_liked));
-                            }
-                            if button(ui, crate::tr!("ui-add-queue"), icon::LIST_MUSIC, false).clicked() {
-                                acts.extend(picked.iter().cloned().map(Action::Enqueue));
-                            }
-                            if !matches!(page, Page::Library(LibTab::Downloads)) && button(ui, crate::tr!("settings-download"), icon::DOWNLOAD, false).clicked() {
-                                acts.push(Action::DownloadMany(None, String::new(), Some(picked.clone())));
-                            }
+                            ui.horizontal_wrapped(|ui| actions(app, ui, &mut acts));
                         }
-                        toggle_all = button(ui, if all { crate::tr!("ui-select-none") } else { crate::tr!("ui-select-all") }, icon::LIST_CHECKS, false).clicked();
-                        done |= widgets::icon_button(ui, icon::X, 18.0, crate::tr!("ui-done-selecting"), false).clicked();
-                    });
+                    } else {
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            count(ui);
+                            ui.add_space(10.0);
+                            actions(app, ui, &mut acts);
+                            toggle_all = button(ui, select_all, icon::LIST_CHECKS, false).clicked();
+                            done |= widgets::icon_button(ui, icon::X, 18.0, crate::tr!("ui-done-selecting"), false).clicked();
+                        });
+                    }
                 });
         });
     if toggle_all {
@@ -747,7 +804,8 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
             app.selection.rows = shown.map_or_else(|| (0..n).collect(), |s| s.into_iter().collect());
         }
     }
-    if done || !acts.is_empty() {
+    // Signed out, adding them to a playlist only asks to sign in, so they stay picked.
+    if done || (!acts.is_empty() && (app.logged_in || !matches!(acts[..], [Action::AddToPlaylist(_)]))) {
         app.selection.clear();
     }
     app.actions.extend(acts);
@@ -755,21 +813,31 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
 
 // ------------------------------------------------------------------ home
 
-fn home(app: &mut App, ui: &mut Ui, now: f64) {
-    if let Some(h) = &app.home
-        && !h.chips.is_empty()
-    {
-        ui.add_space(6.0);
-        let g = arrive::group(ui, "home-chips");
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
-            for (i, c) in h.chips.iter().enumerate() {
-                if arrive::item(ui, g, i, 6.0, |ui| chip(ui, browse_label(&c.title), c.selected)).clicked() {
-                    let params = if c.selected { None } else { c.params.clone() };
-                    app.actions.push(Action::HomeChip(params));
-                }
+/// Home's mood chips, wrapped onto as many lines as they take: the one clicked.
+fn mood_chips<'a>(ui: &mut Ui, id: &str, chips: &'a [Chip], selected: impl Fn(&Chip) -> bool) -> Option<&'a Chip> {
+    ui.add_space(6.0);
+    let g = arrive::group(ui, id);
+    let mut clicked = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+        for (i, c) in chips.iter().enumerate() {
+            if arrive::item(ui, g, i, 6.0, |ui| chip(ui, browse_label(&c.title), selected(c))).clicked() {
+                clicked = Some(c);
             }
-        });
+        }
+    });
+    clicked
+}
+
+fn home(app: &mut App, ui: &mut Ui, now: f64) {
+    // A phone has them at the top of Explore instead.
+    if !super::phone::on()
+        && let Some(h) = &app.home
+        && !h.chips.is_empty()
+        && let Some(c) = mood_chips(ui, "home-chips", &h.chips, |c| c.selected)
+    {
+        let params = if c.selected { None } else { c.params.clone() };
+        app.actions.push(Action::HomeChip(params));
     }
     // A refresh keeps showing the current feed; the skeleton is only for an empty one.
     if app.home.as_ref().is_none_or(|h| app.home_loading && h.shelves.is_empty()) {
@@ -783,13 +851,30 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
         ui.add_space(40.0);
         ui.label(RichText::new(crate::tr!("nav-empty")).color(theme::text_dim()));
     }
-    let mut more_picks = None;
     let picks = crate::model::quick_picks(&h.shelves, app.locale.hl);
     // Each chip's feed scrolls on its own.
     let chip = h.chips.iter().find(|c| c.selected).map(|c| c.title.as_str());
+    let more_picks = feed_shelves(ui, &rows, &app.liked, &mut app.actions, &mut app.hidden_home, h, chip, picks, widescreen);
+    let loading_more = h.loading_more.is_some();
+    if let Some(seed) = more_picks
+        && let Some(h) = &mut app.home
+    {
+        h.picks_loading = true;
+        app.backend.request(crate::backend::Req::MoreQuickPicks(seed));
+    }
+    if loading_more {
+        widgets::skeleton(ui, now, 1, card_side());
+    }
+}
+
+/// A Home feed's shelves, for the plain feed or a mood's. `picks` is the shelf that can
+/// ask for more songs: returns the song to ask from when it wants them.
+#[allow(clippy::too_many_arguments)]
+fn feed_shelves(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, acts: &mut Vec<Action>, hidden: &mut Vec<String>, h: &HomeState, chip: Option<&str>, picks: Option<usize>, widescreen: bool) -> Option<String> {
+    let mut more_picks = None;
     let mut hide_title = None;
     for (i, s) in h.shelves.iter().enumerate() {
-        if app.hidden_home.iter().any(|t| same_home_section(t, &s.title)) {
+        if hidden.iter().any(|t| same_home_section(t, &s.title)) {
             continue;
         }
         let mut hide = false;
@@ -803,14 +888,14 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
                 }
                 let (strap, thumb) = if s.own { (None, None) } else { (s.strapline.as_deref(), s.strap_thumb.as_deref()) };
                 if s.speed_dial {
-                    speed_dial_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, widescreen, Some(&mut hide));
+                    speed_dial_shelf(ui, liked, acts, &id, title, strap, thumb, &cards, widescreen, Some(&mut hide));
                 } else {
-                    cards_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, widescreen, Some(&mut hide));
+                    cards_shelf(ui, liked, acts, &id, title, strap, thumb, &cards, widescreen, Some(&mut hide));
                 }
             }
             ShelfKind::Songs { tracks, rows: n, episodes } => {
                 let more = picks == Some(i) && !h.picks_loading && !h.picks_expanded;
-                if song_grid(ui, &rows, &app.liked, &mut app.actions, &id, title, s.strapline.as_deref(), tracks, *n, !*episodes, more, Some(&mut hide)) && more {
+                if song_grid(ui, rows, liked, acts, &id, title, s.strapline.as_deref(), tracks, *n, !*episodes, more, Some(&mut hide)) && more {
                     more_picks = tracks.last().map(|t| t.id.clone());
                 }
             }
@@ -820,18 +905,9 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
         }
     }
     if let Some(t) = hide_title {
-        app.hidden_home.push(t);
+        hidden.push(t);
     }
-    let loading_more = h.loading_more.is_some();
-    if let Some(seed) = more_picks
-        && let Some(h) = &mut app.home
-    {
-        h.picks_loading = true;
-        app.backend.request(crate::backend::Req::MoreQuickPicks(seed));
-    }
-    if loading_more {
-        widgets::skeleton(ui, now, 1, card_side());
-    }
+    more_picks
 }
 
 /// A Home section's title as Home shows it.
@@ -990,6 +1066,37 @@ fn speed_dial_two_rows(widths: &[f32], full: f32, gap: f32) -> bool {
 
 fn explore(app: &mut App, ui: &mut Ui, now: f64) {
     page_title(ui, crate::tr!("nav-explore"));
+    // On a phone Home's mood chips are here: a picked one's feed takes the page's place.
+    let chips: &[Chip] = app.home.as_ref().filter(|_| super::phone::on()).map_or(&[], |h| &h.chips);
+    let picked = app.explore_chip.as_ref().filter(|_| super::phone::on());
+    if !chips.is_empty() {
+        let params = picked.map(|p| p.params.as_str());
+        // Home's own "selected" chip is left out: it says nothing about this page.
+        if let Some(c) = mood_chips(ui, "explore-chips", chips, |c| params.is_some() && c.params.as_deref() == params)
+            && c.params.is_some()
+        {
+            let next = c.params.clone().filter(|p| Some(p.as_str()) != params);
+            app.actions.push(Action::ExploreChip(next));
+        }
+    }
+    if let Some(picked) = picked {
+        let Some(h) = &picked.page else {
+            placeholder(app, ui, now, 3, card_side());
+            return;
+        };
+        if h.shelves.is_empty() {
+            ui.add_space(40.0);
+            ui.label(RichText::new(crate::tr!("nav-empty")).color(theme::text_dim()));
+        }
+        let widescreen = app.home_videos && app.home_video_widescreen;
+        let rows = Rows::new(app, now);
+        let chip = chips.iter().find(|c| c.params.as_deref() == Some(picked.params.as_str())).map(|c| c.title.as_str());
+        feed_shelves(ui, &rows, &app.liked, &mut app.actions, &mut app.hidden_home, h, chip, None, widescreen);
+        if h.loading_more.is_some() {
+            widgets::skeleton(ui, now, 1, card_side());
+        }
+        return;
+    }
     if app.explore.is_none() {
         placeholder(app, ui, now, 2, card_side());
         return;
@@ -1010,7 +1117,7 @@ fn explore(app: &mut App, ui: &mut Ui, now: f64) {
     }
     card_row(ui, "ex-charts", crate::tr!("nav-charts"), &e.charts, &mut app.actions);
     for g in &e.moods {
-        mood_grid(ui, g, &mut app.actions);
+        mood_grid(ui, g, chips, &mut app.actions);
     }
 }
 
@@ -1089,7 +1196,12 @@ pub(super) fn browse_label(title: &str) -> &str {
 }
 
 /// A group of Moods & genres: its categories in as many columns as fit, each opening its page.
-fn mood_grid(ui: &mut Ui, g: &crate::ytm::MoodGroup, acts: &mut Vec<Action>) {
+/// Those already among the page's `chips` are left out, and a group with none left.
+fn mood_grid(ui: &mut Ui, g: &crate::ytm::MoodGroup, chips: &[Chip], acts: &mut Vec<Action>) {
+    let moods: Vec<&crate::ytm::Mood> = g.moods.iter().filter(|m| !in_chips(chips, &m.title)).collect();
+    if moods.is_empty() {
+        return;
+    }
     let arr = arrive::group(ui, ("moods", &g.title));
     arrive::item(ui, arr, 0, 10.0, |ui| shelf_header(ui, browse_label(&g.title), None, None, None));
     let gap = 14.0;
@@ -1099,12 +1211,16 @@ fn mood_grid(ui: &mut Ui, g: &crate::ytm::MoodGroup, acts: &mut Vec<Action>) {
     let bw = ((w - gap * (cols - 1.0)) / cols - 0.5).max(60.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(gap, gap);
-        for (i, m) in g.moods.iter().enumerate() {
+        for (i, m) in moods.iter().enumerate() {
             if arrive::item(ui, arr, 1 + i / 2, 10.0, |ui| mood_button(ui, m, bw)).clicked() {
                 acts.push(Action::Go(Page::Mood(m.params.clone())));
             }
         }
     });
+}
+
+fn in_chips(chips: &[Chip], title: &str) -> bool {
+    chips.iter().any(|c| c.title.eq_ignore_ascii_case(title))
 }
 
 /// A category's button: its name, and the stripe of its own colour down the left edge.
@@ -2274,6 +2390,44 @@ fn more_link(ui: &mut Ui, label: &str) -> bool {
 
 // ------------------------------------------------------------------ library
 
+/// Library's cards. `side`: the pinned and the hidden, on Library › Playlists, where
+/// playlists are pinned or hidden. `folders`: tiles that go after the pinned cards.
+fn card_grid(ui: &mut Ui, cards: &[Card], order: &[usize], side: Option<(&[String], &[String])>, folders: &[Folder], acts: &mut Vec<Action>) {
+    let has = |list: &[String], i: usize| matches!(&cards[i].target, Target::Playlist(id) if list.contains(id));
+    let pinned = side.map_or(0, |(pinned, _)| order.iter().take_while(|&&i| has(pinned, i)).count());
+    let g = arrive::group(ui, "library-grid");
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(20.0, 22.0);
+        for k in 0..order.len() + folders.len() {
+            if let Some(f) = k.checked_sub(pinned).and_then(|n| folders.get(n)) {
+                let size = card_side();
+                arrive::item(ui, g, k, 16.0, |ui| super::folders::card(ui, f, cards, size, acts));
+                continue;
+            }
+            let i = order[if k < pinned { k } else { k - folders.len() }];
+            let pin = side.map(|(pinned, hidden)| widgets::Side { pinned: has(pinned, i), hidden: has(hidden, i) });
+            arrive::item(ui, g, k, 16.0, |ui| card(ui, &cards[i], card_side(), false, pin, acts));
+        }
+    });
+}
+
+/// A phone's folder of playlists, opened from Library.
+fn folder(app: &mut App, ui: &mut Ui, id: u64, now: f64) {
+    let Some(f) = super::folders::get(&app.folders, id) else {
+        // Removed since it was opened.
+        app.actions.push(Action::Go(Page::Library(LibTab::Playlists)));
+        return;
+    };
+    super::folders::header(ui, f, &mut app.actions);
+    let Some(lib) = &app.library else {
+        placeholder(app, ui, now, 2, card_side());
+        return;
+    };
+    let order = super::collections::pinned_first(&app.pinned, &lib.playlists, app.find.cards(&app.page, &lib.playlists));
+    let order = super::folders::inside(f, &lib.playlists, order);
+    card_grid(ui, &lib.playlists, &order, Some((&app.pinned, &app.hidden)), &[], &mut app.actions);
+}
+
 fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
     page_title(ui, tr!("nav-library"));
     ui.add_space(12.0);
@@ -2303,20 +2457,6 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
         }
         return;
     }
-    // `side`: the pinned and the hidden, on Library › Playlists, where playlists are pinned or hidden.
-    let grid = |ui: &mut Ui, cards: &[Card], order: &[usize], side: Option<(&[String], &[String])>, acts: &mut Vec<Action>| {
-        let g = arrive::group(ui, "library-grid");
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(20.0, 22.0);
-            for (k, &i) in order.iter().enumerate() {
-                let pin = side.map(|(pinned, hidden)| {
-                    let has = |list: &[String]| matches!(&cards[i].target, Target::Playlist(id) if list.contains(id));
-                    widgets::Side { pinned: has(pinned), hidden: has(hidden) }
-                });
-                arrive::item(ui, g, k, 16.0, |ui| card(ui, &cards[i], card_side(), false, pin, acts));
-            }
-        });
-    };
     let rows = Rows::new(app, now);
     let plain = |_: usize, _: &Track| None;
     match tab {
@@ -2478,6 +2618,9 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 if tab == LibTab::Playlists && pill(ui, crate::tr!("ui-new-playlist"), None, false).clicked() {
                     app.actions.push(Action::NewPlaylist(Vec::new()));
                 }
+                if tab == LibTab::Playlists && super::phone::on() && pill(ui, crate::tr!("nav-new-folder"), None, false).clicked() {
+                    app.actions.push(Action::NameFolder(None, None));
+                }
                 if !cards.is_empty() {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| sort_pill(ui, &mut app.find, page));
                 }
@@ -2495,7 +2638,9 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             }
             let side = (tab == LibTab::Playlists).then_some((app.pinned.as_slice(), app.hidden.as_slice()));
             let order = super::collections::pinned_first(side.map_or(&[][..], |s| s.0), cards, app.find.cards(page, cards));
-            grid(ui, cards, &order, side, &mut app.actions);
+            let folders = if tab == LibTab::Playlists && super::phone::on() { app.folders.as_slice() } else { &[] };
+            let order = if folders.is_empty() { order } else { super::folders::outside(folders, &app.pinned, cards, order) };
+            card_grid(ui, cards, &order, side, folders, &mut app.actions);
         }
     }
 }
@@ -2579,7 +2724,7 @@ impl SettingsTab {
         if self == Self::Storage {
             return cfg!(target_os = "ios");
         }
-        !(cfg!(target_os = "ios") && matches!(self, Self::Mini | Self::AppIcon | Self::Discord | Self::Shortcuts))
+        !(cfg!(target_os = "ios") && matches!(self, Self::Mini | Self::Discord | Self::Shortcuts))
     }
 
     /// The categories under their group's heading.
@@ -4213,14 +4358,14 @@ fn settings_themes(app: &mut App, ui: &mut Ui) {
                 tr!("settings-accent-desc").to_owned()
             };
             setting_row(ui, tr!("settings-accent-colour"), Some(&desc), |ui| {
-                let btn = dropdown_button(ui, app.accent_source.label(), 120.0, tr!("settings-accent-colour"));
+                let btn = dropdown_button(ui, app.accent_source.label(), 150.0, tr!("settings-accent-colour"));
                 let mut pick = None;
                 widgets::menu_popup(&btn).show(|ui| {
-                    widgets::menu_body(ui, 120.0);
+                    widgets::menu_body(ui, 150.0);
                     let current = app.accent_source;
                     // Custom starts from the colour showing now (before light pages deepen
                     // it, or it would be deepened twice).
-                    let options = [AccentSource::Theme, AccentSource::System, AccentSource::File, AccentSource::Custom(app.base_accent())];
+                    let options = [AccentSource::Theme, AccentSource::Cover, AccentSource::System, AccentSource::File, AccentSource::Custom(app.base_accent())];
                     for o in options.into_iter().filter(|o| has_system || *o != AccentSource::System) {
                         let selected = std::mem::discriminant(&o) == std::mem::discriminant(&current);
                         if option_row(ui, o.label(), selected).clicked() {
@@ -4259,6 +4404,10 @@ fn settings_themes(app: &mut App, ui: &mut Ui) {
         divider(ui);
         setting_row(ui, tr!("settings-accent-coloured-controls"), Some(tr!("settings-accent-coloured-controls-desc")), |ui| {
             toggle(ui, &mut app.accent_controls, tr!("settings-accent-coloured-controls"));
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-album-page-colours"), Some(tr!("settings-album-page-colours-desc")), |ui| {
+            toggle(ui, &mut app.page_covers, tr!("settings-album-page-colours"));
         });
     });
 
@@ -4909,6 +5058,19 @@ fn settings_backdrop(app: &mut App, ui: &mut Ui) {
 
 /// Settings › App icon.
 fn settings_app_icon(app: &mut App, ui: &mut Ui) {
+    // An iPhone's is on the Home Screen, and the system knows which one it is.
+    if cfg!(target_os = "ios") {
+        app.app_icon = crate::appicon::load(app.backend.data_dir());
+        let what = tr!("settings-app-icon-note-phone");
+        settings_section(ui, tr!("settings-app-icon"), Some(crate::appicon::get(app.app_icon).name()), Some(what), |ui| {
+            if filter_show(ui, what) {
+                ui.add_space(14.0);
+                app_icons(app, ui);
+                ui.add_space(14.0);
+            }
+        });
+        return;
+    }
     // Linux desktops take the icon from the app's menu entry.
     let (what, more) = if cfg!(target_os = "linux") {
         (tr!("settings-app-icon-note-linux"), "")

@@ -1290,6 +1290,12 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     if let Target::Album(id) | Target::Playlist(id) = &c.target {
         download_veil(ui, img, radius, id);
     }
+    // A phone has no sidebar, where a pin is otherwise shown.
+    if super::phone::on() && pin.is_some_and(|p| p.pinned) {
+        let at = img.left_top() + Vec2::splat(18.0);
+        ui.painter().circle_filled(at, 12.0, theme::shade(0.65));
+        icon_at(ui, at, icon::PIN, 13.0, Color32::WHITE);
+    }
     if cl.image_outline > 0.0 {
         ui.painter().rect_stroke(img, radius, egui::Stroke::new(1.0, theme::glass(cl.image_outline)), egui::StrokeKind::Inside);
     }
@@ -1485,7 +1491,11 @@ pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<Side>,
                 if menu_action(ui, Some(if pinned { icon::PIN_OFF } else { icon::PIN }), if pinned { crate::tr!("widget-unpin-playlist") } else { crate::tr!("widget-pin-playlist") }) {
                     acts.push(Action::Pin(id.clone(), !pinned));
                 }
-                if menu_action(ui, None, if hidden { crate::tr!("widget-show-in-sidebar") } else { crate::tr!("widget-hide-from-sidebar") }) {
+                if super::phone::on() && menu_action(ui, Some(icon::FOLDER_OPEN), crate::tr!("widget-move-folder")) {
+                    acts.push(Action::PickFolder(id.clone()));
+                }
+                // A phone has no sidebar to hide it from.
+                if !super::phone::on() && menu_action(ui, None, if hidden { crate::tr!("widget-show-in-sidebar") } else { crate::tr!("widget-hide-from-sidebar") }) {
                     acts.push(Action::HideInSidebar(id.clone(), !hidden));
                 }
             }
@@ -2491,6 +2501,9 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
             && ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| play_rect.contains(p));
         ui.data_mut(|d| d.insert_temp(resp.id.with("on-play"), on_play));
     }
+    // Selecting on a phone, a finger on a name picks the song too: a link so close to where
+    // one taps would open the artist instead.
+    let picking = o.selected.is_some() && super::phone::on();
     let right = rect.right() - 41.0 - rl.pad;
     let dim = theme::with_alpha(theme::text_dim(), rl.byline_alpha * opacity);
     let text_right = right - dur_w - rating_w;
@@ -2530,13 +2543,13 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     title_at(ui, pos2(title_x, title_y), &t.title, t.explicit, theme::semibold(14.5), title_col, title_room);
     if let Some(sub) = &sub {
         // Left out, the artists aren't linked either: "M" would find the M of "1M plays".
-        let links = if o.album_artists { &[][..] } else { &t.artists[..] };
+        let links = if o.album_artists || picking { &[][..] } else { &t.artists[..] };
         artist_text(ui, pos2(x + mark_w, cy + 2.0), sub, links, video_id, theme::regular(13.0), dim, title_w - mark_w, acts);
     }
     if let Some(ax) = artist_x {
         // Its own column: the names still link, and it stops before the next column.
         let room = album_x.or(plays_x).unwrap_or(text_right) - ax - 10.0;
-        artist_text(ui, pos2(ax, cy - 8.0), &t.artist_line(), &t.artists, video_id, theme::regular(13.0), dim, room, acts);
+        artist_text(ui, pos2(ax, cy - 8.0), &t.artist_line(), if picking { &[] } else { &t.artists }, video_id, theme::regular(13.0), dim, room, acts);
     }
     if let (Some(px), Some(p)) = (plays_x, &plays) {
         let g = plays_galley(ui, p, px, text_right, dim);
@@ -2551,7 +2564,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
         let ar = Rect::from_min_size(pos2(ax, cy - 9.0), g.size());
         ui.painter().galley(ar.min, g.clone(), album_color);
         // Album name opens the album, like the artist names.
-        if let Some(id) = &album.id {
+        if let Some(id) = album.id.as_ref().filter(|_| !picking) {
             let r = named(ui.interact(ar, resp.id.with("album"), Sense::click()), &album.name);
             let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
             if r.hovered() {

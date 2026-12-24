@@ -1387,6 +1387,7 @@ impl App {
             self.page = super::Page::Library(super::LibTab::Playlists);
         }
         self.search = None;
+        self.explore_chip = None;
         self.home_mood = false;
         self.request_home(None);
         if self.logged_in {
@@ -1407,6 +1408,7 @@ impl App {
             strip_home_videos(&mut h.shelves);
         }
         super::HomeCache::store(self.backend.data_dir(), None);
+        self.explore_chip = None;
         self.home_mood = false;
         self.request_home(None);
     }
@@ -1418,6 +1420,7 @@ impl App {
         self.scoped.clear();
         self.mood = None;
         self.lists.outdate();
+        self.explore_chip = None;
         self.home_mood = false;
         self.request_home(None);
         if self.logged_in {
