@@ -23,8 +23,7 @@ An unofficial YouTube Music app for iPhone, built from [Aeri](https://github.com
 - Synced lyrics, full screen
 - A queue with swipes to play next or remove a song
 - Car mode, with very large buttons for a mounted phone
-- Home Screen, Lock Screen and Control Center controls, and a Shortcuts action to resume music
-- Links shared from other apps open in ytm-ios
+- Home Screen, Lock Screen and Control Center controls (full download), and a Shortcuts action to resume music
 - Downloads and an offline mode, with a page that shows and frees the space used
 - Playlist folders, new releases from artists you follow, and a choice of app icons
 
@@ -57,15 +56,21 @@ Screenshots are from the iOS Simulator. Album art and artist photos belong to th
 
 You need an iPhone on iOS 17 or later.
 
-1. Download `ytm-ios.ipa` from [Releases](https://github.com/ClairoFan34/ytm-ios/releases/latest).
-2. Sideload it with [AltStore](https://altstore.io), [SideStore](https://sidestore.io) or [Sideloadly](https://sideloadly.io), which sign it with your Apple ID. Keep the app extensions, or the widgets and share sheet will be missing.
+1. Download one of the two files from [Releases](https://github.com/ClairoFan34/ytm-ios/releases/latest):
+
+   | Download | What you get | App IDs used |
+   | --- | --- | --- |
+   | `ytm-ios-full.ipa` | The app and its widgets. Pick this one if you're unsure, or use it in the car. | 2 |
+   | `ytm-ios-small.ipa` | The app alone, without the Home Screen, Lock Screen and car widgets or the Control Center and Action button play control. | 1 |
+
+2. Sideload it with [AltStore](https://altstore.io), [SideStore](https://sidestore.io) or [Sideloadly](https://sideloadly.io), which sign it with your Apple ID. For the full one, keep the app extension, or the widgets will be missing.
 3. To update, install the new version over the old one. Deleting the app removes your downloads.
 
-With a free Apple ID, a sideloaded app stops opening after 7 days until it is refreshed, and this app and its extensions use 3 App IDs.
+With a free Apple ID, a sideloaded app stops opening after 7 days until it is refreshed.
 
 ## Status and limits
 
-This is an early release, **mostly tested in the iOS Simulator only**. Much of it has not been checked on a real iPhone, including downloads surviving an update, offline mode on signal loss, widget buttons, automatic Shortcuts triggers, sharing and AirPlay. Features that need a signed-in account have had limited testing.
+This is an early release, **mostly tested in the iOS Simulator only**. Much of it has not been checked on a real iPhone, including downloads surviving an update, offline mode on signal loss, widget buttons, automatic Shortcuts triggers and AirPlay. Features that need a signed-in account have had limited testing.
 
 **CarPlay:** the app has its own CarPlay screens, but they most likely won't appear on a normally sideloaded copy, because Apple has to grant permission for CarPlay audio apps.
 
@@ -80,7 +85,7 @@ rustup target add aarch64-apple-ios
 ios/build.sh ipa
 ```
 
-The result is `target/ios/ytm-ios.ipa`. `ios/build.sh sim` builds for the simulator.
+This makes `target/ios/ytm-ios-full.ipa` and `target/ios/ytm-ios-small.ipa`. `ios/build.sh sim` builds for the simulator.
 
 ## License and changes
 
