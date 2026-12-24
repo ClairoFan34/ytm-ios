@@ -839,6 +839,9 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
         let params = if c.selected { None } else { c.params.clone() };
         app.actions.push(Action::HomeChip(params));
     }
+    if app.home.as_ref().is_none_or(|h| !h.chips.iter().any(|c| c.selected)) {
+        followed_releases(app, ui);
+    }
     // A refresh keeps showing the current feed; the skeleton is only for an empty one.
     if app.home.as_ref().is_none_or(|h| app.home_loading && h.shelves.is_empty()) {
         placeholder(app, ui, now, 3, card_side());
@@ -908,6 +911,18 @@ fn feed_shelves(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, acts: &mut Ve
         hidden.push(t);
     }
     more_picks
+}
+
+/// What's new from followed artists (an iPhone's Home only), with a button to put it away.
+fn followed_releases(app: &mut App, ui: &mut Ui) {
+    let cards: Vec<&Card> = app.followed.shelf().iter().collect();
+    if cards.is_empty() {
+        return;
+    }
+    let dismiss = [HeaderButton::new(crate::tr!("window-dismiss"))];
+    if cards_shelf_buttons(ui, &app.liked, &mut app.actions, "followed-new", crate::tr!("nav-new-from-followed"), None, None, &cards, false, &dismiss, None).is_some() {
+        app.followed.dismiss();
+    }
 }
 
 /// A Home section's title as Home shows it.

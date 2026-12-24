@@ -13,6 +13,7 @@ mod bar_swipe;
 mod car;
 mod car_mode;
 mod catch_up;
+pub(crate) mod followed;
 mod collections;
 mod colorpick;
 mod comments;
@@ -756,6 +757,7 @@ pub struct App {
     /// What other devices changed, asked for on coming back to the app (iPhone).
     catch_up: catch_up::CatchUp,
     offline_mode: offline_mode::OfflineMode,
+    followed: followed::Followed,
     /// Albums, playlists and selections downloading now.
     download_runs: Vec<crate::backend::DownloadRun>,
     /// Page snapshots reused by every frame; rebuilt only when their source data changes.
@@ -1433,6 +1435,7 @@ impl App {
         backend.set_backup_stream(backup_stream);
         // On unless turned off: it stays on this computer. Test instances keep nothing.
         let listening_on = get("listening_history").is_none_or(|v| v == "1");
+        let followed = followed::Followed::new(backend.data_dir());
         let listening = crate::history::History::start(backend.data_dir(), audio.status.clone(), listening_on && crate::backend::reports_plays());
         let audio_cache = get("audio_cache").is_some_and(|v| v == "1");
         let audio_cache_gb = get("audio_cache_gb").and_then(|v| v.parse().ok()).filter(|g| crate::audio_cache::CAPS_GB.contains(g)).unwrap_or(crate::audio_cache::DEFAULT_GB);
@@ -1564,6 +1567,7 @@ impl App {
             car: Default::default(),
             catch_up: catch_up::CatchUp::new(crate::unix_secs()),
             offline_mode: offline_mode::OfflineMode::new(offline_mode::supported() && get("offline_mode").is_some_and(|v| v == "1")),
+            followed,
             download_runs: Vec::new(),
             download_progress_snapshot: Arc::new(Vec::new()),
             kept_downloaded_snapshot: Arc::new(Vec::new()),
@@ -2932,6 +2936,7 @@ impl eframe::App for App {
         self.sync_catch_up(ctx, now);
         self.sync_offline_mode(ctx, now);
         self.poll_storage();
+        self.sync_followed();
         self.tick_updates(ctx, now);
         let np = widgets::NowPlaying {
             song: self.playing_song(),

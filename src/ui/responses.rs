@@ -1042,6 +1042,7 @@ impl App {
             },
             // Back: the page that couldn't load loads, as Try again would. Should it still
             // fail, the checks go on as far apart as they'd got.
+            Resp::FollowedReleases(found) => self.followed.answered(found, crate::unix_secs()),
             Resp::Reachable(reached) => {
                 if reached && self.offline && self.load_failed {
                     let wait = self.online_wait;
@@ -1365,6 +1366,7 @@ impl App {
         super::saved::reset(v);
         self.library_removals = Default::default();
         self.switch_offline_playlists();
+        self.followed.reset();
         self.channels = None;
         self.channels_asked = None;
         // Recent searches belong to the account.
