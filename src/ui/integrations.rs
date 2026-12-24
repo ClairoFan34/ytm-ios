@@ -364,6 +364,19 @@ impl App {
             return;
         }
         self.app_icon = id;
+        #[cfg(target_os = "ios")]
+        {
+            crate::appicon::set(id);
+            // Its page asks iOS which it is each time it draws: again once it's had time to change.
+            ctx.request_repaint_after(std::time::Duration::from_millis(700));
+        }
+        #[cfg(not(target_os = "ios"))]
+        self.set_desktop_icon(ctx, id);
+        log::info!("app icon: {id}");
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    fn set_desktop_icon(&mut self, ctx: &egui::Context, id: &'static str) {
         let v = crate::appicon::get(id);
         crate::appicon::save(self.backend.data_dir(), id);
         if cfg!(windows) {
@@ -381,7 +394,6 @@ impl App {
         crate::appicon::sync_shortcuts(id, self.backend.data_dir());
         // `tray_window` makes it again with the new icon.
         self.tray = None;
-        log::info!("app icon: {id}");
     }
 
     /// Automatic update checks: shortly after launch, then every six hours.

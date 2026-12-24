@@ -267,6 +267,19 @@ void aeri_watch_return(void) {
 }
 
 // A tap felt under the finger: light for a button, firmer for a menu held open or a swipe.
+char *aeri_app_icon(void) {
+    return strdup(UIApplication.sharedApplication.alternateIconName.UTF8String ?: "");
+}
+
+void aeri_set_app_icon(const char *name) {
+    NSString *icon = str(name);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [UIApplication.sharedApplication setAlternateIconName:icon.length ? icon : nil completionHandler:^(NSError *e) {
+            if (e) NSLog(@"app icon %@: %@", icon, e);
+        }];
+    });
+}
+
 void aeri_haptic(bool firm) {
     dispatch_async(dispatch_get_main_queue(), ^{
         static UIImpactFeedbackGenerator *light, *medium;

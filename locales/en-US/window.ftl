@@ -15,6 +15,7 @@ ui-mode-dark = Dark
 ui-system = System
 ui-theme = Theme
 ui-from-file = From file
+ui-album-cover = Album cover
 ui-automatic = Automatic
 window-system-titlebar = System's
 window-app-titlebar = Aeri's

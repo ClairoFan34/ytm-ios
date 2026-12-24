@@ -599,6 +599,15 @@ impl App {
                     self.lyrics_extras = Some((video_id, source, target, extras));
                 }
             }
+            Resp::Art { key, art } if key.starts_with(super::PAGE_ART) => {
+                if let Some(page) = self.page_art.as_mut().filter(|p| p.coming && key.strip_prefix(super::PAGE_ART) == Some(p.id.as_str())) {
+                    page.coming = false;
+                    page.art = art.map(|mut art| {
+                        crate::art::soften(&mut art, page.blur.saturating_sub(6));
+                        art
+                    });
+                }
+            }
             Resp::Art { key, art } => {
                 // An older request's failure doesn't take away a cover already showing.
                 let covered = self.art_key.as_deref() == Some(key.as_str()) && !self.art_uncovered;

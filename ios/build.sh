@@ -31,16 +31,28 @@ cp "target/ios/$target/$profile/ytm-rs" "$app/ytm-rs"
 sed -e "s/@VERSION@/$version/g" -e "s/@BUNDLE_ID@/$id/g" -e "s/@PLATFORM@/$platform/g" ios/Info.plist > "$app/Info.plist"
 ios/share/build.sh "$app" $sdk "$id"
 
-# The app icon: iOS wants 1024 px with no transparency, and rounds the corners itself.
+# The app icon: iOS wants 1024 px with no transparency, and rounds the corners itself. Those in
+# ios/icons can take its place (Settings › App icon), by the names in src/appicon.rs: they're
+# assets/icon/variants drawn out to the edges.
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-set=$tmp/Assets.xcassets/AppIcon.appiconset
-mkdir -p "$set"
-cp ios/icon-1024.png "$set/icon.png"
+mkdir -p "$tmp/Assets.xcassets"
 echo '{"info":{"author":"xcode","version":1}}' > "$tmp/Assets.xcassets/Contents.json"
-echo '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > "$set/Contents.json"
+icon() { # <name> <png>
+    set=$tmp/Assets.xcassets/$1.appiconset
+    mkdir -p "$set"
+    cp "$2" "$set/icon.png"
+    echo '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > "$set/Contents.json"
+}
+icon AppIcon ios/icon-1024.png
+others=
+for f in ios/icons/*.png; do
+    name=$(basename "$f" .png)
+    icon "$name" "$f"
+    others="$others --alternate-app-icon $name"
+done
 xcrun actool "$tmp/Assets.xcassets" --compile "$app" --platform $sdk --minimum-deployment-target 17.0 \
-    --app-icon AppIcon --output-partial-info-plist "$tmp/icon.plist" >/dev/null
+    --app-icon AppIcon $others --output-partial-info-plist "$tmp/icon.plist" >/dev/null
 /usr/libexec/PlistBuddy -c "Merge $tmp/icon.plist" "$app/Info.plist"
 plutil -lint "$app/Info.plist" >/dev/null
 

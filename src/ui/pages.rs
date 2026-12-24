@@ -2560,7 +2560,7 @@ impl SettingsTab {
 
     /// Not the ones about windows, the desktop or a keyboard, on an iPhone.
     pub(super) fn shown(self) -> bool {
-        !(cfg!(target_os = "ios") && matches!(self, Self::Mini | Self::AppIcon | Self::Discord | Self::Shortcuts))
+        !(cfg!(target_os = "ios") && matches!(self, Self::Mini | Self::Discord | Self::Shortcuts))
     }
 
     /// The categories under their group's heading.
@@ -4184,14 +4184,14 @@ fn settings_themes(app: &mut App, ui: &mut Ui) {
                 tr!("settings-accent-desc").to_owned()
             };
             setting_row(ui, tr!("settings-accent-colour"), Some(&desc), |ui| {
-                let btn = dropdown_button(ui, app.accent_source.label(), 120.0, tr!("settings-accent-colour"));
+                let btn = dropdown_button(ui, app.accent_source.label(), 150.0, tr!("settings-accent-colour"));
                 let mut pick = None;
                 widgets::menu_popup(&btn).show(|ui| {
-                    widgets::menu_body(ui, 120.0);
+                    widgets::menu_body(ui, 150.0);
                     let current = app.accent_source;
                     // Custom starts from the colour showing now (before light pages deepen
                     // it, or it would be deepened twice).
-                    let options = [AccentSource::Theme, AccentSource::System, AccentSource::File, AccentSource::Custom(app.base_accent())];
+                    let options = [AccentSource::Theme, AccentSource::Cover, AccentSource::System, AccentSource::File, AccentSource::Custom(app.base_accent())];
                     for o in options.into_iter().filter(|o| has_system || *o != AccentSource::System) {
                         let selected = std::mem::discriminant(&o) == std::mem::discriminant(&current);
                         if option_row(ui, o.label(), selected).clicked() {
@@ -4230,6 +4230,10 @@ fn settings_themes(app: &mut App, ui: &mut Ui) {
         divider(ui);
         setting_row(ui, tr!("settings-accent-coloured-controls"), Some(tr!("settings-accent-coloured-controls-desc")), |ui| {
             toggle(ui, &mut app.accent_controls, tr!("settings-accent-coloured-controls"));
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-album-page-colours"), Some(tr!("settings-album-page-colours-desc")), |ui| {
+            toggle(ui, &mut app.page_covers, tr!("settings-album-page-colours"));
         });
     });
 
@@ -4880,6 +4884,19 @@ fn settings_backdrop(app: &mut App, ui: &mut Ui) {
 
 /// Settings › App icon.
 fn settings_app_icon(app: &mut App, ui: &mut Ui) {
+    // An iPhone's is on the Home Screen, and the system knows which one it is.
+    if cfg!(target_os = "ios") {
+        app.app_icon = crate::appicon::load(app.backend.data_dir());
+        let what = tr!("settings-app-icon-note-phone");
+        settings_section(ui, tr!("settings-app-icon"), Some(crate::appicon::get(app.app_icon).name()), Some(what), |ui| {
+            if filter_show(ui, what) {
+                ui.add_space(14.0);
+                app_icons(app, ui);
+                ui.add_space(14.0);
+            }
+        });
+        return;
+    }
     // Linux desktops take the icon from the app's menu entry.
     let (what, more) = if cfg!(target_os = "linux") {
         (tr!("settings-app-icon-note-linux"), "")

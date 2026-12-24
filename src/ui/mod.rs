@@ -212,6 +212,8 @@ fn start_page(choice: &Page, logged_in: bool, podcasts: bool) -> Page {
 pub enum AccentSource {
     /// The theme's own: a fixed colour, the cover's, or the system's.
     Theme,
+    /// The cover's, whatever the theme.
+    Cover,
     /// The system accent colour, whatever the theme.
     System,
     /// `theme.conf` (every colour) or `accent.txt` (just this one) in the data folder, for
@@ -221,10 +223,11 @@ pub enum AccentSource {
 }
 
 impl AccentSource {
-    /// Saved as "" (theme), "system", "file" or "#rrggbb"; older versions read "system"
-    /// and "file" as the theme's.
+    /// Saved as "" (theme), "cover", "system", "file" or "#rrggbb"; older versions read the
+    /// words as the theme's.
     fn from_key(v: &str) -> Self {
         match v {
+            "cover" => Self::Cover,
             "system" => Self::System,
             "file" => Self::File,
             v => crate::preset::hex(v).map_or(Self::Theme, Self::Custom),
@@ -234,6 +237,7 @@ impl AccentSource {
     fn key(self) -> String {
         match self {
             Self::Theme => String::new(),
+            Self::Cover => "cover".into(),
             Self::System => "system".into(),
             Self::File => "file".into(),
             Self::Custom(c) => egui::ecolor::HexColor::Hex6(c).to_string(),
@@ -243,6 +247,7 @@ impl AccentSource {
     pub fn label(self) -> &'static str {
         match self {
             Self::Theme => crate::tr!("ui-theme"),
+            Self::Cover => crate::tr!("ui-album-cover"),
             Self::System => crate::tr!("ui-system"),
             Self::File => crate::tr!("ui-from-file"),
             Self::Custom(_) => crate::tr!("settings-custom"),
@@ -844,6 +849,10 @@ pub struct App {
     /// The colours of the animated cover's first frame (and its song's): the accent and
     /// background while it's on screen.
     clip_art: Option<(String, crate::art::Art)>,
+    /// The colours of the album whose page was opened last.
+    page_art: Option<PageArt>,
+    /// The album whose page the accent and background have the colours of.
+    page_colours: Option<String>,
     hide_search_videos: bool,
     /// Show music videos and video shelves in the Home feed.
     home_videos: bool,
@@ -938,6 +947,8 @@ pub struct App {
     accent_source: AccentSource,
     /// The play button and volume slider in the accent colour, like the progress line.
     accent_controls: bool,
+    /// An album's page takes its own cover's colours, not the song playing's.
+    page_covers: bool,
     anim_bg: bool,
     /// The animated background's speed and brightness, as multiples of the theme's.
     bg_speed: f32,
@@ -1582,6 +1593,8 @@ impl App {
             cover_clip: None,
             album_asked: None,
             clip_art: None,
+            page_art: None,
+            page_colours: None,
             hide_search_videos: get("hide_search_videos").is_some_and(|v| v == "1"),
             home_videos,
             home_video_widescreen: get("home_video_widescreen").is_some_and(|v| v == "1"),
@@ -1698,6 +1711,7 @@ impl App {
             appearance: theme::Appearance::from_key(&dev_var("YTM_APPEARANCE").map(str::to_owned).or_else(|| get("appearance")).unwrap_or_default()),
             accent_source: AccentSource::from_key(&get("custom_accent").unwrap_or_default()),
             accent_controls: get("accent_controls").is_some_and(|v| v == "1"),
+            page_covers: get("page_covers").map_or(cfg!(target_os = "ios"), |v| v == "1"),
             anim_bg: get("anim_bg").is_none_or(|v| v == "1"),
             bg_speed: shell::load_factor(get("bg_speed"), shell::BG_SPEED),
             bg_brightness: shell::load_factor(get("bg_brightness"), shell::BG_BRIGHTNESS),
@@ -2248,6 +2262,7 @@ impl App {
     fn base_accent(&self) -> Color32 {
         match self.accent_source {
             AccentSource::Custom(c) => c,
+            AccentSource::Cover => self.cover_accent(),
             AccentSource::System => theme::system_accent().unwrap_or_else(|| self.look().accent(self.cover_accent())),
             AccentSource::File => (self.file_theme().accent).or_else(|| theme::file_accent(&self.accent_file())).unwrap_or_else(|| self.look().accent(self.cover_accent())),
             AccentSource::Theme => self.look().accent(self.cover_accent()),
@@ -2297,9 +2312,15 @@ impl App {
         }
     }
 
-    /// The colours of the cover on screen: the animated cover's while it's up, else the
-    /// still cover's (when it's the song playing's).
+    /// The colours of the cover on screen: the open album's while its page has them, else
+    /// the animated cover's while it's up, else the still cover's (when it's the song
+    /// playing's).
     fn cover_colours(&self) -> Option<&crate::art::Art> {
+        if let Some(page) = self.page_art.as_ref().filter(|p| self.page_colours.as_deref() == Some(p.id.as_str()))
+            && let Some(art) = page.art.as_ref()
+        {
+            return Some(art);
+        }
         let id = self.current_id()?;
         self.cover_clip
             .as_ref()
@@ -2313,6 +2334,49 @@ impl App {
     /// The accent and background to [`Self::cover_colours`], crossfading there.
     fn show_cover_colours(&mut self, now: f64) {
         let Some(art) = self.cover_colours().cloned() else { return };
+        self.show_colours(art, now);
+    }
+
+    /// An album's page has the colours of its own cover: asked for as it opens, shown while
+    /// it's open and Now playing isn't, and after that the song playing's come back.
+    fn sync_page_colours(&mut self, now: f64) {
+        let covered = self.np_open && self.current().is_some();
+        let page = match &self.page {
+            Page::Album(id) if self.page_covers && !covered => Some(id.clone()),
+            _ => None,
+        };
+        if let Some(id) = &page {
+            let blur = self.look().background.blur_passes;
+            match self.page_art.as_ref().filter(|p| p.id == *id && p.blur == blur) {
+                // What shows stays until they're here.
+                Some(p) if p.coming => return,
+                Some(_) => {}
+                None => {
+                    let Some(open) = self.opened(id) else { return };
+                    let url = crate::model::pick(&open.c.thumbs, 120);
+                    let coming = url.is_some();
+                    if coming {
+                        self.backend.request(Req::Art { key: format!("{PAGE_ART}{id}"), url });
+                    }
+                    self.page_art = Some(PageArt { id: id.clone(), blur, art: None, coming });
+                    if coming {
+                        return;
+                    }
+                }
+            }
+        }
+        let page = page.filter(|_| self.page_art.as_ref().is_some_and(|p| p.art.is_some()));
+        if page == self.page_colours {
+            return;
+        }
+        self.page_colours = page;
+        // With nothing playing, back to the colours the app starts with.
+        let art = self.cover_colours().cloned().unwrap_or_else(crate::art::idle);
+        self.show_colours(art, now);
+    }
+
+    /// Crossfades the accent and background to `art`.
+    fn show_colours(&mut self, art: crate::art::Art, now: f64) {
         // From what shows now: a fade still under way hands over from its middle.
         let blend = self.art_blend_at(now);
         self.accent_from = theme::lerp_color(self.accent_from, self.accent, blend);
@@ -2871,6 +2935,7 @@ impl eframe::App for App {
         }
 
         self.sync_look();
+        self.sync_page_colours(now);
         self.art_blend = self.art_blend_at(now);
         if self.art_blend < 1.0 {
             // The crossfade to new art (and its accent) finishes even while paused.
@@ -3529,6 +3594,7 @@ impl App {
         }
         storage.set_string("lyric_font", theme::lyric_font_choice());
         storage.set_string("accent_controls", b(self.accent_controls));
+        storage.set_string("page_covers", b(self.page_covers));
         storage.set_string("anim_bg", b(self.anim_bg));
         // The drawer comes back the way the app was left, like its width does.
         storage.set_string("queue_open", b(self.queue_open));
@@ -3862,6 +3928,19 @@ fn keep_maximized_on(storage: &mut dyn eframe::Storage, area: egui::Rect) {
 fn too_big(size: egui::Vec2, monitor: egui::Vec2) -> bool {
     // A little slack for the invisible resize borders Windows adds around the frame.
     size.x > monitor.x + 24.0 || size.y > monitor.y + 24.0
+}
+
+/// Before an album's id, the key its page's colours are asked for by (`Req::Art`).
+const PAGE_ART: &str = "page:";
+
+/// An album page's own colours (`App::sync_page_colours`).
+struct PageArt {
+    id: String,
+    /// The theme's blur, which is baked into them.
+    blur: u32,
+    /// `None` while they're coming, or if they didn't.
+    art: Option<crate::art::Art>,
+    coming: bool,
 }
 
 /// The art the background fades out from, as the covers in it: one, or after skips in the
@@ -4475,6 +4554,25 @@ mod focus_mini_tests {
 /// sheet under it. A layer that isn't an `Area` needs telling where it is, every frame.
 fn bar_layer_state(ctx: &egui::Context, layer: egui::LayerId, rect: egui::Rect) {
     ctx.memory_mut(|m| m.areas_mut().set_state(layer, egui::AreaState { pivot_pos: Some(rect.min), size: Some(rect.size()), interactable: true, ..Default::default() }));
+}
+
+#[cfg(test)]
+mod accent_tests {
+    use super::AccentSource;
+
+    #[test]
+    fn the_accent_picked_is_kept() {
+        for (source, saved) in [
+            (AccentSource::Theme, ""),
+            (AccentSource::Cover, "cover"),
+            (AccentSource::System, "system"),
+            (AccentSource::File, "file"),
+            (AccentSource::Custom(egui::Color32::from_rgb(1, 2, 255)), "#0102ff"),
+        ] {
+            assert_eq!(source.key(), saved);
+            assert!(AccentSource::from_key(saved) == source, "{saved}");
+        }
+    }
 }
 
 #[cfg(test)]

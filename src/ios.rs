@@ -9,6 +9,8 @@ unsafe extern "C" {
     fn aeri_keep_screen_on(on: bool);
     fn aeri_open_url(url: *const c_char);
     fn aeri_haptic(firm: bool);
+    fn aeri_app_icon() -> *mut c_char;
+    fn aeri_set_app_icon(name: *const c_char);
     fn aeri_watch_return();
     fn aeri_keyboard_height() -> f64;
     fn aeri_pick_route(x: f64, y: f64, w: f64, h: f64);
@@ -79,6 +81,20 @@ pub fn keyboard_height() -> f32 {
 pub fn haptic(firm: bool) {
     // SAFETY: a plain value; the native side goes to the main thread itself.
     unsafe { aeri_haptic(firm) }
+}
+
+/// The icon picked in place of the app's own one, by its name in ios/build.sh; empty for its
+/// own. On the main thread.
+pub fn app_icon() -> String {
+    // SAFETY: no arguments; the string is ours to free.
+    unsafe { take(aeri_app_icon()) }
+}
+
+/// Puts another icon on the Home Screen, or with no name the app's own one.
+pub fn set_app_icon(name: &str) {
+    let name = c(name);
+    // SAFETY: the string outlives the call, which copies it.
+    unsafe { aeri_set_app_icon(name.as_ptr()) }
 }
 
 /// Shows the system's list of speakers and TVs to play on, from the button at `from` (in
