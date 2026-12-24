@@ -1704,6 +1704,8 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                             super::transfer::synced_tag(&app.transfer, &app.backend, ui, link, acts);
                         });
                     }
+                    // On the phone an album's "Album • Artist • Year" line below the title already says what it is.
+                    None if phone && is_album => {}
                     None => {
                         ui.label(RichText::new(kind.to_uppercase()).font(theme::semibold(12.0)).color(theme::text_dim()));
                     }
