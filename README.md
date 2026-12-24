@@ -28,7 +28,7 @@ An unofficial YouTube Music app for iPhone, built from [Aeri](https://github.com
 </p>
 
 <p align="center">
-  <img src="docs/ios/car-mode.jpg" width="31%" alt="Car mode playing Music by underscores">
+  <img src="docs/ios/car-mode.jpg" width="95%" alt="Car mode on its side, playing Slugs by Slow Pulp">
 </p>
 
 <p align="center">
