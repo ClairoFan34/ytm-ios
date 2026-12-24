@@ -11,6 +11,7 @@ mod autoscroll;
 mod bar_swipe;
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 mod car;
+mod car_mode;
 mod catch_up;
 mod collections;
 mod colorpick;
@@ -1043,6 +1044,8 @@ pub struct App {
 
     // now playing
     np_open: bool,
+    /// Car mode's big buttons over everything (`car_mode.rs`). Not kept for the next launch.
+    car_mode: bool,
     np_tab: NpTab,
     related: related::State,
     suggested: suggested::State,
@@ -1758,6 +1761,7 @@ impl App {
             wheel: wheel::Glide::default(),
             autoscroll: autoscroll::Autoscroll::default(),
             np_open: false,
+            car_mode: false,
             np_tab: if get("np_art").is_some_and(|v| v == "1") { NpTab::Art } else { NpTab::Lyrics },
             related: Default::default(),
             queue_open: get("queue_open").is_some_and(|v| v == "1"),
@@ -1977,6 +1981,7 @@ impl App {
             p => p,
         };
         self.np_open = false;
+        self.car_mode = false;
         // Settings opens over the page, which stays where it is.
         if page == Page::Settings {
             self.settings_open = true;
@@ -2005,6 +2010,8 @@ impl App {
     fn nav_back(&mut self, ctx: &egui::Context) {
         if self.fullscreen {
             self.set_fullscreen(ctx, false);
+        } else if self.car_mode {
+            self.car_mode = false;
         } else if self.np_open {
             self.np_open = false;
         } else if self.settings_open {
@@ -2623,7 +2630,8 @@ impl eframe::App for App {
         // A phone's screen also stays on over the lyrics, which are there to be read along.
         let reading = phone::on() && self.np_open && self.np_tab == NpTab::Lyrics && !self.no_lyrics();
         if let Some(a) = &mut self.awake {
-            a.set(crate::awake::Keep::of(playing, video, self.keep_screen_on || reading));
+            // Car mode's screen is for a mounted phone: it stays on, playing or not.
+            a.set(if self.car_mode { crate::awake::Keep::Display } else { crate::awake::Keep::of(playing, video, self.keep_screen_on || reading) });
         }
         self.request_lyric_extras();
         // Upload: files from the picker, or dropped onto the window.
@@ -2871,6 +2879,22 @@ impl eframe::App for App {
         }
 
         self.sync_look();
+        if self.car_mode {
+            // Instead of everything else, so nothing under it can be touched.
+            nowplaying::closed(self, &ctx);
+            self.drop_cover_clip(now);
+            if self.video.take().is_some() {
+                self.video_frame = None;
+                self.glow = None;
+                self.restore_art();
+            }
+            theme::set_mode(&ctx, false);
+            car_mode::show(self, ui, now);
+            self.draw_dialog(&ctx);
+            shell::toast(self, &ctx);
+            phone::tapped(&ctx);
+            return;
+        }
         self.art_blend = self.art_blend_at(now);
         if self.art_blend < 1.0 {
             // The crossfade to new art (and its accent) finishes even while paused.

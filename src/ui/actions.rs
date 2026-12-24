@@ -541,6 +541,7 @@ impl App {
             }
             Action::OpenNowPlaying(open) => {
                 if self.current().is_some() {
+                    self.car_mode = false;
                     self.set_np_open(open);
                 }
             }
