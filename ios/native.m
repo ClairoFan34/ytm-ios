@@ -247,9 +247,20 @@ void aeri_keep_screen_on(bool on) {
 
 void aeri_car_event(const char *event);
 
+static double keyboardHeight;
+
+double aeri_keyboard_height(void) {
+    return keyboardHeight;
+}
+
 // The window never loses the focus here, so coming back to the app is told apart (src/ui/catch_up.rs).
 // By the phone's own scene: with CarPlay up, the application is in the foreground all along.
 void aeri_watch_return(void) {
+    // How far up the screen the keyboard reaches: nothing else says (src/ui/pages.rs).
+    [NSNotificationCenter.defaultCenter addObserverForName:UIKeyboardWillChangeFrameNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
+        CGRect frame = [n.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+        keyboardHeight = MAX(0, CGRectGetMaxY(UIScreen.mainScreen.bounds) - CGRectGetMinY(frame));
+    }];
     [NSNotificationCenter.defaultCenter addObserverForName:UISceneDidActivateNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
         if ([n.object isKindOfClass:UIWindowScene.class]) aeri_car_event("\"Returned\"");
     }];

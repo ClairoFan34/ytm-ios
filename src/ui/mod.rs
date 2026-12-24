@@ -3167,6 +3167,11 @@ impl eframe::App for App {
                     // The page is one place in either arrangement, so where it's scrolled to (and
                     // the rest of what it remembers) stays when a theme switches between them.
                     let page_id = egui::Id::unique("main-page");
+                    if pages::searching_list(self, &ctx) {
+                        self.page_insets = [0.0, 0.0];
+                        pages::search_list(self, ui, now);
+                        return egui::Rect::NOTHING;
+                    }
                     if !under_top && !under_bar {
                         self.page_insets = [0.0, 0.0];
                         let back = shell::top_bar(self, ui);

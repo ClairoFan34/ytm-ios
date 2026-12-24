@@ -175,9 +175,32 @@ impl ListFind {
         rows
     }
 
+    /// The box's id, the same wherever it's drawn, so it keeps the keyboard when a phone
+    /// moves it to the top of the screen.
+    fn field_id() -> egui::Id {
+        egui::Id::unique("list-find-field")
+    }
+
+    /// `page`'s box has the keyboard, or something's in it: a phone then shows the box at
+    /// the top of the screen, with just the songs under it.
+    pub fn open(&self, ctx: &egui::Context, page: &Page) -> bool {
+        self.page.as_ref() == Some(page) && (!self.query.is_empty() || ctx.memory(|m| m.has_focus(Self::field_id())))
+    }
+
+    /// Empties the box and puts the keyboard away.
+    pub fn close(&mut self, ctx: &egui::Context) {
+        self.query.clear();
+        ctx.memory_mut(|m| m.surrender_focus(Self::field_id()));
+    }
+
     /// The box, for a list of `tracks`, with how many match inside it: true when what's
     /// looked for changed.
     pub fn show(&mut self, ui: &mut Ui, page: &Page, tracks: &[Track]) -> bool {
+        self.show_wide(ui, page, tracks, BOX_W)
+    }
+
+    /// [`Self::show`], in a box as wide as there's room for, up to `max_w`.
+    pub fn show_wide(&mut self, ui: &mut Ui, page: &Page, tracks: &[Track], max_w: f32) -> bool {
         let total = tracks.iter().filter(|t| !(self.hide_explicit && t.explicit)).count();
         if self.page.as_ref() != Some(page) {
             self.page = Some(page.clone());
@@ -186,7 +209,7 @@ impl ListFind {
         if total < MIN_SONGS && self.query.is_empty() {
             return false;
         }
-        let w = ui.available_width().min(BOX_W);
+        let w = ui.available_width().min(max_w);
         let (rect, field) = ui.allocate_exact_size(vec2(w, BOX_H), Sense::click());
         let field = field.on_hover_cursor(egui::CursorIcon::Text);
         ui.painter().rect_filled(rect, BOX_H / 2.0, theme::glass(0.09));
@@ -203,6 +226,7 @@ impl ListFind {
         // In a child, so what comes after the box (the Sort button) isn't drawn over it.
         let edit = ui.new_child(egui::UiBuilder::new().id_salt("find-field").max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center))).add(
             egui::TextEdit::singleline(&mut self.query)
+                .id(Self::field_id())
                 .hint_text(egui::RichText::new(crate::tr!("ui-find-list")).color(theme::text_faint()))
                 .font(theme::regular(14.0))
                 .frame(egui::Frame::NONE)

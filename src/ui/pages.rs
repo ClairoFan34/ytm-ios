@@ -105,6 +105,82 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     }
 }
 
+/// A phone, while a list is being searched: see [`search_list`].
+pub fn searching_list(app: &App, ctx: &egui::Context) -> bool {
+    super::phone::on() && app.find.open(ctx, &app.page) && selectable(app, &app.page).is_some()
+}
+
+/// A phone's search of a song list, in place of the page: the box at the top of the screen
+/// and the matching songs from there down to the keyboard.
+pub fn search_list(app: &mut App, ui: &mut Ui, now: f64) {
+    let page = app.page.clone();
+    let rows = Rows::new(app, now);
+    // A list that came in all the way while being searched takes its sort.
+    let opened = match &page {
+        Page::Album(id) | Page::Playlist(id) => app.opened(id),
+        Page::Library(LibTab::Songs) => app.opened(super::LIKED_MUSIC),
+        Page::Library(LibTab::Saved) => app.opened(super::LIBRARY_SONGS),
+        _ => None,
+    };
+    if let Some(complete) = opened.map(|o| o.complete) {
+        app.find.hold(&page, !complete);
+    }
+    // Not `selectable`: the box and the selection are borrowed beside the songs.
+    let album = match &page {
+        Page::Album(id) | Page::Playlist(id) => app.lists.get(id).map(|o| &o.c).filter(|c| c.is_album),
+        _ => None,
+    };
+    let (tracks, own): (&[Track], bool) = match &page {
+        Page::Album(id) | Page::Playlist(id) => match app.lists.get(id) {
+            Some(o) => (&o.c.tracks, app.logged_in && o.c.owned && !o.c.is_album),
+            None => return,
+        },
+        Page::Library(LibTab::Songs) => (app.lists.get(super::LIKED_MUSIC).map_or(&[], |o| &o.c.tracks), false),
+        Page::Library(LibTab::Saved) => (app.lists.get(super::LIBRARY_SONGS).map_or(&[], |o| &o.c.tracks), false),
+        Page::Library(LibTab::History) => (app.history.as_deref().unwrap_or_default(), false),
+        Page::Library(LibTab::Uploads) => (app.uploads.as_deref().unwrap_or_default(), false),
+        Page::Library(LibTab::Downloads) => (app.downloads.as_deref().map_or(&[], |d| d), false),
+        _ => return,
+    };
+    let before = app.find.rows(&page, tracks);
+    let mut cancel = false;
+    ui.allocate_ui_with_layout(vec2(ui.available_width() - 16.0, 38.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        cancel = pill(ui, crate::tr!("ui-cancel"), None, false).clicked();
+        ui.add_space(4.0);
+        if app.find.show_wide(ui, &page, tracks, f32::INFINITY) && app.selection.page.as_ref() == Some(&page) {
+            app.selection.rows.clear();
+            app.selection.anchor = None;
+        }
+    });
+    if cancel {
+        app.find.close(ui.ctx());
+        ui.ctx().request_repaint();
+        return;
+    }
+    ui.add_space(10.0);
+    // The keyboard is over the player bar and the foot of the page: the list ends above it.
+    #[cfg(target_os = "ios")]
+    let keyboard = crate::ios::keyboard_height() / ui.ctx().zoom_factor();
+    #[cfg(not(target_os = "ios"))]
+    let keyboard = 0.0;
+    let mut room = ui.available_rect_before_wrap();
+    room.max.y = room.max.y.min(ui.ctx().viewport_rect().bottom() - keyboard);
+    let mut area = egui::ScrollArea::vertical().id_salt(("find-results", &page)).auto_shrink(false);
+    // Another search starts from its first match.
+    if before != app.find.rows(&page, tracks) {
+        area = area.vertical_scroll_offset(0.0);
+    }
+    let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(room));
+    list_ui.set_clip_rect(room.intersect(ui.clip_rect()));
+    let number = |i: usize, t: &Track| album.map(|_| t.track_nr.map_or(i + 1, |n| n as usize));
+    let out = area.show(&mut list_ui, |ui| {
+        ui.set_max_width((ui.available_width() - 20.0).max(0.0));
+        list(ui, &rows, &app.liked, tracks, album.is_none(), number, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &page, own, album }, &mut app.actions);
+        ui.add_space(16.0);
+    });
+    selection_bar(app, ui.ctx(), &page, out.inner_rect);
+}
+
 /// What every song row needs from the app, gathered once per frame.
 pub(super) struct Rows {
     current: widgets::PlayingSong,

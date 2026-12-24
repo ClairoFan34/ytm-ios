@@ -10,6 +10,7 @@ unsafe extern "C" {
     fn aeri_open_url(url: *const c_char);
     fn aeri_haptic(firm: bool);
     fn aeri_watch_return();
+    fn aeri_keyboard_height() -> f64;
     fn aeri_pick_route(x: f64, y: f64, w: f64, h: f64);
 }
 
@@ -65,6 +66,13 @@ pub fn keep_screen_on(on: bool) {
 pub fn watch_return() {
     // SAFETY: no arguments; it only adds an observer.
     unsafe { aeri_watch_return() }
+}
+
+/// How much of the bottom of the screen the keyboard covers, in UIKit's points; 0 with it
+/// away. Kept up to date from [`watch_return`] on.
+pub fn keyboard_height() -> f32 {
+    // SAFETY: no arguments; written and read on the main thread, which egui draws on.
+    unsafe { aeri_keyboard_height() as f32 }
 }
 
 /// A small tap under the finger.
