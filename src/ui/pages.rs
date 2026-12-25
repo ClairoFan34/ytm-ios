@@ -2130,7 +2130,9 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     // Only with all of it here and no load that would bring the old order back.
     // And in the custom order, not one of YouTube Music's sorts.
     let suggest = own && o.complete && !matches!(id, "LM" | "SE");
-    let movable = own && o.complete && !app.lists.loading(id) && !matches!(id, "LM" | "SE") && c.sorts.iter().all(|s| !s.on || s.manual);
+    // A phone keeps its handles while it loads again, after a refused move say: they'd
+    // blink out otherwise. A move made then is turned down with a message.
+    let movable = own && o.complete && (super::phone::on() || !app.lists.loading(id)) && !matches!(id, "LM" | "SE") && c.sorts.iter().all(|s| !s.on || s.manual);
     list(ui, &rows, &app.liked, tracks, !is_album, number, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable, page: &app.page, own, album: is_album.then_some(c), back: app.lists.moved_back(id) }, acts);
     if more {
         widgets::skeleton_rows(ui, now, 3);
