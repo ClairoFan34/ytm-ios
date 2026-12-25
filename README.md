@@ -19,15 +19,17 @@ An unofficial YouTube Music app for iPhone, built from [Aeri](https://github.com
 
 ## What it does
 
-- A phone layout for Home, Explore, search, albums, artists and your library
-- Synced lyrics, full screen
-- A queue with swipes to play next or remove a song
+- A phone layout for Home, Explore, search, albums, artists and your library, upright or sideways
+- Now playing with like, comments and Save under the song, and Up next, Lyrics and Related along the bottom. Swipe sideways between the lyrics, the cover and the queue
+- Synced lyrics, full screen, and a few lines shared as a picture
+- A queue you can drag to reorder, with swipes to play next or remove a song. Your own playlists can be reordered the same way
 - Car mode, with very large buttons for a mounted phone
 - The usual iOS music controls in Control Center and on the Lock Screen (both downloads)
+- Siri and Shortcuts: play a playlist by name (in order or shuffled) or your liked songs, pause, resume and skip (both downloads)
 - Home Screen and Lock Screen widgets, and an extra play button for Control Center or the Action button (full download only)
-- A Shortcuts action to resume music
+- On mobile data, a song loads about two minutes ahead instead of all at once
 - Downloads and an offline mode, with a page that shows and frees the space used
-- Playlist folders, new releases from artists you follow, and a choice of app icons
+- Playlist folders, pins for Listen again, new releases from artists you follow, and a choice of app icons
 
 <table>
   <tr>
@@ -41,6 +43,11 @@ An unofficial YouTube Music app for iPhone, built from [Aeri](https://github.com
     <td><img src="docs/ios/album.jpg" width="100%" alt="The album U by underscores"></td>
   </tr>
 </table>
+
+<p align="center">
+  <strong>Now playing, held sideways</strong><br>
+  <img src="docs/ios/sideways.jpg" width="95%" alt="Now playing on its side: Juna by Clairo">
+</p>
 
 <p align="center">
   <strong>Car mode, held sideways</strong><br>
@@ -74,7 +81,11 @@ With a free Apple ID, a sideloaded app stops opening after 7 days until it is re
 
 ## Status and limits
 
-This is an early release, **mostly tested in the iOS Simulator only**. Much of it has not been checked on a real iPhone, including downloads surviving an update, offline mode on signal loss, widget buttons, automatic Shortcuts triggers and AirPlay. Features that need a signed-in account have had limited testing.
+This is an early release, **mostly tested in the iOS Simulator only**. Much of it has not been checked on a real iPhone, including downloads surviving an update, offline mode on signal loss, widget buttons, automatic Shortcuts triggers, asking Siri by voice and AirPlay. Features that need a signed-in account, including your playlists and liked songs, have had limited testing.
+
+Siri and Shortcuts list your playlists only after the app has been opened once following an install or update.
+
+**Known issue:** tapping the cover to close the ⋮ menu in Now playing can also pause the song.
 
 **CarPlay:** the app has its own CarPlay screens, but they most likely won't appear on a normally sideloaded copy, because Apple has to grant permission for CarPlay audio apps.
 
