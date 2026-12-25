@@ -75,7 +75,9 @@ impl HttpImages {
     pub fn new(backend: Backend) -> Self {
         let dir = backend.data_dir().join("thumbs");
         let _ = std::fs::create_dir_all(&dir);
-        trim(&dir);
+        // Off the main thread: it looks at every file, and the window waits for this.
+        let trimmed = dir.clone();
+        let _ = std::thread::Builder::new().name("trim-thumbs".into()).spawn(move || trim(&trimmed));
         Self { backend, cache: Default::default(), dir, turns: Arc::new(tokio::sync::Semaphore::new(MAX_DOWNLOADS)) }
     }
 }
