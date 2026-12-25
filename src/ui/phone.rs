@@ -131,7 +131,49 @@ pub(super) fn dialog_fits<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
             painter.rect_filled(strip, 0.0, theme::shade(0.55));
         }
     }
-    fits(ui, add)
+    if !on() {
+        return add(ui);
+    }
+    let covered = keyboard_covers(ui.ctx());
+    let tall = ui.ctx().content_rect().height() - covered - 40.0;
+    if sideways() {
+        ui.spacing_mut().scroll.dormant_handle_opacity = 0.5;
+    }
+    let id = egui::Id::unique("dialog-keyboard");
+    let moved = ui.ctx().data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0) != covered;
+    ui.ctx().data_mut(|d| d.insert_temp(id, covered));
+    // At least as tall as that too: the modal's last size caps the room otherwise, and a
+    // dialog that was ever short (or small as it opened) stays cut off above its buttons.
+    egui::ScrollArea::vertical().id_salt("fits-screen").max_height(tall).min_scrolled_height(tall).show(ui, |ui| {
+        let out = add(ui);
+        // The field being typed in stays in view as the keyboard comes up.
+        if moved && let Some(field) = ui.memory(|m| m.focused()).and_then(|f| ui.ctx().read_response(f)) {
+            ui.scroll_to_rect(field.rect.expand(12.0), None);
+        }
+        out
+    }).inner
+}
+
+/// A dialog's window: in the middle of what the on-screen keyboard leaves of the screen.
+pub(super) fn modal(ctx: &egui::Context, id: egui::Id) -> egui::Modal {
+    let modal = egui::Modal::new(id);
+    let covered = keyboard_covers(ctx);
+    if covered == 0.0 {
+        return modal;
+    }
+    modal.area(egui::Modal::default_area(id).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -covered / 2.0)))
+}
+
+/// How much of `content_rect`'s bottom the on-screen keyboard is over, in egui's points.
+/// The window keeps its size under it, so nothing else makes room.
+fn keyboard_covers(ctx: &egui::Context) -> f32 {
+    #[cfg(target_os = "ios")]
+    if on() {
+        let keyboard = crate::ios::keyboard_height() / ctx.zoom_factor();
+        return (keyboard - (ctx.viewport_rect().bottom() - ctx.content_rect().bottom())).max(0.0);
+    }
+    let _ = ctx;
+    0.0
 }
 
 pub(super) fn bar(app: &mut App, ui: &mut Ui, now: f64) {

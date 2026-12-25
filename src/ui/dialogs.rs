@@ -394,7 +394,7 @@ impl App {
         ));
         // The same modal card as "Delete playlist?" and the update dialog.
         widgets::modal_extras(ctx, modal_id);
-        let modal = egui::Modal::new(modal_id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| super::phone::dialog_fits(ui, |ui| {
+        let modal = super::phone::modal(ctx, modal_id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| super::phone::dialog_fits(ui, |ui| {
             ui.set_width(440.0_f32.min(ctx.content_rect().width() - 48.0));
             egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
@@ -745,7 +745,7 @@ impl App {
     fn backup_stream_dialog(&mut self, ctx: &egui::Context) {
         let id = egui::Id::unique("backup-stream-dialog");
         widgets::modal_extras(ctx, id);
-        let modal = egui::Modal::new(id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| super::phone::dialog_fits(ui, |ui| {
+        let modal = super::phone::modal(ctx, id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| super::phone::dialog_fits(ui, |ui| {
             ui.set_width(400.0_f32.min(ctx.content_rect().width() - 48.0));
             egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
                 ui.label(egui::RichText::new(tr!("settings-backup-stream-prompt-title")).font(theme::bold(22.0)).color(theme::text()));
@@ -895,13 +895,21 @@ fn cover_picker(ui: &mut Ui, thumbs: &[crate::model::Thumb], change: Option<&New
         None => widgets::paint_cover(ui, art, thumbs, 8.0, 1.0),
     }
     let buttons = egui::Rect::from_min_max(pos2(art.right() + 18.0, row.top()), row.max);
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(buttons).layout(egui::Layout::left_to_right(egui::Align::Center)));
-    child.spacing_mut().item_spacing.x = 8.0;
+    let (change_label, remove_label) = (crate::tr!("dialog-change-picture"), crate::tr!("dialog-remove-picture"));
+    let removable = !matches!(change, Some(NewCover::Removed));
+    let both = widgets::pill_width(ui, change_label, Some(theme::icon::UPLOAD)) + if removable { 8.0 + widgets::pill_width(ui, remove_label, None) } else { 0.0 };
+    // A phone has no room for the two side by side, so one goes over the other there.
+    let stack = super::phone::on() && both > buttons.width();
+    let layout = if stack { egui::Layout::top_down(egui::Align::Min) } else { egui::Layout::left_to_right(egui::Align::Center) };
+    // Centred against the picture: two 38-point buttons and the gap are 84 of its 88.
+    let buttons = if stack && removable { buttons.shrink2(vec2(0.0, 2.0)) } else if stack { buttons.shrink2(vec2(0.0, 25.0)) } else { buttons };
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(buttons).layout(layout));
+    child.spacing_mut().item_spacing = vec2(8.0, 8.0);
     let mut pick = None;
-    if widgets::pill(&mut child, crate::tr!("dialog-change-picture"), Some(theme::icon::UPLOAD), false).clicked() {
+    if widgets::pill(&mut child, change_label, Some(theme::icon::UPLOAD), false).clicked() {
         pick = Some(CoverPick::Change);
     }
-    if !matches!(change, Some(NewCover::Removed)) && widgets::pill(&mut child, crate::tr!("dialog-remove-picture"), None, false).clicked() {
+    if removable && widgets::pill(&mut child, remove_label, None, false).clicked() {
         pick = Some(CoverPick::Remove);
     }
     pick
@@ -1007,8 +1015,17 @@ pub(super) fn dialog_buttons_or(ui: &mut Ui, primary: &str, middle: Option<&str>
     let (mut ok, mut middle_clicked, mut cancel) = (false, false, false);
     // Just the buttons' height: in a window with room below, a layout given all of it
     // would center the row in that room.
-    ui.allocate_ui_with_layout(vec2(ui.available_width(), 38.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
+    // Three of them are wider than a phone: there they go one under another.
+    let width = ui.painter().layout_no_wrap(primary.to_owned(), theme::semibold(14.0), Color32::PLACEHOLDER).size().x + 40.0
+        + middle.iter().chain([&other]).map(|l| 10.0 + widgets::pill_width(ui, l, None)).sum::<f32>();
+    let stack = super::phone::on() && width > ui.available_width();
+    let (layout, height) = if stack {
+        (egui::Layout::top_down(egui::Align::Max), if middle.is_some() { 3.0 * 38.0 + 20.0 } else { 2.0 * 38.0 + 10.0 })
+    } else {
+        (egui::Layout::right_to_left(egui::Align::Center), 38.0)
+    };
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), height), layout, |ui| {
+        ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
         let fg = theme::on_fill(accent);
         let g = ui.painter().layout_no_wrap(primary.to_owned(), theme::semibold(14.0), fg);
         let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 40.0, 38.0), if enabled { Sense::click() } else { Sense::hover() });
@@ -1342,7 +1359,7 @@ fn download_confirmation(ctx: &egui::Context, prompt: &DownloadConfirmation, acc
     };
     let id = egui::Id::unique("confirm-download");
     widgets::modal_extras(ctx, id);
-    let modal = egui::Modal::new(id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| super::phone::dialog_fits(ui, |ui| {
+    let modal = super::phone::modal(ctx, id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| super::phone::dialog_fits(ui, |ui| {
         ui.set_width(440.0_f32.min(ctx.content_rect().width() - 48.0));
         egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
@@ -1369,7 +1386,7 @@ fn download_confirmation(ctx: &egui::Context, prompt: &DownloadConfirmation, acc
 fn question(ctx: &egui::Context, heading: &str, body: &str, label: &str, accent: Color32) -> Option<bool> {
     let id = egui::Id::unique("confirm-question");
     widgets::modal_extras(ctx, id);
-    let modal = egui::Modal::new(id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| super::phone::dialog_fits(ui, |ui| {
+    let modal = super::phone::modal(ctx, id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| super::phone::dialog_fits(ui, |ui| {
         ui.set_width(440.0_f32.min(ctx.content_rect().width() - 48.0));
         egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
@@ -1396,7 +1413,7 @@ fn question(ctx: &egui::Context, heading: &str, body: &str, label: &str, accent:
 fn confirm(ctx: &egui::Context, heading: &str, body: &str, label: &str, name: &str) -> Option<bool> {
     let mut answer = None;
     widgets::modal_extras(ctx, egui::Id::unique("confirm-delete"));
-    let modal = egui::Modal::new(egui::Id::unique("confirm-delete")).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| super::phone::dialog_fits(ui, |ui| {
+    let modal = super::phone::modal(ctx, egui::Id::unique("confirm-delete")).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| super::phone::dialog_fits(ui, |ui| {
         ui.set_width(400.0_f32.min(ctx.content_rect().width() - 48.0));
         egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
