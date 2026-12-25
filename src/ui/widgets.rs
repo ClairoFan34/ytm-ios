@@ -628,6 +628,17 @@ pub fn squircle(rect: Rect, r: f32) -> Vec<Pos2> {
     pts
 }
 
+/// On a phone, `resp`'s button answers a tap anywhere in a finger's room about it (44
+/// points each way); it looks the same.
+pub(super) fn finger(ui: &Ui, resp: Response) -> Response {
+    if !super::phone::on() || !resp.enabled() {
+        return resp;
+    }
+    let hit = Rect::from_center_size(resp.rect.center(), resp.rect.size().max(Vec2::splat(44.0)));
+    let wide = ui.interact(hit, resp.id.with("finger"), Sense::click());
+    resp | wide
+}
+
 /// Circular icon button with an animated hover halo.
 pub fn icon_button(ui: &mut Ui, glyph: char, size: f32, name: &str, active: bool) -> Response {
     icon_button_turning(ui, glyph, size, name, active, None)
@@ -637,7 +648,7 @@ pub fn icon_button(ui: &mut Ui, glyph: char, size: f32, name: &str, active: bool
 pub fn icon_button_turning(ui: &mut Ui, glyph: char, size: f32, name: &str, active: bool, hover: Option<[f32; 2]>) -> Response {
     let d = size + 16.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(d), Sense::click());
-    let resp = named(resp, name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let resp = named(finger(ui, resp), name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     let c = &crate::preset::active().app.controls;
     let turned = hover.map_or(0.0, |_| theme::anim_bool(ui.ctx(), resp.id.with("turn"), resp.hovered(), 0.3));
@@ -2812,7 +2823,10 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
             SongRating::Indifferent => crate::tr!("ui-like-song"),
         };
         let slot = Rect::from_center_size(pos2(text_right + rating_w / 2.0, cy), Vec2::splat(26.0));
-        let button = named(ui.interact(slot, base.id.with(("rating", label)), Sense::click()), label)
+        // A finger's room on a phone, for a heart that's there to see: an empty one shows only
+        // under a finger, and more room for it would like songs by accident.
+        let hit = if super::phone::on() && rating != SongRating::Indifferent { slot.expand(9.0) } else { slot };
+        let button = named(ui.interact(hit, base.id.with(("rating", label)), Sense::click()), label)
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         let gesture = super::ratings::like_gesture(ui, &button, super::ratings::rating_id(t), rating == SongRating::Like, None);
         let highlighted = button.hovered() || button.has_focus();
@@ -2871,7 +2885,8 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
             }
         }
     }
-    let more_rect = Rect::from_center_size(pos2(rect.right() - 20.0, cy), Vec2::splat(30.0));
+    let more_side = if super::phone::on() { 44.0 } else { 30.0 };
+    let more_rect = Rect::from_center_size(pos2(rect.right() - 20.0, cy), Vec2::splat(more_side));
     // Hidden at rest in some themes, not gone: it's there on hover, and right click opens the same menu.
     let more_id = base.id.with("more");
     let open_id = more_id.with("open");

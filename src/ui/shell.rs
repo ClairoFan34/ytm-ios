@@ -3186,6 +3186,23 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
 /// "Play similar songs automatically". A long translation wraps: one wider than Up next
 /// would widen it past the window, and the page would take that overflow, over the drawer.
 fn autoplay_toggle(ui: &mut Ui, on: &mut bool, pad: f32, text: &str) {
+    // A phone has the switch of its other on/off choices, at the end of the line.
+    if super::phone::on() {
+        let row = vec2(ui.available_width(), 44.0);
+        ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(pad.max(8.0));
+            let (at, _) = ui.allocate_exact_size(vec2(44.0, 26.0), Sense::hover());
+            let resp = super::pages::toggle(&mut ui.new_child(egui::UiBuilder::new().max_rect(at)), on, text);
+            if widgets::finger(ui, resp.clone()).clicked() && !resp.clicked() {
+                *on = !*on;
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add_space(pad);
+                ui.add(egui::Label::new(widgets::ui_text(text, theme::regular(14.0), theme::text())).wrap());
+            });
+        });
+        return;
+    }
     ui.horizontal(|ui| {
         ui.add_space(pad);
         widgets::check(ui, on, text);
