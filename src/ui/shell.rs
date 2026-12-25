@@ -1741,6 +1741,7 @@ fn hit_row(ui: &mut Ui, item_radius: f32, c: &Card, line: &str, lit: bool) -> eg
     let art = Rect::from_center_size(pos2(r.left() + 30.0, r.center().y), Vec2::splat(40.0));
     let radius = if c.round { 20.0 } else { theme::thumb_radius().min(6.0) };
     paint_cover(ui, art, &c.thumbs, radius, 1.0);
+    widgets::listen_again_pin(ui, art, c.round, crate::ytm::speed_dial(&c.target), widgets::active_state(ui, &c.target).is_some());
     let x = art.right() + 12.0;
     let width = r.right() - x - 12.0;
     let explicit = matches!(&c.target, Target::Song(t) if t.explicit);

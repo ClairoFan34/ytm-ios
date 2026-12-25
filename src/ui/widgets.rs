@@ -1331,6 +1331,7 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
         ui.painter().rect_filled(img, radius, theme::shade(0.45));
         equalizer(ui, Rect::from_center_size(img.center(), Vec2::splat((img.width() * 0.3).min(56.0))), ui.input(|i| i.time), true, Color32::WHITE);
     }
+    listen_again_pin(ui, img, c.round, crate::ytm::speed_dial(&c.target), active.is_some());
     let h = if active.is_some() { 1.0 } else { h };
     let mut play_hit = false;
     if h > 0.01 {
@@ -1398,6 +1399,31 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     } else if resp.clicked() && !more.clicked() {
         acts.push(Action::Open(c.target.clone()));
     }
+}
+
+/// Where a pinned item's Listen again pin sits: the cover's bottom right corner, or on a
+/// round cover the same way along its diagonal, so the pin stays on the picture.
+fn pin_spot(img: Rect, round: bool, radius: f32) -> Pos2 {
+    if round {
+        img.center() + Vec2::splat((img.width().min(img.height()) / 2.0 - radius) * std::f32::consts::FRAC_1_SQRT_2)
+    } else {
+        img.right_bottom() - Vec2::splat(radius + 4.0_f32.min(radius / 2.0))
+    }
+}
+
+/// The pin on the cover of an item pinned to Listen again (iPhone only). Left off while
+/// the item is the one playing, whose own mark on the cover takes its place. White on a
+/// dark disc with a light rim, to read on a light cover and a dark one.
+pub fn listen_again_pin(ui: &Ui, img: Rect, round: bool, pinned: Option<bool>, current: bool) {
+    if current || pinned != Some(true) || !super::phone::on() {
+        return;
+    }
+    // Smaller on a list row's little cover than on a card.
+    let radius = if img.width() < 80.0 { 8.0 } else { 12.0 };
+    let at = pin_spot(img, round, radius);
+    ui.painter().circle_filled(at, radius, Color32::from_black_alpha(180));
+    ui.painter().circle_stroke(at, radius, egui::Stroke::new(1.0, Color32::from_white_alpha(110)));
+    icon_at(ui, at, icon::PIN, radius * 1.15, Color32::WHITE);
 }
 
 /// Whether the playlist `target` is kept downloaded (its menu's Keep downloaded).
@@ -2558,6 +2584,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
             ui.painter().rect_filled(img, tr, theme::shade(rl.image_dim * h));
             play_triangle(ui, img.center(), 7.0, theme::with_alpha(Color32::WHITE, h));
         }
+        listen_again_pin(ui, img, false, crate::ytm::speed_dial_song(&t.id), o.current || previewing);
         x += rl.thumb_px + 14.0;
         img
     };
