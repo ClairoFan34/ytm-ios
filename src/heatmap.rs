@@ -52,9 +52,20 @@ impl Heatmap {
     }
 }
 
-/// `video_id`'s replay graph, `None` when YouTube has none for it. Asked signed out, as
-/// a visitor to youtube.com, so looking it up leaves no trace on the account.
-pub async fn fetch(http: &reqwest::Client, video_id: &str) -> anyhow::Result<Option<Heatmap>> {
+/// How many people liked a video and how many comments it has, as youtube.com words them
+/// ("9.3K"). `None`: it doesn't say.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Counts {
+    pub likes: Option<String>,
+    /// With one's own like among them.
+    pub likes_liked: Option<String>,
+    pub comments: Option<String>,
+}
+
+/// `video_id`'s replay graph, `None` when YouTube has none for it, and the counts that come
+/// in the same answer. Asked signed out, as a visitor to youtube.com, so looking it up
+/// leaves no trace on the account.
+pub async fn fetch(http: &reqwest::Client, video_id: &str) -> anyhow::Result<(Option<Heatmap>, Counts)> {
     let en = crate::locale::ENGLISH;
     let body = json!({
         "context": {"client": {"clientName": "WEB", "clientVersion": VERSION, "hl": en.hl, "gl": en.gl}},
@@ -74,7 +85,30 @@ pub async fn fetch(http: &reqwest::Client, video_id: &str) -> anyhow::Result<Opt
         .error_for_status()?
         .json()
         .await?;
-    Ok(parse(&v))
+    Ok((parse(&v), counts(&v)))
+}
+
+/// The numbers on the like button and over the comments in a `next` response.
+fn counts(v: &Value) -> Counts {
+    // A button with its count hidden, or with none yet, says "Like" there.
+    let number = |v: &Value| v.as_str().filter(|s| s.contains(|c: char| c.is_ascii_digit())).map(str::to_owned);
+    let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    let like = list(&v["contents"]["twoColumnWatchNextResults"]["results"]["results"]["contents"])
+        .iter()
+        .flat_map(|c| list(&c["videoPrimaryInfoRenderer"]["videoActions"]["menuRenderer"]["topLevelButtons"]))
+        .map(|b| b["segmentedLikeDislikeButtonViewModel"]["likeButtonViewModel"]["likeButtonViewModel"]["toggleButtonViewModel"]["toggleButtonViewModel"].clone())
+        .find(|b| !b.is_null())
+        .unwrap_or_default();
+    let comments = list(&v["engagementPanels"])
+        .iter()
+        .map(|p| &p["engagementPanelSectionListRenderer"])
+        .find(|p| p["panelIdentifier"].as_str().is_some_and(|id| id.contains("comment")))
+        .and_then(|p| number(&p["header"]["engagementPanelTitleHeaderRenderer"]["contextualInfo"]["runs"][0]["text"]));
+    Counts {
+        likes: number(&like["defaultButtonViewModel"]["buttonViewModel"]["title"]),
+        likes_liked: number(&like["toggledButtonViewModel"]["buttonViewModel"]["title"]),
+        comments,
+    }
 }
 
 /// The graph in a `next` response: `macroMarkersListEntity` among its entity updates.
@@ -169,6 +203,30 @@ mod tests {
             {"payload": {"somethingElse": {}}},
             {"payload": {"macroMarkersListEntity": {"markersList": {"markerType": "MARKER_TYPE_HEATMAP", "markers": markers}}}},
         ]}}})
+    }
+
+    #[test]
+    fn the_counts_are_read_and_a_like_button_without_one_has_none() {
+        let page = |title: &str, liked: &str, comments: Value| {
+            let button = |t: &str| json!({"buttonViewModel": {"title": t}});
+            let toggle = json!({"defaultButtonViewModel": button(title), "toggledButtonViewModel": button(liked)});
+            json!({
+                "contents": {"twoColumnWatchNextResults": {"results": {"results": {"contents": [
+                    {"itemSectionRenderer": {}},
+                    {"videoPrimaryInfoRenderer": {"videoActions": {"menuRenderer": {"topLevelButtons": [
+                        {"segmentedLikeDislikeButtonViewModel": {"likeButtonViewModel": {"likeButtonViewModel": {"toggleButtonViewModel": {"toggleButtonViewModel": toggle}}}}},
+                    ]}}}},
+                ]}}}},
+                "engagementPanels": [
+                    {"engagementPanelSectionListRenderer": {"panelIdentifier": "engagement-panel-ads"}},
+                    {"engagementPanelSectionListRenderer": {"panelIdentifier": "engagement-panel-comments-section", "header": {"engagementPanelTitleHeaderRenderer": {"contextualInfo": comments}}}},
+                ],
+            })
+        };
+        let known = counts(&page("22", "23", json!({"runs": [{"text": "8.1K"}]})));
+        assert_eq!(known, Counts { likes: Some("22".into()), likes_liked: Some("23".into()), comments: Some("8.1K".into()) });
+        assert_eq!(counts(&page("Like", "Unlike", Value::Null)), Counts::default());
+        assert_eq!(counts(&json!({})), Counts::default());
     }
 
     #[test]

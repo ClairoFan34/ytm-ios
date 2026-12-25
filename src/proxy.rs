@@ -194,6 +194,82 @@ pub fn http() -> reqwest::Client {
     shared(|s| s.client.clone())
 }
 
+/// Counts the times the connections of `http` were let go for new ones (`moved`, `renew`).
+static EPOCH: std::sync::LazyLock<tokio::sync::watch::Sender<u64>> = std::sync::LazyLock::new(|| tokio::sync::watch::Sender::new(0));
+
+/// Which connections `http` has now: it changes with each `moved` and `renew`.
+pub fn epoch() -> u64 {
+    *EPOCH.borrow()
+}
+
+/// Hears of each change of `epoch`.
+pub fn moves() -> tokio::sync::watch::Receiver<u64> {
+    EPOCH.subscribe()
+}
+
+/// The device is on another network (Wi-Fi to mobile data, say). Connections made on the last
+/// one go quiet rather than close, and requests would go on being sent down them.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub fn moved() {
+    log::info!("on another network: new connections from here on");
+    replace(|s| Shared::new(s.circuit), None);
+}
+
+/// Whether the device is on mobile data. Only iOS says so (`set_mobile_data`).
+static MOBILE_DATA: std::sync::LazyLock<tokio::sync::watch::Sender<bool>> = std::sync::LazyLock::new(|| tokio::sync::watch::Sender::new(false));
+
+/// Hears whether the device is on mobile data, and of each change.
+pub fn mobile_data() -> tokio::sync::watch::Receiver<bool> {
+    MOBILE_DATA.subscribe()
+}
+
+/// What the device is on now, as the system says. (Without a signal, it's on what it was on.)
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub fn set_mobile_data(on: bool) {
+    if std::env::var_os("YTM_MOBILE_DATA").is_none() {
+        put_mobile_data(on);
+    }
+}
+
+fn put_mobile_data(on: bool) {
+    if MOBILE_DATA.send_if_modified(|was| std::mem::replace(was, on) != on) {
+        log::info!("{} mobile data", if on { "on" } else { "off" });
+    }
+}
+
+/// Dev hook: YTM_MOBILE_DATA=<secs>[,<secs>…] is on mobile data from the start, and goes to
+/// Wi-Fi and back at each of those times.
+pub fn init_dev_hooks() {
+    let Ok(v) = std::env::var("YTM_MOBILE_DATA") else { return };
+    put_mobile_data(true);
+    let times: Vec<u64> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+    std::thread::spawn(move || {
+        let began = std::time::Instant::now();
+        for (i, secs) in times.into_iter().enumerate() {
+            std::thread::sleep(std::time::Duration::from_secs(secs).saturating_sub(began.elapsed()));
+            put_mobile_data(i % 2 == 1);
+            moved();
+        }
+    });
+}
+
+/// A connection of `epoch`'s went dead: new ones from here on, unless there are since. They go
+/// out as the last did, which the URLs in use are tied to.
+pub fn renew(epoch: u64) {
+    replace(|s| Shared { client: build_for(s.circuit, s.via.clone()), circuit: s.circuit, via: s.via.clone() }, Some(epoch));
+}
+
+fn replace(new: impl FnOnce(&Shared) -> Shared, only: Option<u64>) {
+    let mut http = HTTP.write().unwrap();
+    if only.is_some_and(|e| e != epoch()) {
+        return;
+    }
+    if let Some(s) = http.as_mut() {
+        *s = new(s);
+    }
+    EPOCH.send_modify(|e| *e += 1);
+}
+
 fn shared<T>(get: impl FnOnce(&Shared) -> T) -> T {
     if let Some(s) = HTTP.read().unwrap().as_ref() {
         return get(s);

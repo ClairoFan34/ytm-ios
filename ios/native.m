@@ -23,6 +23,29 @@ static UIViewController *topController(void) {
     return top;
 }
 
+// What the notch, the status bar and the home indicator take: top, left, bottom, right. Of the
+// app's own window: a sheet or the keyboard can be the key one.
+void aeri_safe_area(double *out) {
+    static __weak UIWindow *window;
+    if (!window)
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes)
+            if ([scene isKindOfClass:UIWindowScene.class] && [scene.session.role isEqualToString:UIWindowSceneSessionRoleApplication])
+                for (UIWindow *w in ((UIWindowScene *)scene).windows)
+                    if (!window || w.isKeyWindow) window = w;
+    UIEdgeInsets in = window ? window.safeAreaInsets : UIEdgeInsetsZero;
+    // A phone on its side: UIKit goes on giving this window the upright edges after a turn, and
+    // when it starts that way. The notch is at one side then; both are kept clear, as UIKit does
+    // it, so a turn the other way moves nothing. The status bar is away (winit's view controller).
+    CGSize size = window.bounds.size;
+    if (size.width > size.height && UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone) {
+        CGFloat side = MAX(in.left, in.right);
+        // Under 40 it's a status bar alone: a phone with a home button has nothing in the way.
+        if (side == 0 && in.top > 40) side = in.top;
+        in = UIEdgeInsetsMake(0, side, in.bottom > 0 ? 21 : 0, side);
+    }
+    out[0] = in.top, out[1] = in.left, out[2] = in.bottom, out[3] = in.right;
+}
+
 static NSString *str(const char *s) { return s ? [NSString stringWithUTF8String:s] : @""; }
 
 // ---- A web page in a sheet: the sign-ins and the lyrics check ----
@@ -268,8 +291,10 @@ void aeri_watch_return(void) {
 }
 
 // Says whether there's a connection, now and each time that changes (src/ui/offline_mode.rs).
-void aeri_watch_network(void) {
+// `moved`: the phone is on another network than it last was, or on one again after none.
+void aeri_watch_network(void (*now)(bool mobile, bool moved)) {
     static nw_path_monitor_t monitor;
+    static int last; // 0 before the first, then what it goes over; -1 with no connection.
     if (monitor) return;
     monitor = nw_path_monitor_create();
     nw_path_monitor_set_queue(monitor, dispatch_get_main_queue());
@@ -277,6 +302,14 @@ void aeri_watch_network(void) {
         // Satisfiable: a connection comes up as soon as one is wanted.
         nw_path_status_t status = nw_path_get_status(path);
         bool on = status == nw_path_status_satisfied || status == nw_path_status_satisfiable;
+        int over = !on ? -1
+            : nw_path_uses_interface_type(path, nw_interface_type_wifi) ? 1
+            : nw_path_uses_interface_type(path, nw_interface_type_cellular) ? 2
+            : nw_path_uses_interface_type(path, nw_interface_type_wired) ? 3
+            // A VPN, say: only its cost tells what it goes over.
+            : nw_path_is_expensive(path) ? 5 : 4;
+        if (on) now(over == 2 || over == 5, last && over != last);
+        last = over;
         aeri_car_event(on ? "{\"Network\":true}" : "{\"Network\":false}");
     });
     nw_path_monitor_start(monitor);
@@ -294,6 +327,10 @@ void aeri_set_app_icon(const char *name) {
             if (e) NSLog(@"app icon %@: %@", icon, e);
         }];
     });
+}
+
+bool aeri_reduce_motion(void) {
+    return UIAccessibilityIsReduceMotionEnabled();
 }
 
 void aeri_haptic(bool firm) {

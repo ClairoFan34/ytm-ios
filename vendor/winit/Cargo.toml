@@ -456,6 +456,7 @@ features = [
     "UIScreenMode",
     "UITapGestureRecognizer",
     "UITouch",
+    "UIInterface",
     "UITraitCollection",
     "UIView",
     "UIViewController",

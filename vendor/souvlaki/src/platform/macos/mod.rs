@@ -196,10 +196,24 @@ fn cached_artwork(url: &str) -> Option<id> {
 // thread, as the app's own changes are: one from here could undo a pause.
 #[cfg(target_os = "ios")]
 unsafe fn load_and_set_playback_artwork(url: String, for_counter: usize) {
-    let artwork = objc::rc::autoreleasepool(|| {
-        let (image, size) = load_image_from_url(&url);
-        if image == nil { 0 } else { mp_artwork(image, size) as usize }
-    });
+    let load = || {
+        objc::rc::autoreleasepool(|| {
+            let (image, size) = load_image_from_url(&url);
+            if image == nil { 0 } else { mp_artwork(image, size) as usize }
+        })
+    };
+    // ytm-rs: tried again after a bad moment of the line, while the song's still the one shown.
+    let mut artwork = load();
+    for wait in [3, 8, 20] {
+        if artwork != 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(wait));
+        if GLOBAL_METADATA_COUNTER.load(Ordering::SeqCst) != for_counter {
+            return;
+        }
+        artwork = load();
+    }
     if artwork == 0 {
         return;
     }

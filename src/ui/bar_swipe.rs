@@ -62,11 +62,12 @@ impl Swipe {
 
 /// Swipes over `area` this frame: one up opens Now playing, one down closes it. `key`
 /// keeps each area's finger apart. A drag something there took for itself isn't a swipe,
-/// except one taken by `under`, what only swallows input beneath (Now playing's sheet).
-pub(super) fn swipe(app: &mut App, ctx: &egui::Context, area: Rect, key: &str, under: Option<egui::Id>) {
+/// except one taken by `passes`, what does nothing with a finger going up or down (Now
+/// playing's sheet, which only swallows input beneath, and its row of buttons).
+pub(super) fn swipe(app: &mut App, ctx: &egui::Context, area: Rect, key: &str, passes: &[egui::Id]) {
     let id = egui::Id::unique(("swipe", key));
     let (events, now) = ctx.input(|i| (i.events.clone(), i.time));
-    let dragging = ctx.dragged_id().is_some_and(|d| Some(d) != under);
+    let dragging = ctx.dragged_id().is_some_and(|d| !passes.contains(&d));
     if !events.iter().any(|e| matches!(e, Event::Touch { .. })) && ctx.data(|d| d.get_temp::<Swipe>(id)).is_none_or(|s| s.start.is_none()) {
         // No finger on the area: nothing to do (and nothing for a mouse, ever).
         return;

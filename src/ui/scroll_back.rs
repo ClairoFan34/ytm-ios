@@ -40,6 +40,12 @@ impl ScrollBack {
         if std::mem::take(&mut self.ready) { self.left_at.take() } else { None }
     }
 
+    /// Where it is now is where it's to be: not back to where it was left.
+    pub(super) fn stay(&mut self) {
+        self.left_at = None;
+        self.ready = false;
+    }
+
     /// After it: `room` is how far it can scroll now.
     pub(super) fn after(&mut self, ctx: &Context, state: &State, room: f32, coming: Coming) {
         let Some(y) = self.left_at.filter(|_| coming != Coming::Nothing) else { return };

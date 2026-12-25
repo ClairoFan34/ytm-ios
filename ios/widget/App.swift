@@ -21,6 +21,7 @@ import WidgetKit
     private static var watching = false
 
     static var hasSong: Bool { state?.title.isEmpty == false }
+    static var canPlayLiked: Bool { state?.liked != nil }
     static var isPlaying: Bool { state?.playing == true }
 
     /// Does `event`, and returns once it shows: the widgets are drawn again right after.

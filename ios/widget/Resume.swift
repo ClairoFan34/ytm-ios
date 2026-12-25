@@ -60,6 +60,14 @@ extension Player {
     static func resume() async throws {
         await send("\"Play\"")
         if !hasSong { throw ResumeError.nothing }
-        if !isPlaying { throw ResumeError.failed }
+        if !(await plays(within: 5)) { throw ResumeError.failed }
+    }
+
+    /// Whether it plays, by `seconds` from now at the latest: the sound can come well after the
+    /// player said it's done, on a phone that just woke up.
+    static func plays(within seconds: TimeInterval) async -> Bool {
+        let limit = Date.now.addingTimeInterval(seconds)
+        while !isPlaying, Date.now < limit { try? await Task.sleep(for: .milliseconds(100)) }
+        return isPlaying
     }
 }

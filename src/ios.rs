@@ -9,11 +9,13 @@ unsafe extern "C" {
     fn aeri_keep_screen_on(on: bool);
     fn aeri_open_url(url: *const c_char);
     fn aeri_haptic(firm: bool);
+    fn aeri_reduce_motion() -> bool;
     fn aeri_app_icon() -> *mut c_char;
     fn aeri_set_app_icon(name: *const c_char);
     fn aeri_watch_return();
-    fn aeri_watch_network();
+    fn aeri_watch_network(on: extern "C" fn(bool, bool));
     fn aeri_keyboard_height() -> f64;
+    fn aeri_safe_area(out: *mut f64);
     fn aeri_pick_route(x: f64, y: f64, w: f64, h: f64);
 }
 
@@ -72,10 +74,18 @@ pub fn watch_return() {
 }
 
 /// Says whether there's a connection, and each time that changes (`Event::Network` in
-/// src/ui/car.rs).
+/// src/ui/car.rs). Going from one network to another, and whether it's mobile data, is told to
+/// the connections directly: music plays on with the app out of sight.
 pub fn watch_network() {
-    // SAFETY: no arguments; it only starts a monitor, once.
-    unsafe { aeri_watch_network() }
+    extern "C" fn on(mobile_data: bool, moved: bool) {
+        // First, so what's asked for again is what the new network takes.
+        crate::proxy::set_mobile_data(mobile_data);
+        if moved {
+            crate::proxy::moved();
+        }
+    }
+    // SAFETY: a plain function that stays; it only starts a monitor, once.
+    unsafe { aeri_watch_network(on) }
 }
 
 /// How much of the bottom of the screen the keyboard covers, in UIKit's points; 0 with it
@@ -83,6 +93,21 @@ pub fn watch_network() {
 pub fn keyboard_height() -> f32 {
     // SAFETY: no arguments; written and read on the main thread, which egui draws on.
     unsafe { aeri_keyboard_height() as f32 }
+}
+
+/// What the notch, the status bar and the home indicator take off each edge of the window
+/// now, in UIKit's points: top, left, bottom, right.
+pub fn safe_area() -> [f32; 4] {
+    let mut out = [0.0f64; 4];
+    // SAFETY: it writes four numbers; on the main thread, which egui draws on.
+    unsafe { aeri_safe_area(out.as_mut_ptr()) }
+    out.map(|v| v as f32)
+}
+
+/// Settings › Accessibility › Motion › Reduce Motion. On the main thread.
+pub fn reduce_motion() -> bool {
+    // SAFETY: takes nothing, and reads one setting.
+    unsafe { aeri_reduce_motion() }
 }
 
 /// A small tap under the finger.

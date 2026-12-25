@@ -343,8 +343,15 @@ impl App {
                 }
             }
             Action::Share(target) => {
-                self.share_pending = Some(share_url(&target, self.youtube_links));
-                self.toast(crate::tr!("status-link-copied"));
+                let url = share_url(&target, self.youtube_links);
+                // The phone's share sheet; elsewhere the link goes to the clipboard.
+                #[cfg(target_os = "ios")]
+                share_sheet(&url);
+                #[cfg(not(target_os = "ios"))]
+                {
+                    self.share_pending = Some(url);
+                    self.toast(crate::tr!("status-link-copied"));
+                }
             }
             Action::Pin(id, on) => {
                 self.pinned.retain(|p| *p != id);
@@ -437,11 +444,13 @@ impl App {
                 }
                 let Some(c) = self.current_collection().filter(|c| c.owned && !c.is_album && c.tracks.get(from).is_some_and(|t| t.id == id)) else { return };
                 let playlist_id = c.id.clone();
+                let was_before = c.set_ids.get(from + 1).cloned().flatten();
                 match c.move_row(from, gap) {
                     Some((set_id, before)) => {
                         // Picked rows go by number.
                         self.selection.clear();
                         let move_id = self.lists.move_sent(&playlist_id);
+                        self.lists.move_from(&playlist_id, move_id, set_id.clone(), was_before);
                         self.backend.request(Req::MoveInPlaylist { playlist_id, move_id, set_id, before });
                     }
                     None => self.toast(crate::tr!("status-playlist-reload")),
@@ -1041,6 +1050,17 @@ pub(super) fn shareable(target: &Target) -> bool {
         Target::Playlist(id) => !crate::ytm::library_artist(id),
         Target::Song(_) => true,
     }
+}
+
+/// The iPhone's share sheet with `url`, from ios/lyriccard.m.
+#[cfg(target_os = "ios")]
+fn share_sheet(url: &str) {
+    unsafe extern "C" {
+        fn aeri_share_text(text: *const std::ffi::c_char);
+    }
+    let Ok(text) = std::ffi::CString::new(url) else { return };
+    // SAFETY: copied by the call; on the main thread, which egui draws on.
+    unsafe { aeri_share_text(text.as_ptr()) }
 }
 
 fn share_url(target: &Target, plain: bool) -> String {

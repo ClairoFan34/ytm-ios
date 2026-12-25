@@ -1191,6 +1191,10 @@ const TOP_FROST_BELOW: f32 = 20.0;
 /// stay readable over bright covers without a dark shade.
 const TOP_FROST_TAME: f32 = 1.0;
 
+/// Whether the search box ends in Recognize song, and the room that takes.
+const RECOGNIZES: bool = !cfg!(target_os = "ios");
+const RECOGNIZE_W: f32 = if RECOGNIZES { 32.0 } else { 0.0 };
+
 pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
     // With the app's own title bar the account button sits in the window buttons' notch,
     // before the row works out its room. While now playing is up, or on its way, the notch
@@ -1374,7 +1378,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         let search_icon = if sl.accent_icon { app.accent_color() } else { theme::text_dim() };
         icon_at(ui, pos2(rect.left() + 22.0, rect.center().y), icon::SEARCH, 17.0, search_icon);
         let clearable = !app.search_text.is_empty();
-        let inner = Rect::from_min_max(pos2(rect.left() + 42.0, rect.top() + 4.0), pos2(rect.right() - if clearable { 78.0 } else { 46.0 }, rect.bottom() - 4.0));
+        let inner = Rect::from_min_max(pos2(rect.left() + 42.0, rect.top() + 4.0), pos2(rect.right() - if clearable { 46.0 + RECOGNIZE_W } else { 14.0 + RECOGNIZE_W }, rect.bottom() - 4.0));
         // Up and Down walk the suggestions (past either end back to what was typed). Taken
         // before the box sees them, where they'd move the caret. Only bare arrows (Shift
         // selects text), and only suggestions for what's typed now, not ones still being replaced.
@@ -1421,21 +1425,24 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             app.suggest_due = Some(ui.input(|i| i.time));
         }
         // Recognize song, at the box's end: in the accent while it listens, and a click stops it.
-        let busy = app.recognize.busy();
-        let b = Rect::from_center_size(pos2(rect.right() - 25.0, rect.center().y), Vec2::splat(30.0));
-        let name = if busy { crate::tr!("recognize-cancel") } else { crate::tr!("recognize-overline") };
-        let resp = named(ui.interact(b, ui.scope_id().with("search-recognize"), Sense::click()), name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
-        if h > 0.0 {
-            ui.painter().circle_filled(b.center(), 15.0, theme::glass(0.10 * h));
-        }
-        let fg = if busy { app.accent_color() } else { theme::lerp_color(theme::text_dim(), theme::text(), h) };
-        icon_at(ui, b.center(), icon::HEADPHONES, 16.0, fg);
-        if resp.clicked() {
-            super::recognize::toggle(app);
+        // An iPhone can't record what other apps play, so there it's left out.
+        if RECOGNIZES {
+            let busy = app.recognize.busy();
+            let b = Rect::from_center_size(pos2(rect.right() - 25.0, rect.center().y), Vec2::splat(30.0));
+            let name = if busy { crate::tr!("recognize-cancel") } else { crate::tr!("recognize-overline") };
+            let resp = named(ui.interact(b, ui.scope_id().with("search-recognize"), Sense::click()), name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
+            if h > 0.0 {
+                ui.painter().circle_filled(b.center(), 15.0, theme::glass(0.10 * h));
+            }
+            let fg = if busy { app.accent_color() } else { theme::lerp_color(theme::text_dim(), theme::text(), h) };
+            icon_at(ui, b.center(), icon::HEADPHONES, 16.0, fg);
+            if resp.clicked() {
+                super::recognize::toggle(app);
+            }
         }
         if clearable {
-            let x = Rect::from_center_size(pos2(rect.right() - 57.0, rect.center().y), Vec2::splat(30.0));
+            let x = Rect::from_center_size(pos2(rect.right() - 25.0 - RECOGNIZE_W, rect.center().y), Vec2::splat(30.0));
             let resp = named(ui.interact(x, ui.scope_id().with("search-clear"), Sense::click()), crate::tr!("nav-clear-search")).on_hover_cursor(egui::CursorIcon::PointingHand);
             let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
             if h > 0.0 {
@@ -1741,6 +1748,7 @@ fn hit_row(ui: &mut Ui, item_radius: f32, c: &Card, line: &str, lit: bool) -> eg
     let art = Rect::from_center_size(pos2(r.left() + 30.0, r.center().y), Vec2::splat(40.0));
     let radius = if c.round { 20.0 } else { theme::thumb_radius().min(6.0) };
     paint_cover(ui, art, &c.thumbs, radius, 1.0);
+    widgets::listen_again_pin(ui, art, c.round, crate::ytm::speed_dial(&c.target), widgets::active_state(ui, &c.target).is_some());
     let x = art.right() + 12.0;
     let width = r.right() - x - 12.0;
     let explicit = matches!(&c.target, Target::Song(t) if t.explicit);
@@ -2089,7 +2097,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         app.actions.push(Action::OpenNowPlaying(!app.np_open));
     }
     // A finger swiping up the bar opens it too, and down closes it.
-    super::bar_swipe::swipe(app, ui.ctx(), full, "bar", None);
+    super::bar_swipe::swipe(app, ui.ctx(), full, "bar", &[]);
     // A floating bar is rounded: keep the progress line clear of its corners.
     let look = app.look();
     let inset = if look.chrome.player_bar == crate::preset::PlayerBar::Floating { look.chrome.bar_radius.min(full.height() / 2.0) } else { 0.0 };
@@ -3255,44 +3263,49 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         let gap = if has_current { q.current_gap } else { 0.0 };
         // The songs below the current one are `gap` lower.
         let top = ui.cursor().top();
-        widgets::visible_rows_gap(ui, queue.len(), start, gap, |ui, i| {
+        let places = row_drag::Rows { top, first: 0, lowest: 0, end: queue.len(), accent, spaced: (gap > 0.0).then_some((start, gap)) };
+        // Where the song held would go: the others make way for it.
+        let held = row_drag::held(ui, drag, list, places);
+        let (playing, still) = (has_current.then_some(start), super::phone::reduce_motion());
+        widgets::visible_rows_around(ui, queue.len(), start, gap, |ui, i| {
             let entry = &queue[i];
             let t = &entry.track;
-            let current = i == start && has_current;
-            if movable && !picking && !current {
-                row_drag::grip_entry(ui, drag, list, i, entry);
-            }
-            let queue_remove = (!current && drag.is_none() && !picking).then_some(i);
-            let grip = movable && !picking && !current && super::phone::on();
-            let row = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), widgets::row_height(ui)));
-            // A jam's songs say who added them, and Smart shuffle's say so.
-            let added = match entry.jam.as_ref().and_then(|j| j.by.as_deref()) {
-                Some(name) => Some(crate::tr!("player-added-by", name = name)),
-                None => queue_state.is_mixed(&t.id).then(|| crate::tr!("settings-smart-shuffle").to_owned()),
-            };
-            let remove = own_row(entry).map(widgets::PlaylistRemove::Queued);
-            let o = widgets::RowOpts { current, added, remove, queue_remove, dur_w, selected: picking.then(|| queue_state.sel.rows.contains(&i)), hidden: app.hidden_tracks.contains(&t.id), swipe: movable && queue_remove.is_some(), grip, ..rows.opts(liked, t, None, false) };
-            let resp = widgets::track_row(ui, t, &o, acts);
-            if grip {
-                row_drag::handle(ui, drag, list, i, entry, widgets::grip_rect(row));
-            }
-            // Ctrl-click picks one, Shift-click a run of them, a plain one while picking
-            // toggles, and with Double-click to play picks it alone: the playing row picks
-            // like the rest.
-            let click = widgets::row_click(ui, &resp, false, picking, queue_state.sel.mode);
-            if let Some(pick) = click.pick {
-                *picked_click = Some((i, pick));
-            }
-            if click.play {
-                // The playing row pauses/resumes instead of doing nothing.
-                acts.push(if current { Action::TogglePlay } else { Action::QueueJump(i) });
-            }
+            row_drag::slid_row(ui, list, held, None, (i, &t.id), playing, gap, still, |ui| {
+                let current = i == start && has_current;
+                if movable && !picking && !current {
+                    row_drag::grip_entry(ui, drag, list, i, entry);
+                }
+                let queue_remove = (!current && drag.is_none() && !picking).then_some(i);
+                let grip = movable && !picking && !current && super::phone::on();
+                let row = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), widgets::row_height(ui)));
+                // A jam's songs say who added them, and Smart shuffle's say so.
+                let added = match entry.jam.as_ref().and_then(|j| j.by.as_deref()) {
+                    Some(name) => Some(crate::tr!("player-added-by", name = name)),
+                    None => queue_state.is_mixed(&t.id).then(|| crate::tr!("settings-smart-shuffle").to_owned()),
+                };
+                let remove = own_row(entry).map(widgets::PlaylistRemove::Queued);
+                let o = widgets::RowOpts { current, added, remove, queue_remove, dur_w, selected: picking.then(|| queue_state.sel.rows.contains(&i)), hidden: app.hidden_tracks.contains(&t.id), swipe: movable && queue_remove.is_some(), grip, ..rows.opts(liked, t, None, false) };
+                let resp = widgets::track_row(ui, t, &o, acts);
+                if grip {
+                    row_drag::handle(ui, drag, list, i, entry, widgets::grip_rect(row));
+                }
+                // Ctrl-click picks one, Shift-click a run of them, a plain one while picking
+                // toggles, and with Double-click to play picks it alone: the playing row picks
+                // like the rest.
+                let click = widgets::row_click(ui, &resp, false, picking, queue_state.sel.mode);
+                if let Some(pick) = click.pick {
+                    *picked_click = Some((i, pick));
+                }
+                if click.play {
+                    // The playing row pauses/resumes instead of doing nothing.
+                    acts.push(if current { Action::TogglePlay } else { Action::QueueJump(i) });
+                }
+            });
         });
-        let rows = row_drag::Rows { top, first: 0, lowest: 0, end: queue.len(), accent, spaced: (gap > 0.0).then_some((start, gap)) };
-        if let Some(d) = row_drag::feedback(ui, drag, list, rows) {
+        if let Some(d) = row_drag::feedback_slid(ui, drag, list, held, ui.clip_rect().y_range()) {
             acts.push(Action::QueueMove { from: d.from, gap: d.gap, id: d.id, entry: d.entry });
         }
-        if movable && let Some((gap, track)) = row_drag::receive(ui, drag, list, rows) {
+        if movable && let Some((gap, track)) = row_drag::receive(ui, drag, list, places) {
             acts.push(Action::QueueInsert { gap, track });
         }
         // Room under the last song for the pick bar, so it scrolls clear of the bar.

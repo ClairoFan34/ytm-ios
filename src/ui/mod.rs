@@ -7,6 +7,7 @@ mod ab_loop;
 mod account;
 mod actions;
 mod arrive;
+mod artist_photo;
 mod autoscroll;
 mod bar_swipe;
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
@@ -32,6 +33,8 @@ mod integrations;
 mod jam;
 mod karaoke;
 mod lists;
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+mod lyric_card;
 mod lyric_prefs;
 mod lyrics_ask;
 mod mini;
@@ -43,6 +46,7 @@ mod offline_mode;
 mod offline_playlists;
 mod pace;
 mod pages;
+mod page_swipe;
 mod palette;
 mod phone;
 mod playback;
@@ -56,6 +60,7 @@ mod row_swipe;
 mod saved;
 mod settings_file;
 mod scroll_back;
+mod to_top;
 mod seek_wheel;
 mod shell;
 mod shuffle;
@@ -672,6 +677,8 @@ pub struct App {
     track_art: Option<crate::art::Art>,
     /// How far the page is scrolled.
     page_scrolled: f32,
+    /// The tab you're on was tapped again: its page goes back to the top (`to_top`).
+    to_top: bool,
     /// Where the page was left, while it loads again.
     scroll_back: scroll_back::ScrollBack,
     loading: bool,
@@ -907,7 +914,7 @@ pub struct App {
     hide_explicit: bool,
     /// Podcast shows and episodes on Home, in search and in the library.
     show_podcasts: bool,
-    /// Now playing's Comments panel. Off by default.
+    /// Now playing's Comments panel. Off by default, but for an iPhone's.
     show_comments: bool,
     /// With them, ask YouTube for its Restricted Mode too.
     restricted_mode: bool,
@@ -1072,6 +1079,8 @@ pub struct App {
     /// YouTube's "Most replayed" graphs this run, by video id: `None` while one is on its
     /// way, or when the video has none.
     heatmaps: HashMap<String, Option<crate::heatmap::Heatmap>>,
+    /// The likes and comments of songs played this run, which come with those graphs.
+    counts: HashMap<String, crate::heatmap::Counts>,
     /// A-B repeat's stretch, and when it last went back to its start.
     ab_loop: Option<ab_loop::AbLoop>,
     loop_sought: Option<std::time::Instant>,
@@ -1368,8 +1377,8 @@ impl App {
         // A jam keeps in step with the others' positions.
         let jam = self.jam.active().then_some(Duration::from_secs(1));
         // MPRIS widgets count the position on themselves: now and then, it's checked for
-        // drift (`media.rs`, `sync`). Windows and macOS keep it themselves.
-        let mpris = (cfg!(all(unix, not(target_os = "macos"))) && playing && self.media.is_some())
+        // drift (`media.rs`, `sync`). Windows, macOS and iOS keep it themselves.
+        let mpris = (cfg!(all(unix, not(any(target_os = "macos", target_os = "ios")))) && playing && self.media.is_some())
             .then_some(Duration::from_secs(5));
         [self.scrobble_wait(), sleep, buffering, jam, mpris].into_iter().flatten().min()
     }
@@ -1450,7 +1459,7 @@ impl App {
         let locale = crate::locale::Locale::from_codes(get("content_language").as_deref(), get("content_country").as_deref());
         backend.set_locale(locale);
         let show_podcasts = get("podcasts").is_some_and(|v| v == "1");
-        let show_comments = get("comments").is_some_and(|v| v == "1");
+        let show_comments = get(COMMENTS_KEY).map_or(cfg!(target_os = "ios"), |v| v == "1");
         let home_videos = get("home_videos").is_some_and(|v| v == "1");
         crate::ytm::set_podcasts(show_podcasts);
         // Load 1, which Home waits for (`home_load`).
@@ -1525,6 +1534,7 @@ impl App {
             page_changed: 0.0,
             page_insets: [0.0, 0.0],
             page_scrolled: 0.0,
+            to_top: false,
             scroll_back: Default::default(),
             video_art_at: 0.0,
             track_art: None,
@@ -1812,6 +1822,7 @@ impl App {
             sing_level: get("sing_level").and_then(|v| v.parse::<u8>().ok()).unwrap_or(sing::DEFAULT_LEVEL).min(100),
             segments: None,
             heatmaps: HashMap::new(),
+            counts: HashMap::new(),
             segment_skipped: None,
             ab_loop: None,
             loop_sought: None,
@@ -2034,7 +2045,8 @@ impl App {
         // The saved repeat goes out now, not on the first frame: a widget can ask as soon
         // as the name appears.
         if let Some(m) = &mut app.media {
-            m.set_enabled(app.media_controls);
+            // An iPhone always has them: the setting isn't there to turn them back on.
+            m.set_enabled(app.media_controls || cfg!(target_os = "ios"));
             m.sync_modes(app.queue.shuffled(), app.queue.repeat);
         }
         app
@@ -2078,10 +2090,21 @@ impl App {
     }
 
     /// A phone's tab along the bottom: its page, with nothing to go back to, as in other
-    /// iPhone apps. Settings opens over the page, which keeps its way back.
+    /// iPhone apps. Settings opens over the page, which keeps its way back. On the tab's
+    /// own page already and scrolled down, it goes back to the top and isn't reloaded.
     fn go_tab(&mut self, page: Page) {
         let over = page == Page::Settings;
-        self.go(page);
+        let here = !self.np_open && if over {
+            self.settings_open
+        } else {
+            // The library's sections are all its own page.
+            !self.settings_open && (self.page == page || matches!((&self.page, &page), (Page::Library(_), Page::Library(_))))
+        };
+        if here && (over || self.page_scrolled >= 1.0) {
+            self.to_top = true;
+        } else {
+            self.go(page);
+        }
         if !over {
             self.back.clear();
             self.forward.clear();
@@ -2526,7 +2549,7 @@ impl App {
 
     fn bar_height(&self) -> f32 {
         if phone::on() {
-            return phone::BAR_H;
+            return phone::bar_h();
         }
         let c = &self.look().chrome;
         if c.player_bar == crate::preset::PlayerBar::Floating { c.bar_height + c.bar_margin[1] } else { c.bar_height }
@@ -3026,7 +3049,7 @@ impl eframe::App for App {
             self.set_fullscreen(&ctx, false);
         }
         self.rating_settings.share_unlike_settings(&ctx, self.backend.api().epoch());
-        widgets::set_double_click_to_play(&ctx, self.double_click_to_play);
+        widgets::set_double_click_to_play(&ctx, self.double_click_to_play && !phone::on());
         crate::shader::set_glass_on(self.glass_on);
         let now = ctx.input(|i| i.time);
         self.sync_ratings(&ctx, now);
@@ -3053,6 +3076,7 @@ impl eframe::App for App {
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(screen));
         let ui = &mut inside;
         phone::sync(&ctx);
+        lyric_card::poll(self, &ctx);
         // On a phone the queue is Now playing's own tab, never the panel over a page.
         if phone::on() && !self.np_open {
             self.queue_open = false;
@@ -3225,8 +3249,10 @@ impl eframe::App for App {
                     Some(a) => theme::shade(a),
                     None => shell::bar_fill(shell::flat_bar_color(self), look, bar_alpha),
                 };
+                // Over a phone's now playing the bar is part of it, with no edge between the two.
+                let fill = if phone::on() { fill.gamma_multiply(1.0 - np) } else { fill };
                 let mut f = egui::Frame::new().fill(fill);
-                if (app_style.bar_border || look.chrome.bar_border_alpha.is_some()) && (look.chrome.bar_np_border || !self.np_open) && !look.chrome.bar_edge_top {
+                if (app_style.bar_border || look.chrome.bar_border_alpha.is_some()) && (look.chrome.bar_np_border || !self.np_open) && !look.chrome.bar_edge_top && !(phone::on() && self.np_open) {
                     f = f.stroke(egui::Stroke::new(1.0, theme::glass(look.chrome.bar_border_alpha.unwrap_or(0.1))));
                 }
                 f
@@ -3254,6 +3280,13 @@ impl eframe::App for App {
                         }
                         p.set_clip_rect(window);
                         p.rect_filled(foot, 0.0, frame.fill);
+                        // And out beside the notch, on a phone on its side.
+                        let row = ui.max_rect();
+                        for side in [row.with_min_x(window.left()).with_max_x(row.left()), row.with_min_x(row.right()).with_max_x(window.right())] {
+                            if side.width() > 0.0 {
+                                p.rect_filled(side, 0.0, frame.fill);
+                            }
+                        }
                     }
                     match over_np {
                         Some(layer) => {
@@ -3296,9 +3329,15 @@ impl eframe::App for App {
             // As wide as it's drawn: the rail's width once collapsed.
             let full_side = shell::sidebar_w(self, &ctx);
             let collapse = shell::sidebar_collapse(self, &ctx);
-            let side_w = if phone::on() { 0.0 } else { full_side - (full_side - shell::rail_w(self)) * collapse };
+            let side_w = if phone::sideways() { phone::RAIL_W } else if phone::on() { 0.0 } else { full_side - (full_side - shell::rail_w(self)) * collapse };
             // A phone has tabs instead (`phone`).
-            let side_rect = if phone::on() { egui::Rect::from_min_size(screen.min, egui::vec2(0.0, screen.height())) } else { egui::Panel::left("nav").resizable(false)
+            let side_rect = if phone::sideways() {
+                egui::Panel::left("phone-rail").resizable(false)
+                    .exact_size(side_w)
+                    .frame(egui::Frame::new())
+                    .show_separator_line(false)
+                    .show(ui, |ui| phone::rail(self, ui)).response.rect
+            } else if phone::on() { egui::Rect::from_min_size(screen.min, egui::vec2(0.0, screen.height())) } else { egui::Panel::left("nav").resizable(false)
                 .exact_size(side_w)
                 .frame(side_frame)
                 .show_separator_line(false)
@@ -3364,7 +3403,7 @@ impl eframe::App for App {
             }
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
             let _content = egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: if phone::on() { 16 } else { 28 }, right: 0, top: titlebar::top_margin(14, 42.0), bottom: 0 }))
+                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: if phone::on() { 16 } else { 28 }, right: 0, top: if phone::sideways() { 8 } else { titlebar::top_margin(14, 42.0) }, bottom: 0 }))
                 .show(ui, |ui| {
                     let glass = crate::shader::glass_ready() && !light;
                     let under_top = glass && app_style.glass.top_bar.is_some();
@@ -3432,7 +3471,9 @@ impl eframe::App for App {
             self.settings_open = false;
         }
         let under_bar = if self.fullscreen { 0.0 } else { self.bar_height() };
-        pages::settings_sheet(self, &ctx, screen.with_max_y(screen.bottom() - under_bar));
+        // A phone's tabs stay in reach too, on its side.
+        let beside_rail = if phone::sideways() { phone::RAIL_W } else { 0.0 };
+        pages::settings_sheet(self, &ctx, screen.with_max_y(screen.bottom() - under_bar).with_min_x(screen.left() + beside_rail));
         // A click on the sidebar closes it all the way down, beside the bar too.
         if let Some(r) = side_foot.filter(|_| self.settings_open) {
             let area = egui::Area::new(egui::Id::unique("settings-side-foot")).order(egui::Order::Middle).fixed_pos(r.min).constrain(false);
@@ -3489,6 +3530,8 @@ impl eframe::App for App {
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         self.zoom = ctx.zoom_factor();
+        #[cfg(target_os = "ios")]
+        phone::note_insets(ctx, raw);
         dev::dev_script(ctx, raw);
         if self.focus_mini_active
             && raw.events.iter().any(|e| matches!(e, egui::Event::PointerButton { pressed: true, .. }))
@@ -3658,7 +3701,12 @@ impl App {
         storage.set_string("hidden_playlists", serde_json::to_string(&self.hidden).unwrap_or_default());
         storage.set_string("playlist_folders", serde_json::to_string(&self.folders).unwrap_or_default());
         storage.set_string("podcasts", b(self.show_podcasts));
-        storage.set_string("comments", b(self.show_comments));
+        // Each by its `COMMENTS_KEY`.
+        if cfg!(target_os = "ios") {
+            storage.set_string("comments_iphone", b(self.show_comments));
+        } else {
+            storage.set_string("comments", b(self.show_comments));
+        }
         storage.set_string("restricted_mode", b(self.restricted_mode));
         storage.set_string("content_language", self.locale.hl.to_owned());
         storage.set_string("content_country", self.locale.gl.to_owned());
@@ -3810,6 +3858,9 @@ impl App {
 }
 
 const SESSION_KEY: &str = "session";
+/// An iPhone has a button of its own for comments, so there they're on until turned off. Its own
+/// key: the desktop's was saved as off on phones that had no way to them.
+const COMMENTS_KEY: &str = if cfg!(target_os = "ios") { "comments_iphone" } else { "comments" };
 
 /// The heights offered for music videos. Decoding is on the CPU: 720p is easy, 1080p takes
 /// about three times as much.

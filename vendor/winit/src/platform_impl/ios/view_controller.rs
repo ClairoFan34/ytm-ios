@@ -1,11 +1,11 @@
 use std::cell::Cell;
 
 use objc2::rc::Retained;
-use objc2::{declare_class, msg_send_id, mutability, ClassType, DeclaredClass};
+use objc2::{declare_class, msg_send, msg_send_id, mutability, ClassType, DeclaredClass};
 use objc2_foundation::{MainThreadMarker, NSObject};
 use objc2_ui_kit::{
     UIDevice, UIInterfaceOrientationMask, UIRectEdge, UIResponder, UIStatusBarStyle,
-    UIUserInterfaceIdiom, UIView, UIViewController,
+    UITraitEnvironment, UIUserInterfaceIdiom, UIUserInterfaceSizeClass, UIView, UIViewController,
 };
 
 use super::app_state::{self};
@@ -42,7 +42,18 @@ declare_class!(
 
         #[method(prefersStatusBarHidden)]
         fn prefers_status_bar_hidden(&self) -> bool {
+            // ytm-rs: on its side a phone has no status bar, as UIKit has it when an app doesn't
+            // say: the clock would be over the app, which has little enough height.
             self.ivars().prefers_status_bar_hidden.get()
+                || unsafe { self.traitCollection().verticalSizeClass() }
+                    == UIUserInterfaceSizeClass::Compact
+        }
+
+        // ytm-rs: UIKit doesn't ask the above again by itself as the phone turns.
+        #[method(viewDidLayoutSubviews)]
+        fn view_did_layout_subviews(&self) {
+            let _: () = unsafe { msg_send![super(self), viewDidLayoutSubviews] };
+            self.setNeedsStatusBarAppearanceUpdate();
         }
 
         #[method(preferredStatusBarStyle)]

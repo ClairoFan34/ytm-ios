@@ -87,7 +87,8 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
                     ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
             }
-            let [pad_x, pad_y] = look.now_playing.fullscreen_padding.filter(|_| app.fullscreen).unwrap_or([32.0, 20.0]);
+            let phone = super::phone::on().then_some([if super::phone::sideways() { 16.0 } else { super::phone::SIDE }, 8.0]);
+            let [pad_x, pad_y] = phone.or(look.now_playing.fullscreen_padding.filter(|_| app.fullscreen)).unwrap_or([32.0, 20.0]);
             let area = rect.shrink2(vec2(pad_x, pad_y));
             let behind = behind_panel(app, ui.ctx(), area, now);
             backdrop(app, ui, sheet, shown, now, behind);
@@ -98,8 +99,11 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
             body(app, &mut child, now);
             // A finger swiping down it closes it, as on the bar; not one dragging the
             // lyrics, the seek line or the window. After `body`, so those drags are known.
+            // Sideways, one turns the page, on a phone.
             if t >= 1.0 {
-                super::bar_swipe::swipe(app, ctx, rect, "now-playing", Some(sheet_id));
+                let seek = if super::phone::upright() { super::phone::SEEK_H + pad_y } else { 0.0 };
+                super::page_swipe::update(app, ctx, rect.with_max_y(rect.bottom() - seek));
+                super::bar_swipe::swipe(app, ctx, rect, "now-playing", &[sheet_id, super::phone::pills_drag_id()]);
             }
         });
 }
@@ -346,6 +350,13 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     let video = app.shown_video().cloned();
     let video_mode = video.is_some();
     let (header, content) = np_rects(area, app.fullscreen);
+    // On its side a phone's cover has all the height, its header's buttons being to the right
+    // and left of it.
+    let low = super::phone::sideways() && !video_mode;
+    let content = if low { area } else { content };
+    if super::phone::upright() {
+        super::phone::seek(app, ui, area.with_min_y(area.bottom() - super::phone::SEEK_H));
+    }
     // Decided every frame, a video's too, so what it was is never one from before a resize.
     let wide = content_wide(ui.ctx(), content);
     let video_lyrics = video_mode && look.now_playing.video_lyrics && !app.no_lyrics() && wide;
@@ -387,7 +398,14 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     let switch = look.now_playing.show_video_switch
         && super::playback::shows_video_switch(songs_only, app.video_choice(), track.has_video(), app.playing_as().is_some(), song_video_found, app.jam.active());
     // Keep the switch in place. Only give up its space while the sliding controls cover it.
-    let switch_at = switch.then(|| song_video_switch_at(app, ui, header).0);
+    // Beside the cover on a phone on its side, which reaches the middle.
+    let switch_row = if low {
+        let left = sideways_places(area, glide(panel_motion(app, ui.ctx(), &track.id, no_lyrics, now).p)).beside.left();
+        Rect::from_min_size(pos2(left, header.top()), vec2(170.0, header.height()))
+    } else {
+        header
+    };
+    let switch_at = switch.then(|| song_video_switch_at(app, ui, switch_row).0);
     // Its actions (like, download, share…) are for what's heard: a song version
     // standing in for the music video.
     let heard = app.playing_track().cloned().unwrap_or_else(|| track.clone());
@@ -405,7 +423,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         classic_header(app, ui, header, &heard, lyrics_menu, no_lyrics, video_mode, switch_at)
     };
     if switch && clears_switch(extras, switch_at) {
-        song_video_switch(app, ui, header);
+        song_video_switch(app, ui, switch_row);
     }
 }
 
@@ -434,7 +452,11 @@ fn classic_header(app: &mut App, ui: &mut Ui, header: Rect, heard: &crate::model
         ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 0.0));
         let menu_right = ui.cursor().right();
         options_menu(app, ui, heard, lyrics_menu, false);
-        let airplay = super::phone::airplay_button(app, ui);
+        if super::phone::on() {
+            // Its pages' tabs are under the transport.
+            super::phone::airplay_button(app, ui);
+            return Rect::NOTHING;
+        }
         // Just the ⋯ menu until the pointer comes near it; then Lyrics, Up next and full
         // screen slide out to its left, and stay while one of them has keyboard focus.
         // Their full width and whether one has focus, from the last frame they showed.
@@ -442,7 +464,7 @@ fn classic_header(app: &mut App, ui: &mut Ui, header: Rect, heard: &crate::model
         let (full_w, focused, open) = ui.ctx().data(|d| d.get_temp::<(f32, bool, bool)>(id)).unwrap_or((220.0, false, false));
         // Around the ⋯ button and where they'll show, a little below the header too.
         let near = Rect::from_min_max(pos2(ui.cursor().right() - full_w - 48.0, header.top()), pos2(menu_right + 24.0, header.bottom() + 24.0));
-        let hovered = extras_hovered(ui.input(|i| i.pointer.hover_pos()), near, switch_at, open) && !airplay;
+        let hovered = extras_hovered(ui.input(|i| i.pointer.hover_pos()), near, switch_at, open);
         let t = theme::anim_bool(ui.ctx(), "np-header-extras", hovered || focused, 0.2);
         if t <= 0.0 {
             ui.ctx().data_mut(|d| d.insert_temp(id, (full_w, false, false)));
@@ -661,7 +683,7 @@ pub(super) fn closed(app: &mut App, ctx: &egui::Context) {
     if !super::phone::on() || app.np_open {
         return;
     }
-    if app.np_tab == NpTab::Lyrics {
+    if matches!(app.np_tab, NpTab::Lyrics | NpTab::Related | NpTab::Comments) {
         app.np_tab = NpTab::Art;
     }
     if app.np_tab == NpTab::Art {
@@ -674,6 +696,18 @@ pub(super) fn closed(app: &mut App, ctx: &egui::Context) {
 fn panel_anim_id() -> egui::Id {
     egui::Id::unique("np-panel")
 }
+
+/// `tab` was swiped into place: nothing's left to slide or fade.
+pub(super) fn snap_panel(ctx: &egui::Context, tab: NpTab) {
+    ctx.animate_bool_with_time(panel_anim_id(), tab != NpTab::Art, 0.0);
+    if tab != NpTab::Art {
+        for (other, key) in PANEL_TABS {
+            ctx.animate_bool_with_time(egui::Id::unique(key), other == tab, 0.0);
+        }
+    }
+}
+
+const PANEL_TABS: [(NpTab, &str); 4] = [(NpTab::Lyrics, "np-tab-lyrics"), (NpTab::UpNext, "np-tab-upnext"), (NpTab::Related, "np-tab-related"), (NpTab::Comments, "np-tab-comments")];
 
 /// The side panel (lyrics / up next / comments) slides in and out when toggled or when
 /// switching between songs with and without lyrics. Called again in the same pass it gives
@@ -776,25 +810,26 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     let ppp = ui.ctx().pixels_per_point();
     let window_w = ui.ctx().content_rect().width();
     // The cover gliding between its two places (wide layouts): a gentle S-curve.
-    let glide = p * p * (3.0 - 2.0 * p);
+    let glide = glide(p);
+    let low = super::phone::sideways();
     let portrait = portrait_layout(ui.ctx(), content);
     let wide = content_wide(ui.ctx(), content);
-    let narrow = !portrait && !wide;
+    let narrow = !portrait && !wide && !low;
     let corner = wide && layout == Layout::Corner;
     let fs_corner = wide && app.fullscreen && cs.fullscreen.is_some_and(|f| f.corner_layout);
     // A phone has no room for both: the cover or the panel fills the screen, one at a time,
-    // and the bar's lyrics button swaps them (`phone::transport`).
+    // and the tabs under the transport swap them (`phone::pages`).
     let one_at_a_time = portrait && super::phone::on();
-    let lyrics_only = narrow || corner || fs_corner || one_at_a_time || layout == Layout::LyricsOnly;
+    let lyrics_only = narrow || corner || fs_corner || one_at_a_time || (layout == Layout::LyricsOnly && !low);
     // reCover: the backdrop cover sits on the left, so the lyrics take the right side.
     let beside_cover = wide && layout == Layout::LyricsOnly && look.background.fullbleed(app.fullscreen);
     let centered = portrait || (lyrics_only && !beside_cover);
     let stacked_portrait = portrait && !lyrics_only;
     // Artwork alone: centered.
-    let col_art = Rect::from_center_size(content.center(), vec2(content.width().min(content.height() * 0.9), content.height()));
+    let col_art = if one_at_a_time { content } else { Rect::from_center_size(content.center(), vec2(content.width().min(content.height() * 0.9), content.height())) };
     let np = &look.now_playing;
     // On its own with the theme's corner card, it keeps below (or above) the card.
-    let col_alone = match np.shows_info_card(app.fullscreen).then(|| info_card_room(np, content)).filter(|c| c.right() > col_art.left()) {
+    let col_alone = match (np.shows_info_card(app.fullscreen) && !super::phone::on()).then(|| info_card_room(np, content)).filter(|c| c.right() > col_art.left()) {
         Some(c) if np.info_card_top => Rect::from_min_max(pos2(col_art.left(), c.bottom() + 16.0), col_art.max),
         Some(c) => Rect::from_min_max(col_art.min, pos2(col_art.right(), c.top() - 16.0)),
         None => col_art,
@@ -803,7 +838,34 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     let corner_h = (content.height() * 0.24).clamp(96.0, 190.0);
     // Where the card goes: the cover's column when there is one, else the corner of everything.
     let mut card_at = content;
-    let right = if fs_corner {
+    // A phone's pages (lyrics, cover, queue): while a finger has them, the two side by side
+    // in place of everything below.
+    let lyrics = !no_lyrics;
+    let pages = (super::phone::on() && (one_at_a_time || low)).then(|| super::page_swipe::page(app.np_tab, lyrics)).flatten();
+    if let Some(shows) = pages {
+        // On its side the pages are what's right of the cover.
+        let sides = low.then(|| sideways_places(content, 1.0));
+        let step = sides.as_ref().map_or_else(|| ui.ctx().content_rect().width(), |at| content.right() - at.panel.left() + 24.0);
+        let turning = super::page_swipe::place(ui.ctx(), shows, lyrics, step);
+        if let Some(turning) = turning {
+            turning_pages(app, ui, content, track, turning, no_lyrics, col_alone, now);
+            return;
+        }
+    }
+    let right = if low {
+        let at = sideways_places(content, glide);
+        // One image size for the whole glide, the bigger of its two ends.
+        let px = (sideways_places(content, 0.0).cover.width() * ppp) as u32;
+        cover_column(app, ui, at.cover, track, no_lyrics, now, px, Some((at.cover.width(), 1.0)));
+        for (r, vis, beside) in [(at.beside, art_vis, true), (at.under, panel_vis, false)] {
+            if vis > 0.001 {
+                let mut tui = ui.new_child(egui::UiBuilder::new().max_rect(r));
+                tui.multiply_opacity(vis);
+                sideways_title(app, &mut tui, r, track, beside);
+            }
+        }
+        at.panel
+    } else if fs_corner {
         // A small cover at the bottom left with the title beside it, the lyrics on the right.
         let share = look.now_playing.fullscreen_panel_frac.unwrap_or(0.5);
         let split = content.right() - content.width() * share;
@@ -879,7 +941,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     };
     // The theme's card for the song, in a corner of the cover's place (the cover then has no
     // title under it). It stays with the backdrop's cover too, so it's the one card through the transition.
-    let card_vis = if stacked_portrait { (2.0 * glide - 1.0).abs() } else if fs_corner { art_vis } else if corner { 0.0 } else if beside_cover || !lyrics_only { 1.0 } else { art_vis };
+    let card_vis = if super::phone::on() { 0.0 } else if stacked_portrait { (2.0 * glide - 1.0).abs() } else if fs_corner { art_vis } else if corner { 0.0 } else if beside_cover || !lyrics_only { 1.0 } else { art_vis };
     if np.shows_info_card(app.fullscreen) && card_vis > 0.001 {
         let mut card = ui.new_child(egui::UiBuilder::new().max_rect(card_at));
         card.multiply_opacity(card_vis);
@@ -899,7 +961,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     });
     // Switching between Lyrics, Up next and Comments: the old one fades out over the first 55%,
     // the new one fades in and rises into place from a third of the way.
-    for (tab, key) in [(NpTab::Lyrics, "np-tab-lyrics"), (NpTab::UpNext, "np-tab-upnext"), (NpTab::Related, "np-tab-related"), (NpTab::Comments, "np-tab-comments")] {
+    for (tab, key) in PANEL_TABS {
         let w = ui.ctx().animate_bool_with_time(egui::Id::unique(key), panel_tab == tab, 0.45 * theme::speed());
         if w > 0.0 && w < 1.0 {
             ui.ctx().request_repaint();
@@ -929,6 +991,120 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
             _ => super::shell::queue_list(app, &mut rui, "np"),
         }
     }
+}
+
+/// Now playing's pages off their places, following a finger: see `page_swipe`.
+#[allow(clippy::too_many_arguments)]
+fn turning_pages(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track, turning: super::page_swipe::Turning, no_lyrics: bool, col_alone: Rect, now: f64) {
+    let ppp = ui.ctx().pixels_per_point();
+    let low = super::phone::sideways();
+    let pages = [Some(turning.shows), turning.other];
+    // On its side the cover glides between its two places as the finger goes.
+    let cover_at = low.then(|| {
+        let step = content.right() - sideways_places(content, 1.0).panel.left() + 24.0;
+        let gone = (turning.shows.1.abs() / step).min(1.0);
+        let shows = if turning.shows.0 == NpTab::Art { 0.0 } else { 1.0 };
+        let other = turning.other.map_or(shows, |(tab, _)| if tab == NpTab::Art { 0.0 } else { 1.0 });
+        sideways_places(content, egui::lerp(shows..=other, gone))
+    });
+    let mut clip = ui.clip_rect();
+    if let Some(at) = &cover_at {
+        let px = (sideways_places(content, 0.0).cover.width() * ppp) as u32;
+        cover_column(app, ui, at.cover, track, no_lyrics, now, px, Some((at.cover.width(), 1.0)));
+        clip = clip.with_min_x(at.cover.right() + 8.0);
+    }
+    for (tab, x) in pages.into_iter().flatten() {
+        let shift = vec2(x, 0.0);
+        match (&cover_at, tab) {
+            (Some(at), NpTab::Art) => {
+                let r = at.beside.translate(shift);
+                let mut tui = ui.new_child(egui::UiBuilder::new().max_rect(r));
+                tui.set_clip_rect(clip);
+                sideways_title(app, &mut tui, r, track, true);
+            }
+            (None, NpTab::Art) => {
+                let px = (art_side(&app.look().cover, col_alone, app.fullscreen, ui.ctx().content_rect().width()) * ppp) as u32;
+                let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content));
+                cui.set_clip_rect(clip);
+                cover_column(app, &mut cui, col_alone.translate(shift), track, no_lyrics, now, px, None);
+                super::cover_swipe::rests(cui.ctx(), -shift);
+            }
+            _ => {
+                // The title under the small cover goes with the panel.
+                if let Some(at) = &cover_at {
+                    let mut tui = ui.new_child(egui::UiBuilder::new().max_rect(at.under));
+                    sideways_title(app, &mut tui, at.under, track, false);
+                }
+                let panel = cover_at.as_ref().map_or(content, |_| sideways_places(content, 1.0).panel);
+                let r = panel.translate(shift);
+                let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(r));
+                rui.set_clip_rect(clip.with_min_y(content.top()).with_max_y(content.bottom()));
+                if tab == NpTab::Lyrics {
+                    lyrics_panel(app, &mut rui, r, now, !low);
+                } else {
+                    super::shell::queue_list(app, &mut rui, "np");
+                }
+            }
+        }
+    }
+}
+
+/// How far the cover has glided from its place alone to the one beside the panel, `p` in: a
+/// gentle S-curve.
+fn glide(p: f32) -> f32 {
+    p * p * (3.0 - 2.0 * p)
+}
+
+/// Where Now playing's things go on a phone on its side.
+#[derive(Debug)]
+struct Sideways {
+    cover: Rect,
+    /// The song's title, with only the cover on show.
+    beside: Rect,
+    /// The song's title once lyrics or the queue have the right side.
+    under: Rect,
+    panel: Rect,
+}
+
+/// The cover at the left as tall as there's room for, and the song beside it; with the panel
+/// open (`glide` of the way), a smaller cover with the song under it, and the panel beside.
+fn sideways_places(area: Rect, glide: f32) -> Sideways {
+    // The header's buttons: the close arrow in a gutter of its own, the rest over the panel.
+    const GUTTER: f32 = 48.0;
+    const HEAD: f32 = 44.0;
+    const GAP: f32 = 28.0;
+    const TITLE: f32 = 52.0;
+    let left = area.left() + GUTTER;
+    let alone = area.height().min(area.width() * 0.42);
+    let small = (area.height() - TITLE).min(area.width() * 0.3);
+    let side = egui::lerp(alone..=small, glide);
+    let top = area.top() + egui::lerp((area.height() - alone) / 2.0..=(area.height() - small - TITLE) / 2.0, glide);
+    let cover = Rect::from_min_size(pos2(left, top), Vec2::splat(side));
+    let right = Rect::from_min_max(pos2(cover.right() + GAP, area.top() + HEAD), area.max);
+    let under = Rect::from_min_size(pos2(left, cover.bottom() + 8.0), vec2(side, TITLE - 8.0));
+    // The panel doesn't move with the cover: laying lyrics out at every width on the way is slow.
+    let panel = right.with_min_x(left + small + GAP);
+    Sideways { cover, beside: right, under, panel }
+}
+
+/// The song on a phone on its side: large in the middle of the height `beside` its cover,
+/// with its buttons under it, else in two short lines.
+fn sideways_title(app: &mut App, ui: &mut Ui, r: Rect, track: &crate::model::Track, beside: bool) {
+    let artists = track.artist_line();
+    if !beside {
+        widgets::title_at_elided(ui, r.min, &track.title, track.explicit, theme::semibold(15.0), Color32::WHITE, r.width());
+        widgets::linked_text(ui, r.min + vec2(0.0, 21.0), &artists, &track.artists, theme::regular(13.0), theme::text_dim(), r.width(), &mut app.actions);
+        return;
+    }
+    let title = widgets::galley_wrapped(ui, &track.title, theme::bold(26.0), Color32::WHITE, r.width(), 2);
+    let h = title.size().y;
+    // In the middle of the cover's height, which the header's row is part of.
+    let block = h + 8.0 + 22.0 + 18.0 + super::phone::PILL_H;
+    let top = (r.center().y - 22.0 - block / 2.0).max(r.top());
+    ui.painter().galley(pos2(r.left(), top), title, Color32::WHITE);
+    widgets::linked_text(ui, pos2(r.left(), top + h + 8.0), &artists, &track.artists, theme::regular(17.0), theme::text_dim(), r.width(), &mut app.actions);
+    // As far as the padding on the right; on the left there's the cover.
+    super::phone::pills(app, ui, Rect::from_min_size(pos2(r.left(), top + block - super::phone::PILL_H), vec2(r.width(), super::phone::PILL_H)), [0.0, 16.0]);
 }
 
 /// While a fullbleed cover crossfades to the next: the one it's leaving, and how far along.
@@ -989,12 +1165,18 @@ fn np_rects(area: Rect, fullscreen: bool) -> (Rect, Rect) {
     let lift = if fullscreen { 0.0 } else { 20.0 - f32::from(super::titlebar::top_margin(20, 44.0)) };
     let header = Rect::from_min_size(area.min - vec2(0.0, lift), vec2(area.width(), 44.0));
     let content = Rect::from_min_max(pos2(area.left(), header.bottom() + 12.0), area.max);
+    // A phone's seek line is under it all, over the bar.
+    let content = if super::phone::upright() { content.with_max_y(content.bottom() - super::phone::SEEK_H - 6.0) } else { content };
     (header, content)
 }
 
 /// Whether the cover stacks over the panel in `content` (a portrait monitor, or a tall,
 /// narrow window). It's kept across frames so a window resized near the line doesn't flip.
 fn portrait_layout(ctx: &egui::Context, content: Rect) -> bool {
+    // Held up, a phone stacks whatever its bars leave: a short one's comes near square.
+    if super::phone::on() {
+        return super::phone::upright();
+    }
     let id = egui::Id::unique("np-portrait");
     let was = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
     let now = is_portrait(content.size(), was);
@@ -1079,7 +1261,7 @@ fn art_side(cs: &crate::preset::CoverStyle, col: Rect, fullscreen: bool, window_
         // top and bottom, but not its sides, or a tall window puts it under the lyrics.
         Some(vh) => ((col.height() + 76.0) * vh).min(col.width()),
         // On a phone it's all there is over the bar: as wide as there's room for.
-        None if super::phone::on() => col.width().min(col.height() - 110.0).max(160.0),
+        None if super::phone::on() => col.width().min(col.height()).max(160.0),
         None => (col.width() * 0.82 * cs.size.clamp(0.5, 1.35)).min(col.height() - 110.0).max(160.0),
     };
     let side = match width_frac {
@@ -1372,6 +1554,13 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let look = app.look();
     let cs = &look.cover;
     let np = &look.now_playing;
+    // On a phone held up, the song and its buttons have the bottom, the cover what's over them.
+    let (col, song) = if super::phone::upright() {
+        let split = col.bottom() - phone_song_h(np);
+        (col.with_max_y(split), Some(col.with_min_y(split)))
+    } else {
+        (col, None)
+    };
     let side = stacked.map_or_else(|| art_side(cs, col, app.fullscreen, ui.ctx().content_rect().width()), |(s, _)| s);
     let free = 1.0 - stacked.map_or(0.0, |(_, g)| g);
     // Opening now playing, the cover grows into place.
@@ -1399,7 +1588,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let window_h = ui.ctx().content_rect().height();
     let [pad_x, pad_y] = fs.padding.unwrap_or(cs.padding);
     let shift = (vec2(cs.offset_vh[0], cs.offset_vh[1]) * window_h + vec2(pad_x, pad_y)) * free;
-    let center_y = col.top() + side / 2.0 + (col.height() - side - 110.0).max(0.0) * 0.35 * free;
+    let center_y = if super::phone::upright() { col.center().y } else { col.top() + side / 2.0 + (col.height() - side - 110.0).max(0.0) * 0.35 * free };
     let art = Rect::from_center_size(pos2(col.center().x, center_y), Vec2::splat(side)).translate(shift);
     let art = Rect::from_center_size(art.center(), art.size() * opening).translate(vec2(cs.open_slide * side * (1.0 - opened), settling * window_h));
     // A finger may have it on its way to the next song or the one before.
@@ -1587,17 +1776,22 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             }
         }
     }
+    if let Some(r) = song {
+        phone_song(app, ui, r, track);
+    }
+    // On its side the song is beside the cover (`sideways_title`).
+    if super::phone::on() {
+        return;
+    }
     let [title_px, artist_px] = np.fullscreen_text_px.filter(|_| app.fullscreen).unwrap_or([np.title_px, np.artist_px]);
     let title_card = np.fullscreen_title_card.filter(|_| app.fullscreen).or(np.title_card);
     let pad = title_card.map_or(0.0, |c| c.pad);
-    // On a phone the cover's no wider than a few words: the title has the whole width, centered.
-    let wide = super::phone::on() && title_card.is_none();
-    let w = if wide { col.width() } else { side.min(col.width()).min(np.title_max_px.unwrap_or(f32::INFINITY)) - pad * 2.0 };
+    let w = side.min(col.width()).min(np.title_max_px.unwrap_or(f32::INFINITY)) - pad * 2.0;
     let joined = title_card.is_some_and(|c| c.attached);
     let title_y = art.bottom().min(col.bottom() - title_px - artist_px - 24.0) + if joined { pad.max(12.0) } else { 22.0 };
     let line = track.artist_line();
     // With the theme's card (`np_content` puts it in the corner), no title here.
-    if !np.shows_info_card(app.fullscreen) && np.shows_title(app.fullscreen) && (stacked.is_some() || !short(col)) {
+    if !np.shows_info_card(app.fullscreen) && np.shows_title(app.fullscreen) {
         let (title_font, artist_font) = if np.title_lyric_font {
             (theme::lyric_font(&look.lyrics.font, np.title_weight, title_px), theme::lyric_font(&look.lyrics.font, np.artist_weight, artist_px))
         } else {
@@ -1630,7 +1824,6 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         let at = |text: &str, font: egui::FontId, ui: &Ui| {
             let g = widgets::galley(ui, text, font, Color32::WHITE, w);
             match np.title_align {
-                _ if wide => col.center().x - g.size().x / 2.0,
                 crate::preset::Align::Left => art.left() + pad,
                 crate::preset::Align::Center => col.center().x - g.size().x / 2.0,
                 crate::preset::Align::Right => art.right() - pad - g.size().x,
@@ -1677,6 +1870,30 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     }
 }
 
+/// How much of a phone's height the song and its buttons take under the cover.
+fn phone_song_h(np: &crate::preset::NowPlayingStyle) -> f32 {
+    let [title_px, artist_px] = phone_text_px(np);
+    super::phone::song_h(title_px, artist_px)
+}
+
+/// The theme's sizes, but no larger than a phone's width suits.
+fn phone_text_px(np: &crate::preset::NowPlayingStyle) -> [f32; 2] {
+    [np.title_px.min(24.0), np.artist_px.min(17.0)]
+}
+
+/// The song under a phone's cover or video, in the theme's faces.
+fn phone_song(app: &mut App, ui: &mut Ui, r: Rect, track: &crate::model::Track) {
+    let look = app.look();
+    let np = &look.now_playing;
+    let [title_px, artist_px] = phone_text_px(np);
+    let (title, artist) = if np.title_lyric_font {
+        (theme::lyric_font(&look.lyrics.font, np.title_weight, title_px), theme::lyric_font(&look.lyrics.font, np.artist_weight, artist_px))
+    } else {
+        (theme::weighted(np.title_weight, title_px), theme::weighted(np.artist_weight, artist_px))
+    };
+    super::phone::song_block(app, ui, r, track, (title, title_px), (artist, artist_px));
+}
+
 /// Where the Song/Video switch goes: its own row, the header it's centered in.
 fn song_video_switch_at(app: &App, ui: &Ui, header: Rect) -> (Rect, Rect) {
     let look = app.look().now_playing.switch;
@@ -1691,6 +1908,14 @@ fn song_video_switch_at(app: &App, ui: &Ui, header: Rect) -> (Rect, Rect) {
 fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
     let look = app.look().now_playing.switch;
     let (rect, header) = song_video_switch_at(app, ui, header);
+    // One button in two halves on a phone, unless the theme has its own.
+    if super::phone::on() && look.back.is_none() && !look.plain {
+        let picked = app.video_picked();
+        if let Some(video) = super::phone::song_video(ui, rect, picked).filter(|v| *v != picked) {
+            app.actions.push(Action::SongVideo(video));
+        }
+        return;
+    }
     let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
     row.spacing_mut().item_spacing.x = 6.0;
     if look.back.is_some() || look.stroke > 0.0 {
@@ -1742,7 +1967,13 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
     let comments = app.np_tab == NpTab::Comments && app.show_comments;
     let related = app.np_tab == NpTab::Related;
     let side = app.np_tab == NpTab::UpNext || related || comments;
-    let queue_w = if side && content.width() > 900.0 && !portrait_layout(ui.ctx(), content) { 360.0 } else { 0.0 };
+    let phone = super::phone::on();
+    // A phone has the song and its buttons under the video, or on its side beside it.
+    let low = super::phone::sideways();
+    let song_h = if super::phone::upright() && !side { phone_song_h(&app.look().now_playing) } else { 0.0 };
+    let whole = content;
+    let content = content.with_max_y(content.bottom() - song_h);
+    let queue_w = if low { content.width() * 0.44 } else if side && content.width() > 900.0 && !portrait_layout(ui.ctx(), content) { 360.0 } else { 0.0 };
     let queue_h = if side && queue_w == 0.0 { content.height() * 0.45 } else { 0.0 };
     let stage = Rect::from_min_max(content.min, pos2(content.right() - queue_w, content.bottom() - queue_h));
     let (w, h) = frame.as_ref().map_or((16.0, 9.0), |t| (t.size()[0] as f32, t.size()[1] as f32));
@@ -1750,11 +1981,13 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
         Some(f) => stage.width() * f,
         None => stage.width(),
     };
-    let scale = (room_w / w.max(1.0)).min((stage.height() - 64.0).max(120.0) / h.max(1.0));
+    // What's kept under it for its title.
+    let under = if low || song_h > 0.0 { 0.0 } else { 64.0 };
+    let scale = (room_w / w.max(1.0)).min((stage.height() - under).max(120.0) / h.max(1.0));
     let fit = vec2(w * scale, h * scale);
-    // In the middle of what's left over, with the title under it (the 64 kept for it): a
+    // In the middle of what's left over, with the title under it: a
     // window taller than the video is wide leaves room above and below, not all below.
-    let top = stage.top() + ((stage.height() - 64.0 - fit.y) / 2.0).max(0.0);
+    let top = stage.top() + ((stage.height() - under - fit.y) / 2.0).max(0.0);
     let picture = Rect::from_center_size(pos2(stage.center().x, top + fit.y / 2.0), fit);
     let picture = picture.translate(super::cover_swipe::place(ui.ctx(), picture));
     let look = app.look();
@@ -1795,7 +2028,13 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
     let np = &look.now_playing;
     let (title_px, artist_px) = (np.title_px.min(22.0), np.artist_px.min(15.0));
     let line = track.artist_line();
-    if np.shows_title(app.fullscreen) {
+    if song_h > 0.0 {
+        phone_song(app, ui, whole.with_min_y(content.bottom()), track);
+    } else if low && !side {
+        let r = Rect::from_min_max(pos2(stage.right() + 24.0, content.top()), content.max);
+        // `sideways_title` allows for a header over it, which is over the content here.
+        sideways_title(app, ui, r.translate(vec2(0.0, 22.0)), track, true);
+    } else if !low && (phone || np.shows_title(app.fullscreen)) {
         let x_of = |text: &str, font: egui::FontId, ui: &Ui| match np.title_align {
             crate::preset::Align::Left => picture.left(),
             crate::preset::Align::Center => picture.center().x - widgets::galley(ui, text, font, Color32::WHITE, fit.x).size().x / 2.0,
@@ -2479,7 +2718,9 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
         trans.hash(&mut h);
         h.finish()
     };
-    let own = karaoke::Own { scale: app.lyric_prefs.text_scale, weight: app.lyric_prefs.weight, deco_scale: app.lyric_prefs.deco_scale, size: None, anchor: None, padding: None, ink: None, follow: false, active_row: false };
+    // The theme's size goes by the window's width, which on a phone's side is too large for its height.
+    let low = if super::phone::sideways() { 0.7 } else { 1.0 };
+    let own = karaoke::Own { scale: app.lyric_prefs.text_scale * low, weight: app.lyric_prefs.weight, deco_scale: app.lyric_prefs.deco_scale, size: None, anchor: None, padding: None, ink: None, follow: false, active_row: false };
     let fullscreen = app.fullscreen;
     let glass_chip = app.look().app.glass.instrumental;
     let quick_scroll = app.quick_lyric_scroll;
@@ -2651,18 +2892,30 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
     if compact {
         super::titlebar::notch_highlight(ui, rect, h, resp.is_pointer_button_down_on() || open);
         widgets::focus_ring(ui, &resp, rect, super::titlebar::button_radius());
-    } else {
+    } else if !super::phone::on() {
         ui.painter().circle_filled(rect.center(), 17.0, theme::glass(0.09 + 0.07 * h));
     }
+    let phone = super::phone::on();
     let (gap, dot) = if compact { (5.0, 1.5) } else { (6.0, 1.9) };
     for dx in [-gap, 0.0, gap] {
-        ui.painter().circle_filled(rect.center() + vec2(dx, 0.0), dot, theme::with_alpha(Color32::WHITE, 0.75 + 0.25 * h));
+        ui.painter().circle_filled(rect.center() + if phone { vec2(0.0, dx) } else { vec2(dx, 0.0) }, dot, theme::with_alpha(Color32::WHITE, 0.75 + 0.25 * h));
     }
     widgets::menu_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         // Kept short: the song's first actions as icons, the lyrics sources behind one row.
         widgets::menu_body(ui, 256.0);
         heard_action_icons(app, ui, track);
         menu_divider(ui);
+        // First of the rows: it's looked for with the phone already in its mount.
+        if cfg!(target_os = "ios") {
+            if widgets::menu_action(ui, Some(icon::MAXIMIZE_2), crate::tr!("player-car-mode")) {
+                app.car_mode = true;
+                egui::Popup::close_all(ui.ctx());
+            }
+            if lyrics {
+                super::lyric_card::menu_row(app, ui);
+            }
+            menu_divider(ui);
+        }
         if lyrics {
             lyric_options(app, ui);
             menu_divider(ui);
@@ -2677,13 +2930,6 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
             menu_divider(ui);
         }
         widgets::song_actions_rest(ui, track, None, None, &mut app.actions);
-        if cfg!(target_os = "ios") {
-            menu_divider(ui);
-            if widgets::menu_action(ui, Some(icon::MAXIMIZE_2), crate::tr!("player-car-mode")) {
-                app.car_mode = true;
-                egui::Popup::close_all(ui.ctx());
-            }
-        }
     });
     open
 }
@@ -3009,6 +3255,26 @@ mod tests {
         let room = w - tabs - switch.right() - 8.0;
         assert!(super::clears_switch(pill(room - 1.0), Some(switch)), "it fits: shown");
         assert!(!super::clears_switch(pill(room - 1.0 + (widths.1 - widths.0)), Some(switch)), "the wider one doesn't: hidden");
+    }
+
+    #[test]
+    fn on_a_phones_side_nothing_overlaps_and_the_panel_has_room() {
+        use egui::{Rect, pos2, vec2};
+        // What the notch, home indicator, player bar and padding leave, smallest phone to largest.
+        for (w, h) in [(635.0, 303.0), (696.0, 300.0), (782.0, 337.0), (800.0, 347.0)] {
+            let area = Rect::from_min_size(pos2(78.0, 8.0), vec2(w, h));
+            for glide in [0.0, 1.0] {
+                let p = super::sideways_places(area, glide);
+                for r in [p.cover, p.beside, p.under, p.panel] {
+                    // The song under a cover on its own isn't drawn.
+                    assert!(area.expand(0.5).contains_rect(r) || (glide == 0.0 && r == p.under), "{w}x{h} {glide}: {p:?}");
+                }
+                assert!(p.cover.right() < p.beside.left() && p.cover.width() >= 180.0, "{w}x{h}: {p:?}");
+            }
+            let open = super::sideways_places(area, 1.0);
+            assert!(open.panel.width() >= 340.0 && open.panel.height() >= 240.0, "{w}x{h}: {open:?}");
+            assert!(open.cover.right() < open.panel.left() && open.under.top() >= open.cover.bottom());
+        }
     }
 
     use super::{is_portrait, lyrics_panel_wanted, overwrite};
