@@ -1412,18 +1412,57 @@ fn pin_spot(img: Rect, round: bool, radius: f32) -> Pos2 {
 }
 
 /// The pin on the cover of an item pinned to Listen again (iPhone only). Left off while
-/// the item is the one playing, whose own mark on the cover takes its place. White on a
-/// dark disc with a light rim, to read on a light cover and a dark one.
+/// the item is the one playing, whose own mark on the cover takes its place. A solid
+/// white pin with nothing behind it but its own soft shadow, to read on a light cover.
 pub fn listen_again_pin(ui: &Ui, img: Rect, round: bool, pinned: Option<bool>, current: bool) {
     if current || pinned != Some(true) || !super::phone::on() {
         return;
     }
     // Smaller on a list row's little cover than on a card.
     let radius = if img.width() < 80.0 { 8.0 } else { 12.0 };
-    let at = pin_spot(img, round, radius);
-    ui.painter().circle_filled(at, radius, Color32::from_black_alpha(180));
-    ui.painter().circle_stroke(at, radius, egui::Stroke::new(1.0, Color32::from_white_alpha(110)));
-    icon_at(ui, at, icon::PIN, radius * 1.15, Color32::WHITE);
+    solid_pin(ui, pin_spot(img, round, radius), radius * 1.7);
+}
+
+/// A filled pushpin `height` tall around `center`: a head, a neck, a flared collar and
+/// the needle, each a convex shape.
+fn solid_pin(ui: &Ui, center: Pos2, height: f32) {
+    // Drawn on a grid where the pin runs from y 2 to y 22 around x 12.
+    let k = height / 20.0;
+    let p = |x: f32, y: f32| center + vec2(x - 12.0, y - 12.0) * k;
+    let block = |x0, y0, x1, y1, r: f32| {
+        let (a, b) = (p(x0, y0), p(x1, y1));
+        egui::epaint::RectShape::filled(Rect::from_min_max(a, b), r * k, Color32::WHITE).with_round_to_pixels(false)
+    };
+    let collar = vec![p(9.0, 10.0), p(15.0, 10.0), p(19.0, 14.0), p(19.0, 17.0), p(5.0, 17.0), p(5.0, 14.0)];
+    let parts = [
+        egui::Shape::from(block(6.0, 2.0, 18.0, 6.5, 2.0)),
+        egui::Shape::from(block(9.0, 5.0, 15.0, 11.0, 0.0)),
+        egui::Shape::convex_polygon(collar, Color32::WHITE, egui::Stroke::NONE),
+        egui::Shape::from(block(10.75, 16.0, 13.25, 22.0, 1.25)),
+    ];
+    // The shadow: the pin's own outline in faint black, wide then narrow, a little lower.
+    // Many faint passes, so it fades out with no edge that could read as a shape behind.
+    for step in 1..=8u8 {
+        let ink = egui::Stroke::new(f32::from(9 - step) * 0.8 * k.min(1.0), Color32::from_black_alpha(5 + step * 2));
+        for part in &parts {
+            let mut under = part.clone();
+            under.translate(vec2(0.0, 0.8 * k));
+            match &mut under {
+                egui::Shape::Rect(r) => {
+                    r.fill = Color32::TRANSPARENT;
+                    r.stroke = ink;
+                    r.stroke_kind = egui::StrokeKind::Middle;
+                }
+                egui::Shape::Path(path) => {
+                    path.fill = Color32::TRANSPARENT;
+                    path.stroke = ink.into();
+                }
+                _ => {}
+            }
+            ui.painter().add(under);
+        }
+    }
+    ui.painter().extend(parts);
 }
 
 /// Whether the playlist `target` is kept downloaded (its menu's Keep downloaded).
