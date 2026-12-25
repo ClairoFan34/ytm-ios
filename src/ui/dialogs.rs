@@ -431,7 +431,13 @@ impl App {
                                     // isn't clicked in its place.
                                     let tick = ticks.tick(id);
                                     if ui.push_id(id, |ui| dialog_row(ui, Some(&card.thumbs), None, &card.title, Some(tick))).inner {
-                                        ticks.toggle(id);
+                                        // On a phone, a tap on one that has the song asks
+                                        // what was meant: it isn't taken out unasked.
+                                        if super::phone::on() && ticks.has_already(id) {
+                                            self.there_already_in_sheet(id.clone(), tracks.clone(), true);
+                                        } else {
+                                            ticks.toggle(id);
+                                        }
                                     }
                                 }
                             }
@@ -1197,7 +1203,20 @@ impl Ticks {
         }
     }
 
-    fn toggle(&mut self, id: &str) {
+    /// Playlist `id` has the song and is still ticked for it.
+    fn has_already(&self, id: &str) -> bool {
+        self.known == Membership::Known && !self.held && self.initial.contains(id) && self.on.contains(id)
+    }
+
+    /// The playlists ticked here that are among `ids`, while those are still being asked.
+    pub(super) fn ticked_of(&self, ids: Option<&HashSet<String>>) -> Vec<String> {
+        match ids {
+            Some(ids) if self.known == Membership::Asking => self.on.intersection(ids).cloned().collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub(super) fn toggle(&mut self, id: &str) {
         match self.tick(id) {
             Tick::Off | Tick::Unknown => {
                 self.on.insert(id.to_owned());

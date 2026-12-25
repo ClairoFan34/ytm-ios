@@ -2513,28 +2513,60 @@ pub async fn create_playlist_with(api: &Api, title: &str, video_ids: &[String]) 
 pub enum Duplicates {
     /// Add nothing if any are there, and say so.
     Ask,
+    /// Add only the songs it doesn't have, and say which those were.
+    AddNew,
     /// Add only the songs it doesn't have.
     Skip,
     /// Add them all, a second time for some.
     Add,
 }
 
-/// Add songs to a playlist in one request: `Ok(false)` when [`Duplicates::Ask`] found
-/// some there already, and none went in.
-pub async fn add_videos(api: &Api, playlist_id: &str, video_ids: &[String], duplicates: Duplicates) -> anyhow::Result<bool> {
+/// Which of the songs an add put in.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Added {
+    All,
+    /// Only these: the playlist had the rest already.
+    Only(Vec<String>),
+    /// None, as some are there already; YouTube Music didn't say which.
+    Refused,
+}
+
+/// Add songs to a playlist in one request. [`Duplicates::Ask`] adds none if it has some
+/// already. [`Duplicates::AddNew`] then makes a second request for the rest, whose answer
+/// lists what went in, however long the playlist is.
+pub async fn add_videos(api: &Api, playlist_id: &str, video_ids: &[String], duplicates: Duplicates) -> anyhow::Result<Added> {
     // DEDUPE_OPTION_SKIP skips the check, not the songs: it's the one that adds twice.
     let option = match duplicates {
-        Duplicates::Ask => "DEDUPE_OPTION_CHECK",
+        Duplicates::Ask | Duplicates::AddNew => "DEDUPE_OPTION_CHECK",
         Duplicates::Skip => "DEDUPE_OPTION_DROP_DUPLICATE",
         Duplicates::Add => "DEDUPE_OPTION_SKIP",
     };
     let actions: Vec<Value> = video_ids.iter().map(|v| json!({"action": "ACTION_ADD_VIDEO", "addedVideoId": v, "dedupeOption": option})).collect();
     let value = api.call_signed_in("browse/edit_playlist", json!({"playlistId": playlist_id, "actions": actions})).await?;
-    if duplicates == Duplicates::Ask && asks_about_duplicates(&value) {
-        return Ok(false);
+    if matches!(duplicates, Duplicates::Ask | Duplicates::AddNew) && asks_about_duplicates(&value) {
+        return match (duplicates, video_ids) {
+            (Duplicates::Ask, _) => Ok(Added::Refused),
+            // The one song is the one that's there.
+            (_, [_]) => Ok(Added::Only(Vec::new())),
+            _ => {
+                let actions: Vec<Value> = video_ids.iter().map(|v| json!({"action": "ACTION_ADD_VIDEO", "addedVideoId": v, "dedupeOption": "DEDUPE_OPTION_DROP_DUPLICATE"})).collect();
+                let value = api.call_signed_in("browse/edit_playlist", json!({"playlistId": playlist_id, "actions": actions})).await?;
+                // Refused too, say with every one of them there: nothing went in.
+                Ok(match value["status"].as_str() {
+                    Some(s) if !s.contains("SUCCEEDED") => Added::Refused,
+                    _ => Added::Only(added_ids(&value)),
+                })
+            }
+        };
     }
     anyhow::ensure!(!value["status"].as_str().is_some_and(|s| !s.contains("SUCCEEDED")), "YouTube Music rejected the change");
-    Ok(true)
+    Ok(Added::All)
+}
+
+/// The songs an edit's answer says it added.
+fn added_ids(answer: &Value) -> Vec<String> {
+    let results = answer["playlistEditResults"].as_array();
+    results.into_iter().flatten().filter_map(|r| r["playlistEditVideoAddedResultData"]["videoId"].as_str()).map(str::to_owned).collect()
 }
 
 /// The account's playlists that have the song, as youtube.com's "Save to playlist" ticks
@@ -3872,6 +3904,14 @@ mod tests {
         assert!(!takes_like_away(&Ok(Some(SongRating::Indifferent))));
         assert!(!takes_like_away(&Ok(None)));
         assert!(!takes_like_away(&Err(anyhow::anyhow!("couldn't read it"))));
+    }
+
+    #[test]
+    fn an_add_that_drops_duplicates_says_which_songs_went_in() {
+        let added = |v: &str| json!({"playlistEditVideoAddedResultData": {"videoId": v, "setVideoId": "s"}});
+        let answer = json!({"status": "STATUS_SUCCEEDED", "playlistEditResults": [added("b"), added("c")]});
+        assert_eq!(added_ids(&answer), ["b", "c"]);
+        assert!(added_ids(&json!({"status": "STATUS_SUCCEEDED"})).is_empty());
     }
 
     #[test]

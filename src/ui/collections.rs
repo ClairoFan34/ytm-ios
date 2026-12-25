@@ -93,6 +93,8 @@ impl App {
         } else {
             self.download_kept(&playlist_id, tracks);
         }
+        // A phone adds what's new at once, and offers the rest.
+        let duplicates = if duplicates == Duplicates::Ask && super::phone::on() { Duplicates::AddNew } else { duplicates };
         self.backend.request(Req::AddToPlaylist { playlist_id, tracks: tracks.to_vec(), duplicates, done });
     }
 
@@ -172,13 +174,7 @@ impl App {
             (_, Some(o)) => tracks.iter().filter(|t| o.c.tracks.iter().any(|s| s.id == t.id)).map(|t| t.title.clone()).collect(),
             (_, None) => Vec::new(),
         };
-        let cards = self.library.as_ref().map(|l| l.playlists.as_slice()).or(self.sidebar_cache.as_deref()).unwrap_or_default();
-        let playlist_title = cards
-            .iter()
-            .find(|c| matches!(&c.target, Target::Playlist(p) if *p == playlist_id))
-            .map(|c| c.title.clone())
-            .or_else(|| self.lists.get(&playlist_id).map(|o| o.c.title.clone()))
-            .unwrap_or_default();
+        let playlist_title = self.playlist_title(&playlist_id);
         // Another dialog opened meanwhile stays, and the mini player shows none: Done's
         // question waits for it to close (even the Add to playlist dialog opened again, with
         // picks not made yet), and any other answer is a toast. Otherwise the Add to playlist
@@ -196,6 +192,16 @@ impl App {
             }
             _ => self.toast(crate::tr!("status-not-added-duplicates", title = playlist_title.as_str(), count = tracks.len())),
         }
+    }
+
+    pub(super) fn playlist_title(&self, id: &str) -> String {
+        let cards = self.library.as_ref().map(|l| l.playlists.as_slice()).or(self.sidebar_cache.as_deref()).unwrap_or_default();
+        cards
+            .iter()
+            .find(|c| matches!(&c.target, Target::Playlist(p) if p == id))
+            .map(|c| c.title.clone())
+            .or_else(|| self.lists.get(id).map(|o| o.c.title.clone()))
+            .unwrap_or_default()
     }
 
     /// The listener's playlists songs can be added to, pinned ones first, that `query` matches.

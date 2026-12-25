@@ -5,6 +5,7 @@
 
 mod ab_loop;
 mod account;
+mod already;
 mod actions;
 mod arrive;
 mod artist_photo;
@@ -1193,6 +1194,10 @@ pub struct App {
     library_removals: undo::LibraryRemovals,
     /// The folder a toast's Open folder opens, with the toast it's for (an export's).
     toast_folder: Option<(String, std::path::PathBuf)>,
+    /// What the Add anyway button of a phone's "Already in" toast adds, and the ones
+    /// waiting their turn.
+    offer: Option<already::Offer>,
+    offers: std::collections::VecDeque<already::Offer>,
     /// Whether the downloads move to the folder by the app's new name.
     move_downloads: move_downloads::MoveDownloads,
 
@@ -1895,6 +1900,8 @@ impl App {
             undo: None,
             library_removals: Default::default(),
             toast_folder: None,
+            offer: None,
+            offers: Default::default(),
             move_downloads: move_downloads::MoveDownloads::new(get(move_downloads::ASKED_KEY)),
             actions: Vec::new(),
             dialog: None,
@@ -2606,7 +2613,7 @@ impl App {
     /// folder, if it has one.
     fn toast_hold(&self) -> f32 {
         let secs = self.look().app.toast_look.secs.max(1.5);
-        if self.undo.is_some() || self.shown_folder().is_some() { secs.max(7.0) } else { secs }
+        if self.undo.is_some() || self.shown_folder().is_some() || self.shown_offer().is_some() { secs.max(7.0) } else { secs }
     }
 
     /// Settings › Storage's Clear cache, once asked. An update that's downloading or
@@ -2989,6 +2996,9 @@ impl eframe::App for App {
             self.settle();
             if let Some(msg) = self.toast_after_unlike.take() {
                 self.toast = Some((msg, wall));
+                ctx.request_repaint();
+            } else if let Some(offer) = self.offers.pop_front() {
+                self.offer(offer);
                 ctx.request_repaint();
             }
         } else if self.undo.is_some()
