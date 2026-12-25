@@ -134,10 +134,26 @@ static UIImage *card(NSDictionary *about, NSArray<NSDictionary *> *lines, UIImag
 
 - (void)share:(UIBarButtonItem *)from {
     UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:@[ self.image ] applicationActivities:nil];
-    // An iPad points it at the button. An iPhone given one too makes a popover of it, partly
-    // off the screen, instead of the sheet from below.
-    if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad) sheet.popoverPresentationController.barButtonItem = from;
-    [self presentViewController:sheet animated:YES completion:nil];
+    if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad) {
+        // An iPad points it at the button.
+        sheet.popoverPresentationController.barButtonItem = from;
+        [self presentViewController:sheet animated:YES completion:nil];
+        return;
+    }
+    // Over this app's own window, an iPhone lays the sheet out as if the screen were on its
+    // side, and most of it is off the edge. From a window of its own it comes up as usual.
+    UIWindowScene *scene = self.view.window.windowScene;
+    if (!scene) return;
+    UIWindow *over = [[UIWindow alloc] initWithWindowScene:scene];
+    over.rootViewController = [UIViewController new];
+    over.hidden = NO;
+    // The handler holds the window until the sheet is gone.
+    __weak UIActivityViewController *weakSheet = sheet;
+    sheet.completionWithItemsHandler = ^(UIActivityType type, BOOL completed, NSArray *items, NSError *error) {
+        over.hidden = YES;
+        weakSheet.completionWithItemsHandler = nil;
+    };
+    [over.rootViewController presentViewController:sheet animated:YES completion:nil];
 }
 @end
 
