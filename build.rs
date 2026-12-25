@@ -9,8 +9,9 @@ fn main() {
         println!("cargo:rerun-if-changed=ios/native.m");
         println!("cargo:rerun-if-changed=ios/media.m");
         println!("cargo:rerun-if-changed=ios/carplay.m");
+        println!("cargo:rerun-if-changed=ios/lyriccard.m");
         cc::Build::new()
-            .files(["ios/native.m", "ios/media.m", "ios/carplay.m"])
+            .files(["ios/native.m", "ios/media.m", "ios/carplay.m", "ios/lyriccard.m"])
             .flag("-fobjc-arc")
             .flag("-Wno-deprecated-declarations")
             .flag("-Wno-unused-parameter")
