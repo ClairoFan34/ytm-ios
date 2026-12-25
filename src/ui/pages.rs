@@ -4431,7 +4431,9 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         let mut netease_enabled = false;
         for (i, entry) in app.lyric_prefs.order.iter_mut().enumerate() {
             let (p, on) = *entry;
-            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+            // A phone's row is a finger tall, with what a source syncs under its name.
+            let phone = super::phone::on();
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), if phone { 44.0 } else { 34.0 }), Sense::hover());
             let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
             let mut enabled = on;
             let toggle = toggle(&mut row, &mut enabled, p.name());
@@ -4447,14 +4449,27 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
             }
             row.add_space(10.0);
             let kind = super::nowplaying::sync_label(p.sync());
-            row.label(egui::RichText::new(p.name()).font(theme::semibold(13.5)).color(if on { theme::text() } else { theme::text_dim() }));
-            row.label(egui::RichText::new(kind).font(theme::regular(12.0)).color(theme::text_dim()));
+            let name = egui::RichText::new(p.name()).font(theme::semibold(13.5)).color(if on { theme::text() } else { theme::text_dim() });
+            let kind = egui::RichText::new(kind).font(theme::regular(12.0)).color(theme::text_dim());
+            if !phone {
+                row.label(name.clone());
+                row.label(kind.clone());
+            }
             row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add_enabled(i + 1 < n, egui::Button::new("↓").min_size(vec2(28.0, 24.0))).on_hover_text(tr!("settings-lower")).clicked() {
-                    swap = Some((i, i + 1));
+                for (sign, enabled, tip, to) in [("↓", i + 1 < n, tr!("settings-lower"), i + 1), ("↑", i > 0, tr!("settings-higher"), i.wrapping_sub(1))] {
+                    let resp = ui.add_enabled(enabled, egui::Button::new(sign).min_size(vec2(28.0, 24.0)));
+                    if widgets::finger(ui, resp).on_hover_text(tip).clicked() {
+                        swap = Some((i, to));
+                    }
                 }
-                if ui.add_enabled(i > 0, egui::Button::new("↑").min_size(vec2(28.0, 24.0))).on_hover_text(tr!("settings-higher")).clicked() {
-                    swap = Some((i, i - 1));
+                // In what the arrows leave, so a long name is cut short instead of running under them.
+                if phone {
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.add_space(5.0);
+                        ui.add(egui::Label::new(name).truncate());
+                        ui.add(egui::Label::new(kind).truncate());
+                    });
                 }
             });
         }
