@@ -14,6 +14,11 @@ status-not-added-duplicates =
         [one] Not added: it's already in “{ $title }”
        *[other] Nothing added: some of these songs are already in “{ $title }”
     }
+status-already-in = Already in “{ $title }”
+status-all-already-in = All { $count } are already in “{ $title }”
+status-some-already-in = Some of these are already in “{ $title }”
+status-added-some-already-in = Added { $added }. { $skipped } already in “{ $title }”
+status-remove-from-it = Remove
 status-playlist-deleted = Playlist deleted
 status-added-liked = Added to Liked Music
 status-sign-in-like = Sign in to like songs

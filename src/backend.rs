@@ -762,8 +762,9 @@ pub enum Resp {
     RemovedFromLibrary { target: Target, result: Result<String, String> },
     /// `done`, here and below: an answer to an add the Add to playlist dialog's Done sent.
     AddedToPlaylist { id: String, video_ids: Vec<String>, error: Option<String>, done: bool },
-    /// None of `tracks` went in: some are in the playlist already ([`ytm::Duplicates::Ask`]).
-    AlreadyInPlaylist { id: String, tracks: Vec<Track>, done: bool },
+    /// Some of `tracks` are in the playlist already. `added`: the ones that went in
+    /// ([`ytm::Duplicates::AddNew`]); `None`, none did and which are there isn't known.
+    AlreadyInPlaylist { id: String, tracks: Vec<Track>, added: Option<Vec<String>>, done: bool },
     /// The playlists that have the song (`None`: YouTube Music didn't say).
     PlaylistsWith { video_id: String, ids: Option<HashSet<String>> },
     /// YouTube Music answered a song dragged to a new place.
@@ -2367,8 +2368,10 @@ impl Backend {
                     let video_ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
                     // A failure says which songs too, so they stop showing in the playlist.
                     match ytm::add_videos(api, &playlist_id, &video_ids, duplicates).await {
-                        Ok(true) => Resp::AddedToPlaylist { id: playlist_id, video_ids, error: None, done },
-                        Ok(false) => Resp::AlreadyInPlaylist { id: playlist_id, tracks, done },
+                        Ok(ytm::Added::All) => Resp::AddedToPlaylist { id: playlist_id, video_ids, error: None, done },
+                        Ok(ytm::Added::Only(added)) if added.len() == video_ids.len() => Resp::AddedToPlaylist { id: playlist_id, video_ids, error: None, done },
+                        Ok(ytm::Added::Only(added)) => Resp::AlreadyInPlaylist { id: playlist_id, tracks, added: Some(added), done },
+                        Ok(ytm::Added::Refused) => Resp::AlreadyInPlaylist { id: playlist_id, tracks, added: None, done },
                         Err(e) => {
                             log::warn!("{what} failed: {e:#}");
                             Resp::AddedToPlaylist { id: playlist_id, video_ids, error: Some(crate::tr!("backend-error", operation = what, error = e.to_string())), done }

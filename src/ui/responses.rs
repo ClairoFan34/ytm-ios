@@ -910,10 +910,14 @@ impl App {
                 let quiet = done && self.done_adds.answered(&id, &video_ids);
                 self.on_playlist_changed(id, PlaylistChange::Added, !quiet);
             }
-            Resp::AlreadyInPlaylist { id, tracks, done } => {
+            Resp::AlreadyInPlaylist { id, tracks, added, done } => {
                 let video_ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
                 let from_done = done && self.done_adds.answered(&id, &video_ids);
-                self.already_in_playlist(id, tracks, from_done);
+                if super::phone::on() {
+                    self.some_already_there(id, tracks, added);
+                } else {
+                    self.already_in_playlist(id, tracks, from_done);
+                }
             }
             Resp::PlaylistsWith { video_id, ids } => {
                 let ids = ids.map(|mut ids| {
@@ -921,10 +925,20 @@ impl App {
                     ids.retain(|id| !self.removal_pending(id, &video_id));
                     ids
                 });
+                let mut early = Vec::new();
+                let mut song = Vec::new();
                 if let Some(Dialog::PickPlaylist { tracks, ticks, .. }) = &mut self.dialog
                     && matches!(&tracks[..], [t] if t.id == video_id)
                 {
+                    // Ticked before YouTube Music said it's there already.
+                    early = ticks.ticked_of(ids.as_ref());
+                    song = tracks.clone();
                     ticks.answered(ids);
+                }
+                if super::phone::on() {
+                    for id in early {
+                        self.there_already_in_sheet(id, song.clone(), false);
+                    }
                 }
             }
             Resp::AddedToPlaylist { id, video_ids, error: Some(e), done } => {
@@ -1261,7 +1275,7 @@ impl App {
     }
 
     /// Apply an acknowledged playlist change.
-    fn on_playlist_changed(&mut self, id: String, change: PlaylistChange, show_toast: bool) {
+    pub(super) fn on_playlist_changed(&mut self, id: String, change: PlaylistChange, show_toast: bool) {
         self.request_library();
         // A sort taken waits on, for the reload in its order; anything else ends it.
         match self.sorting.get_mut(&id) {
@@ -1356,6 +1370,7 @@ impl App {
         // So are picks of its playlists, and questions about adding to them.
         super::dialogs::forget_account(&mut self.dialog, &mut self.done_adds);
         self.toast_after_unlike = None;
+        self.forget_offers();
         self.ratings.reset();
         self.related.sync_account(self.backend.api().epoch());
         self.suggested.sync_account(self.backend.api().epoch());
