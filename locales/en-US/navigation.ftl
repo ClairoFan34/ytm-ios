@@ -73,6 +73,7 @@ nav-similar-artists = Fans might also like
 nav-library-sign-in = Sign in to see your playlists, liked songs and history.
 nav-upload-music = Upload music
 nav-upload-drop = Or drop audio files anywhere on the window. MP3, M4A, FLAC, OGG and WMA.
+nav-upload-drop-iphone = You can upload MP3, M4A, FLAC, OGG and WMA files.
 nav-no-uploads = No uploads yet
 nav-open-folder = Open folder
 nav-kept-playlists = Kept playlists

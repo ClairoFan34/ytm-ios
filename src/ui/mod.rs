@@ -1200,6 +1200,8 @@ pub struct App {
     offers: std::collections::VecDeque<already::Offer>,
     /// Whether the downloads move to the folder by the app's new name.
     move_downloads: move_downloads::MoveDownloads,
+    /// Write what's kept between runs this frame, not at the next auto-save.
+    save_now: bool,
 
     // updates
     updater: Option<crate::update::Updater>,
@@ -1903,6 +1905,7 @@ impl App {
             offer: None,
             offers: Default::default(),
             move_downloads: move_downloads::MoveDownloads::new(get(move_downloads::ASKED_KEY)),
+            save_now: false,
             actions: Vec::new(),
             dialog: None,
             done_adds: Default::default(),
@@ -2944,6 +2947,12 @@ impl eframe::App for App {
         self.occluded = shown && ctx.input(|i| i.viewport().occluded == Some(true));
         self.window_hidden = self.in_tray || minimized || self.occluded;
         self.save_hidden(ctx, frame);
+        if std::mem::take(&mut self.save_now)
+            && let Some(storage) = frame.storage_mut()
+        {
+            eframe::App::save(self, storage);
+            storage.flush();
+        }
         self.trim_hidden(ctx);
         comments::sweep_gifs();
         self.ask_lyrics(ctx);

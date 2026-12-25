@@ -1039,7 +1039,9 @@ fn lobby(app: &mut App, ui: &mut Ui) {
     settings_card(ui, |ui| {
         let hint = app.account_name.clone().unwrap_or_else(|| crate::tr!("jam-guest").to_owned());
         setting_row(ui, crate::tr!("jam-name"), Some(crate::tr!("jam-name-desc")), |ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(200.0, 36.0), Sense::hover());
+            // A phone held up has it under the label, across the card.
+            let width = if super::phone::upright() { ui.available_width() } else { 200.0 };
+            let (rect, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());
             ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(0.08));
             let inner = rect.shrink2(vec2(12.0, 4.0));
             ui.put(
