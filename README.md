@@ -19,7 +19,7 @@ An unofficial YouTube Music app for iPhone, built from [Aeri](https://github.com
 
 ## What it does
 
-- A phone layout for Home, Explore, search, albums, artists and your library, upright or sideways
+- A phone layout for Home, Explore, search, albums, artists and your library, upright or sideways. Hold a cover to open its menu
 - Now playing with like, comments and Save under the song, and Up next, Lyrics and Related along the bottom. Swipe sideways between the lyrics, the cover and the queue
 - Synced lyrics, full screen, and a few lines shared as a picture
 - A queue you can drag to reorder, with swipes to play next or remove a song. Your own playlists can be reordered the same way
@@ -29,6 +29,7 @@ An unofficial YouTube Music app for iPhone, built from [Aeri](https://github.com
 - Home Screen and Lock Screen widgets, and an extra play button for Control Center or the Action button (full download only)
 - On mobile data, a song loads about two minutes ahead instead of all at once
 - Downloads and an offline mode, with a page that shows and frees the space used
+- A message when a song is already in a playlist, with Add anyway
 - Playlist folders, pins for Listen again, new releases from artists you follow, and a choice of app icons
 
 <table>
@@ -109,7 +110,7 @@ The version in a source ends in the iPhone build number: 0.5.5 is build 5 of the
 
 ## Status and limits
 
-This is an early release, **mostly tested in the iOS Simulator only**. Much of it has not been checked on a real iPhone, including downloads surviving an update, offline mode on signal loss, widget buttons, automatic Shortcuts triggers, asking Siri by voice and AirPlay. Features that need a signed-in account, including your playlists and liked songs, have had limited testing.
+This is an early release, **mostly tested in the iOS Simulator only**. Much of it has not been checked on a real iPhone, including downloads surviving an update, offline mode on signal loss, widget buttons, automatic Shortcuts triggers, asking Siri by voice and AirPlay. Features that need a signed-in account, including your playlists and liked songs, have had limited testing. The SideStore and LiveContainer sources haven't been tried on a phone.
 
 Siri and Shortcuts list your playlists only after the app has been opened once following an install or update.
 
