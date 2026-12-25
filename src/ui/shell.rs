@@ -3262,7 +3262,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         widgets::visible_rows_around(ui, queue.len(), start, gap, |ui, i| {
             let entry = &queue[i];
             let t = &entry.track;
-            row_drag::slid_row(ui, list, held, (i, &t.id), playing, gap, still, |ui| {
+            row_drag::slid_row(ui, list, held, None, (i, &t.id), playing, gap, still, |ui| {
                 let current = i == start && has_current;
                 if movable && !picking && !current {
                     row_drag::grip_entry(ui, drag, list, i, entry);
@@ -3294,7 +3294,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
                 }
             });
         });
-        if let Some(d) = row_drag::feedback_slid(ui, drag, list, held) {
+        if let Some(d) = row_drag::feedback_slid(ui, drag, list, held, ui.clip_rect().y_range()) {
             acts.push(Action::QueueMove { from: d.from, gap: d.gap, id: d.id, entry: d.entry });
         }
         if movable && let Some((gap, track)) = row_drag::receive(ui, drag, list, places) {

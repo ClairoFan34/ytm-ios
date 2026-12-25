@@ -111,12 +111,17 @@ fn grip_track(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, t: &T
 /// The handle a phone's queue rows are moved by, at `rect`: a finger there takes the song at
 /// once, as nothing else is done with it. Call after building the row.
 pub fn handle(ui: &Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, entry: &Entry, rect: Rect) {
+    handle_track(ui, drag, list, i, &entry.track, entry.jam_id(), rect);
+}
+
+/// [`handle`] for a list of songs that isn't the queue: a playlist of your own.
+pub fn handle_track(ui: &Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, t: &Track, entry: Option<&str>, rect: Rect) {
     let resp = super::widgets::named(ui.interact(rect, list.with(("handle", i)), Sense::CLICK | Sense::DRAG), crate::tr!("ui-move-song"));
     // Clicks too, so a finger resting on it isn't a long press on the row beneath.
     if resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
         // Not the list's to scroll with, from the press on.
         ui.ctx().set_dragged_id(resp.id);
-        *drag = Some(RowDrag { list, from: i, track: entry.track.clone(), entry: entry.jam_id().map(str::to_owned), seen: ui.ctx().cumulative_frame_nr(), handle: true });
+        *drag = Some(RowDrag { list, from: i, track: t.clone(), entry: entry.map(str::to_owned), seen: ui.ctx().cumulative_frame_nr(), handle: true });
         super::phone::tap(super::phone::Tap::Firm);
     }
 }
@@ -205,7 +210,7 @@ pub fn receive(ui: &Ui, drag: &mut Option<RowDrag>, list: Id, rows: Rows) -> Opt
     None
 }
 
-// The queue's own moves slide: while a song is held the others glide aside to leave its
+// The queue's and a playlist's own moves slide: while a song is held the others glide aside to leave its
 // place open, and let go, it glides into it. The line is left for songs from other lists.
 
 /// How long a row takes to cover most of its way, at the theme's usual speed.
@@ -275,14 +280,39 @@ fn shift(i: usize, from: usize, to: usize, current: Option<usize>, h: f32, gap: 
     y(moved(i), current.map(moved)) - y(i, current)
 }
 
+/// A move that was taken back (YouTube refused it): the song is at `at` again and slides
+/// there from `was`, the others with it. Counted as the list is now.
+#[derive(Clone, Copy)]
+pub struct Back {
+    pub at: usize,
+    pub was: usize,
+    /// How long ago it was taken back.
+    pub secs: f32,
+}
+
+/// The time a slide closes most of its way in; 0 when rows move at once.
+fn slide_tau(still: bool) -> f32 {
+    if still { 0.0 } else { SLIDE_SECS * theme::motion() / 0.65 }
+}
+
+/// How far row `i` is still from its place after `back`.
+fn back_off(i: usize, back: Back, h: f32, tau: f32) -> f32 {
+    if tau <= 0.0 {
+        return 0.0;
+    }
+    let off = shift(i, back.at, back.was, None, h, 0.0) * (-back.secs / tau).exp();
+    if off.abs() < 0.5 { 0.0 } else { off }
+}
+
 /// Builds row `i` (song `id`) of a sliding list where it is this frame: `current` and `gap`
 /// are as for [`shift`], and `still` moves it at once, for Reduce Motion.
-pub fn slid_row(ui: &mut Ui, list: Id, held: Option<Held>, (i, id): (usize, &str), current: Option<usize>, gap: f32, still: bool, row: impl FnOnce(&mut Ui)) {
+#[allow(clippy::too_many_arguments)]
+pub fn slid_row(ui: &mut Ui, list: Id, held: Option<Held>, back: Option<Back>, (i, id): (usize, &str), current: Option<usize>, gap: f32, still: bool, row: impl FnOnce(&mut Ui)) {
     let h = row_height(ui);
     let slot = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), h - ui.spacing().item_spacing.y));
     let state: Sliding = ui.data(|d| d.get_temp(sliding_id(list))).unwrap_or_default();
     let dt = ui.input(|i| i.stable_dt).min(1.0 / 20.0);
-    let tau = if still { 0.0 } else { SLIDE_SECS * theme::motion() / 0.65 };
+    let tau = slide_tau(still);
     let keep = if tau > 0.0 { (-dt / tau).exp() } else { 0.0 };
     let ease = |from: f32, to: f32| {
         let y = to + (from - to) * keep;
@@ -310,6 +340,12 @@ pub fn slid_row(ui: &mut Ui, list: Id, held: Option<Held>, (i, id): (usize, &str
     if dy != aim {
         ui.ctx().request_repaint();
     }
+    let returning = back.map_or(0.0, |b| back_off(i, b, h, tau));
+    if returning != 0.0 {
+        dy += returning;
+        landed |= back.is_some_and(|b| b.at == i);
+        ui.ctx().request_repaint();
+    }
 
     // Its own `Ui`, moved: the list's layout stays put, and the list still clips it.
     let mut child = ui.new_child(egui::UiBuilder::new().id_salt("slid").max_rect(slot.translate(vec2(0.0, dy))));
@@ -326,7 +362,8 @@ pub fn slid_row(ui: &mut Ui, list: Id, held: Option<Held>, (i, id): (usize, &str
 }
 
 /// `feedback` for a sliding list: no line, and the song let go glides into its place.
-pub fn feedback_slid(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, held: Option<Held>) -> Option<Dropped> {
+/// `see` is the part of the list not under a bar: a song held at its edge scrolls.
+pub fn feedback_slid(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, held: Option<Held>, see: egui::Rangef) -> Option<Dropped> {
     let (from, id) = keep(ui, drag, list)?;
     // The system took the finger away (a call, a gesture of its own): nothing moves.
     if ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Touch { phase: egui::TouchPhase::Cancel, .. }))) {
@@ -335,7 +372,6 @@ pub fn feedback_slid(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, held: Op
         return None;
     }
     let (pos, down, dt) = ui.input(|i| (i.pointer.latest_pos().or(i.pointer.interact_pos()), i.pointer.primary_down(), i.stable_dt));
-    let clip = ui.clip_rect();
     let width = ui.max_rect().x_range();
     let handle = drag.as_ref().is_some_and(|d| d.handle);
     let at = pos.map(|p| if handle { pos2(width.min + 28.0, p.y) } else { p });
@@ -355,7 +391,7 @@ pub fn feedback_slid(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, held: Op
         return (to != from).then_some(Dropped { from, gap, id, entry });
     }
     if let Some(p) = pos.filter(|p| p.x >= width.min - SIDE_MARGIN && p.x <= width.max + SIDE_MARGIN) {
-        let speed = edge_speed(p.y, clip.top(), clip.bottom());
+        let speed = edge_speed(p.y, see.min, see.max);
         if speed != 0.0 {
             ui.scroll_with_delta(Vec2::new(0.0, speed * dt));
         }
@@ -1016,6 +1052,17 @@ mod tests {
         assert_eq!(shifts(2, 2, None, 0.0), [0.0; 6]);
         // Past the song playing, which moves up and takes the space under it along.
         assert_eq!(shifts(0, 3, Some(2), 4.0), [34.0, -10.0, -10.0, -10.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_move_taken_back_starts_where_it_was() {
+        let at = |i, secs, tau| super::back_off(i, super::Back { at: 1, was: 4, secs }, 10.0, tau);
+        // The song is back at 1, drawn first where it was (3 rows lower); those it
+        // passes are drawn a row higher, and the rest are left alone.
+        assert_eq!((0..6).map(|i| at(i, 0.0, 0.1)).collect::<Vec<_>>(), [0.0, 30.0, -10.0, -10.0, -10.0, 0.0]);
+        assert_eq!(at(1, 1.0, 0.1), 0.0);
+        // Reduce Motion: at once.
+        assert_eq!(at(1, 0.0, 0.0), 0.0);
     }
 
     #[test]

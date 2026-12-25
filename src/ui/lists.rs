@@ -87,6 +87,9 @@ pub struct Opened {
 /// with the order from before them, so loads wait until all are answered.
 struct Moves {
     pending: HashSet<u64>,
+    /// Each move's number, entry and the one that followed it before.
+    undo: Vec<(u64, String, Option<String>)>,
+    refused: HashSet<u64>,
     /// A load was asked for meanwhile, or a move failed.
     reload: bool,
     last_sent: Instant,
@@ -156,6 +159,8 @@ pub struct Lists {
     moves: HashMap<String, Moves>,
     /// Numbers the moves. Never reset, so an answer to an old one can't pass for a new one's.
     move_ids: u64,
+    /// The playlist, the row a refused move put back, where it was taken from, and when.
+    back: Option<(String, usize, usize, Instant)>,
     /// Likes and playlist additions and removals made here lately. YouTube Music goes on listing the
     /// old state for a while after it takes an edit, so lists that arrive are corrected with these.
     pub edits: RecentEdits,
@@ -214,10 +219,39 @@ impl Lists {
     /// Returns the number its answer goes by.
     pub fn move_sent(&mut self, id: &str) -> u64 {
         self.move_ids += 1;
-        let m = self.moves.entry(id.to_owned()).or_insert(Moves { pending: HashSet::new(), reload: false, last_sent: Instant::now() });
+        let m = self.moves.entry(id.to_owned()).or_insert(Moves { pending: HashSet::new(), undo: Vec::new(), refused: HashSet::new(), reload: false, last_sent: Instant::now() });
         m.pending.insert(self.move_ids);
         m.last_sent = Instant::now();
         self.move_ids
+    }
+
+    /// How to take the move back if it's refused: entry `set_id` was before `next` (`None`:
+    /// at the end).
+    pub fn move_from(&mut self, id: &str, move_id: u64, set_id: String, next: Option<String>) {
+        if let Some(m) = self.moves.get_mut(id) {
+            m.undo.push((move_id, set_id, next));
+        }
+    }
+
+    /// A row of `id` put back just now: where it is, where it was, and how long ago.
+    pub fn moved_back(&self, id: &str) -> Option<(usize, usize, f32)> {
+        let (list, at, was, when) = self.back.as_ref()?;
+        let secs = when.elapsed().as_secs_f32();
+        (list == id && secs < 1.0).then_some((*at, *was, secs))
+    }
+
+    /// Put the refused moves' entries back, the last made first.
+    fn take_back(&mut self, id: &str, refused: Vec<(u64, String, Option<String>)>) {
+        let one = refused.len() == 1;
+        for (_, set_id, next) in refused.into_iter().rev() {
+            let Some(c) = self.collection_mut(id) else { return };
+            let row = |set: &str| c.set_ids.iter().position(|s| s.as_deref() == Some(set));
+            let (Some(from), Some(gap)) = (row(&set_id), next.as_deref().map_or(Some(c.tracks.len()), row)) else { continue };
+            if c.move_row(from, gap).is_some() && one {
+                let at = if gap > from { gap - 1 } else { gap };
+                self.back = Some((id.to_owned(), at, from, Instant::now()));
+            }
+        }
     }
 
     /// Moves of it are still being told to YouTube Music: a load of it waits for them.
@@ -238,11 +272,17 @@ impl Lists {
             return None;
         }
         m.reload |= !ok;
+        if !ok {
+            m.refused.insert(move_id);
+        }
         if !m.pending.is_empty() {
             return None;
         }
         let reload = m.reload;
-        self.moves.remove(id);
+        if let Some(m) = self.moves.remove(id) {
+            let refused = m.undo.into_iter().filter(|u| m.refused.contains(&u.0)).collect();
+            self.take_back(id, refused);
+        }
         if reload { self.load(id, false, true) } else { None }
     }
 
@@ -1027,6 +1067,33 @@ pub(super) mod tests {
         assert!(!lists.loading("PL1"));
         assert!(lists.move_answered("PL1", second, true).is_some());
         assert!(lists.loading("PL1"));
+    }
+
+    #[test]
+    fn a_refused_move_is_put_back() {
+        let mut lists = Lists::default();
+        load_whole(&mut lists, "PL1", &["a", "b", "c", "d"], &[]);
+        let send = |lists: &mut Lists, from: usize, gap: usize| {
+            let c = lists.collection_mut("PL1").unwrap();
+            let next = c.set_ids.get(from + 1).cloned().flatten();
+            let (set, _) = c.move_row(from, gap).unwrap();
+            let m = lists.move_sent("PL1");
+            lists.move_from("PL1", m, set, next);
+            m
+        };
+        let m = send(&mut lists, 0, 3);
+        assert_eq!(songs(&lists, "PL1"), ["b", "c", "a", "d"]);
+        lists.move_answered("PL1", m, false);
+        assert_eq!(songs(&lists, "PL1"), ["a", "b", "c", "d"]);
+        // Where it is, and where it slides back from.
+        assert_eq!(lists.moved_back("PL1").map(|(at, was, _)| (at, was)), Some((0, 2)));
+        assert_eq!(lists.moved_back("PL2"), None);
+
+        // Two refused: the last made comes back first.
+        let (first, second) = (send(&mut lists, 3, 0), send(&mut lists, 1, 4));
+        lists.move_answered("PL1", first, false);
+        lists.move_answered("PL1", second, false);
+        assert_eq!(songs(&lists, "PL1"), ["a", "b", "c", "d"]);
     }
 
     #[test]

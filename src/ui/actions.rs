@@ -437,11 +437,13 @@ impl App {
                 }
                 let Some(c) = self.current_collection().filter(|c| c.owned && !c.is_album && c.tracks.get(from).is_some_and(|t| t.id == id)) else { return };
                 let playlist_id = c.id.clone();
+                let was_before = c.set_ids.get(from + 1).cloned().flatten();
                 match c.move_row(from, gap) {
                     Some((set_id, before)) => {
                         // Picked rows go by number.
                         self.selection.clear();
                         let move_id = self.lists.move_sent(&playlist_id);
+                        self.lists.move_from(&playlist_id, move_id, set_id.clone(), was_before);
                         self.backend.request(Req::MoveInPlaylist { playlist_id, move_id, set_id, before });
                     }
                     None => self.toast(crate::tr!("status-playlist-reload")),
