@@ -2182,6 +2182,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     }
     let rows = Rows::new(app, now);
     let accent = app.accent_color();
+    let scrolled = app.page_scrolled;
     let Some(a) = &mut app.artist else { return };
     let subscribing = app.subscriptions.busy();
     let acts = &mut app.actions;
@@ -2204,7 +2205,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let uploaded = crate::ytm::uploaded(id);
     // On a phone the whole photo, fading into the page; else a hero banner fading into it.
     let head = if super::phone::on() {
-        super::artist_photo::header(ui, &a.banner, accent)
+        super::artist_photo::header(ui, &a.banner, accent, scrolled)
     } else {
         let w = ui.available_width();
         let hero_h = (w * 0.34).clamp(240.0, 380.0);

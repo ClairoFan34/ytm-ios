@@ -1,5 +1,5 @@
-//! The photo at the top of an artist's page on a phone: all of it, at its own shape, fading
-//! into the page wherever it nears the name, the buttons or the screen's other things.
+//! The photo at the top of an artist's page on a phone: all of it, at its own shape, below the
+//! search box, nothing laid over it but the name at its foot, where it fades into the page.
 //! YouTube lists only a 2.4:1 cut of it, so it's asked for again without the cut.
 
 use egui::{Color32, Rect, Ui, lerp, pos2, vec2};
@@ -14,7 +14,7 @@ const UNKNOWN: f32 = 4.0 / 3.0;
 /// The name, numbers and two rows of buttons beside the photo on a phone on its side.
 const BESIDE_H: f32 = 176.0;
 /// How far up from its foot an upright phone's photo has the name and numbers over it.
-const UNDER: f32 = 76.0;
+const UNDER: f32 = 40.0;
 
 /// Where the header's words go.
 pub(super) struct Header {
@@ -38,7 +38,7 @@ struct Fade {
 }
 
 /// Draws the photo, takes its room on the page, and says where the words go.
-pub(super) fn header(ui: &mut Ui, banner: &[Thumb], accent: Color32) -> Header {
+pub(super) fn header(ui: &mut Ui, banner: &[Thumb], accent: Color32, scrolled: f32) -> Header {
     let screen = ui.ctx().content_rect();
     let from = ui.cursor().min;
     let width = ui.available_width();
@@ -49,11 +49,13 @@ pub(super) fn header(ui: &mut Ui, banner: &[Thumb], accent: Color32) -> Header {
     let has = picture.is_some();
     if super::phone::sideways() {
         // Beside the name and buttons, so it stands whole on a screen with little height.
-        let tallest = (screen.height() - 120.0).clamp(160.0, 300.0);
-        let w = if has { (tallest * aspect).min((screen.right() - from.x) * 0.6).min(widest) } else { width };
+        // All that shows between the search box and the bar while the page is at its top.
+        let above = from.y + scrolled - screen.top();
+        let tallest = (screen.height() - super::phone::bar_h() - above).max(160.0);
+        let w = if has { (tallest * aspect).min((screen.right() - from.x) * 0.66).min(widest) } else { width };
         let h = if has { w / aspect } else { 130.0 };
         let img = Rect::from_min_size(pos2(screen.right() - w, from.y), vec2(w, h));
-        let fade = Fade { left: (w * 0.34).min(170.0), right: 28.0, top: 20.0, bottom: (h * 0.34).clamp(40.0, 100.0) };
+        let fade = Fade { left: (w * 0.34).min(170.0), right: 28.0, top: 0.0, bottom: (h * 0.34).clamp(40.0, 100.0) };
         draw(ui, picture, img, fade, accent);
         let column = if has { img.left() + fade.left * 0.5 - from.x } else { width * 0.6 }.max(220.0);
         let height = h.max(BESIDE_H);
@@ -68,18 +70,19 @@ pub(super) fn header(ui: &mut Ui, banner: &[Thumb], accent: Color32) -> Header {
             buttons: Some(Rect::from_min_size(pos2(from.x, top + 82.0), vec2(column, 96.0))),
         }
     } else {
-        let tallest = screen.height() * 0.62;
+        let tallest = screen.height() * 0.75;
         let w = if has { screen.width().min(widest).min(tallest * aspect) } else { screen.width() };
         let h = if has { w / aspect } else { 180.0 };
         let img = Rect::from_min_size(pos2(screen.center().x - w / 2.0, from.y), vec2(w, h));
         // Narrower than the screen (tall, or small), its sides fade too.
         let side = if w < screen.width() - 1.0 { 36.0 } else { 0.0 };
-        let fade = Fade { left: side, right: side, top: (h * 0.1).clamp(14.0, 34.0), bottom: (h * 0.38).clamp(80.0, 180.0) };
+        // It starts below the search box, clear to its top edge; only its last part fades.
+        let fade = Fade { left: side, right: side, top: 0.0, bottom: (h * 0.22).clamp(44.0, 96.0) };
         draw(ui, picture, img, fade, accent);
-        // The photo carries on behind the name and numbers, and is gone just above the buttons.
+        // The name sits on the faded foot, the numbers and buttons under the photo.
         let name_top = (img.bottom() - UNDER).max(from.y);
         let left = from.x + 4.0;
-        ui.allocate_exact_size(vec2(width, name_top + UNDER - from.y), egui::Sense::hover());
+        ui.allocate_exact_size(vec2(width, name_top + 74.0 - from.y), egui::Sense::hover());
         Header {
             name: pos2(left, name_top + 44.0),
             name_room: width - 8.0,
