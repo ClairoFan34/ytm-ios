@@ -53,7 +53,7 @@ for f in ios/icons/*.png; do
     others="$others --alternate-app-icon $name"
 done
 xcrun actool "$tmp/Assets.xcassets" --compile "$app" --platform $sdk --minimum-deployment-target 17.0 \
-    --app-icon AppIcon $others --output-partial-info-plist "$tmp/icon.plist" >/dev/null
+    --optimization space --app-icon AppIcon $others --output-partial-info-plist "$tmp/icon.plist" >/dev/null
 /usr/libexec/PlistBuddy -c "Merge $tmp/icon.plist" "$app/Info.plist"
 plutil -lint "$app/Info.plist" >/dev/null
 
