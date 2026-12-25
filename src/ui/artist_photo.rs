@@ -13,6 +13,8 @@ const ASK: u32 = 1440;
 const UNKNOWN: f32 = 4.0 / 3.0;
 /// The name, numbers and two rows of buttons beside the photo on a phone on its side.
 const BESIDE_H: f32 = 176.0;
+/// How far up from its foot an upright phone's photo has the name and numbers over it.
+const UNDER: f32 = 76.0;
 
 /// Where the header's words go.
 pub(super) struct Header {
@@ -72,12 +74,12 @@ pub(super) fn header(ui: &mut Ui, banner: &[Thumb], accent: Color32) -> Header {
         let img = Rect::from_min_size(pos2(screen.center().x - w / 2.0, from.y), vec2(w, h));
         // Narrower than the screen (tall, or small), its sides fade too.
         let side = if w < screen.width() - 1.0 { 36.0 } else { 0.0 };
-        let fade = Fade { left: side, right: side, top: (h * 0.1).clamp(14.0, 34.0), bottom: (h * 0.42).clamp(64.0, 220.0) };
+        let fade = Fade { left: side, right: side, top: (h * 0.1).clamp(14.0, 34.0), bottom: (h * 0.38).clamp(80.0, 180.0) };
         draw(ui, picture, img, fade, accent);
-        // The name starts where the photo's nearly gone, leaving the rest of it clear.
-        let name_top = img.bottom() - (h * 0.18).min(56.0);
+        // The photo carries on behind the name and numbers, and is gone just above the buttons.
+        let name_top = (img.bottom() - UNDER).max(from.y);
         let left = from.x + 4.0;
-        ui.allocate_exact_size(vec2(width, name_top + 70.0 - from.y), egui::Sense::hover());
+        ui.allocate_exact_size(vec2(width, name_top + UNDER - from.y), egui::Sense::hover());
         Header {
             name: pos2(left, name_top + 44.0),
             name_room: width - 8.0,

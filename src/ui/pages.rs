@@ -2261,7 +2261,8 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     if !numbers.is_empty() {
         ui.painter().text(head.numbers, Align2::LEFT_BOTTOM, numbers.join(" • "), theme::regular(14.0), faint);
     }
-    if head.buttons.is_none() {
+    // On an upright phone the photo's foot is all the room the buttons need above them.
+    if head.buttons.is_none() && !super::phone::on() {
         ui.add_space(18.0);
     }
     let buttons = |ui: &mut Ui| {
