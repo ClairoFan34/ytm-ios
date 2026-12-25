@@ -2202,44 +2202,55 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let queue = || songs().cloned().collect::<Vec<_>>();
     // An artist of your uploads: all your songs by them, as on the website.
     let uploaded = crate::ytm::uploaded(id);
-    // Hero banner fading into the page.
-    let w = ui.available_width();
-    // On a phone nearer square: a wide strip that narrow would show little of the picture.
-    let hero_h = if super::phone::sideways() { (w * 0.3).clamp(150.0, 200.0) } else if super::phone::on() { (w * 0.75).round() } else { (w * 0.34).clamp(240.0, 380.0) };
-    let (hero, _) = ui.allocate_exact_size(vec2(w, hero_h), Sense::hover());
-    if let Some(t) = a.banner.iter().max_by_key(|t| t.width) {
-        ui.painter().rect_filled(hero, theme::corner(14.0), theme::glass_panel(0.07));
-        widgets::paint_remote_fit(ui, &t.url, hero, theme::corner(14.0), Color32::WHITE, |size| {
-            // Without the plain bars some have at their sides.
-            let inside = crate::images::inside_bars(ui.ctx(), &t.url);
-            let uv = widgets::banner_uv(vec2(size.x * inside.span(), size.y), hero.size());
-            let across = |x: f32| egui::lerp(inside.min..=inside.max, x);
-            Rect::from_min_max(pos2(across(uv.min.x), uv.min.y), pos2(across(uv.max.x), uv.max.y))
-        });
+    // On a phone the whole photo, fading into the page; else a hero banner fading into it.
+    let head = if super::phone::on() {
+        super::artist_photo::header(ui, &a.banner, accent)
     } else {
-        ui.painter().rect_filled(hero, theme::corner(14.0), theme::with_alpha(accent, 0.25));
-    }
-    // The theme's darkening, fading in from 40 px above the middle; its top alpha reaches up
-    // to the banner's top edge instead of starting there in a hard line.
-    let [from, to] = crate::preset::active().app.header_gradient.unwrap_or([0.0, 0.85]).map(|a| a.clamp(0.0, 1.0));
-    let wash = egui::Rangef::new(hero.center().y - 40.0, hero.bottom());
-    super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(theme::corner(14.0) as u8), theme::corner(14.0), wash, from, to);
-    let base = hero.left_bottom() + vec2(28.0, -30.0);
-    // Behind the name and the subscriber count, at least as dark as the default darkening has
-    // it, so they read on a pale picture whatever the theme's darkening leaves there. What
-    // that takes on top of the theme's, wherever it's needed at all, only grows further down,
-    // so a row just under the count (descenders and all) says how much: held from the name's
-    // top down, fading in above it.
-    let t = egui::remap_clamp(base.y - 10.0, wash.min..=wash.max, 0.0..=1.0);
-    let scrim = 1.0 - (1.0 - 0.85 * t) / (1.0 - egui::lerp(from..=to, t)).max(1e-3);
-    if scrim > 0.002 {
-        super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(theme::corner(14.0) as u8), theme::corner(14.0), egui::Rangef::new(base.y - 210.0, base.y - 110.0), 0.0, scrim);
-    }
-    // Smaller on a phone, for a long name to fit its banner.
-    let room = hero.right() - 16.0 - base.x;
-    let name_w = |px: f32| ui.painter().layout_no_wrap(a.name.clone(), theme::bold(px), Color32::WHITE).size().x;
+        let w = ui.available_width();
+        let hero_h = (w * 0.34).clamp(240.0, 380.0);
+        let (hero, _) = ui.allocate_exact_size(vec2(w, hero_h), Sense::hover());
+        if let Some(t) = a.banner.iter().max_by_key(|t| t.width) {
+            ui.painter().rect_filled(hero, theme::corner(14.0), theme::glass_panel(0.07));
+            widgets::paint_remote_fit(ui, &t.url, hero, theme::corner(14.0), Color32::WHITE, |size| {
+                // Without the plain bars some have at their sides.
+                let inside = crate::images::inside_bars(ui.ctx(), &t.url);
+                let uv = widgets::banner_uv(vec2(size.x * inside.span(), size.y), hero.size());
+                let across = |x: f32| egui::lerp(inside.min..=inside.max, x);
+                Rect::from_min_max(pos2(across(uv.min.x), uv.min.y), pos2(across(uv.max.x), uv.max.y))
+            });
+        } else {
+            ui.painter().rect_filled(hero, theme::corner(14.0), theme::with_alpha(accent, 0.25));
+        }
+        // The theme's darkening, fading in from 40 px above the middle; its top alpha reaches up
+        // to the banner's top edge instead of starting there in a hard line.
+        let [from, to] = crate::preset::active().app.header_gradient.unwrap_or([0.0, 0.85]).map(|a| a.clamp(0.0, 1.0));
+        let wash = egui::Rangef::new(hero.center().y - 40.0, hero.bottom());
+        super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(theme::corner(14.0) as u8), theme::corner(14.0), wash, from, to);
+        let base = hero.left_bottom() + vec2(28.0, -30.0);
+        // Behind the name and the subscriber count, at least as dark as the default darkening has
+        // it, so they read on a pale picture whatever the theme's darkening leaves there. What
+        // that takes on top of the theme's, wherever it's needed at all, only grows further down,
+        // so a row just under the count (descenders and all) says how much: held from the name's
+        // top down, fading in above it.
+        let t = egui::remap_clamp(base.y - 10.0, wash.min..=wash.max, 0.0..=1.0);
+        let scrim = 1.0 - (1.0 - 0.85 * t) / (1.0 - egui::lerp(from..=to, t)).max(1e-3);
+        if scrim > 0.002 {
+            super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(theme::corner(14.0) as u8), theme::corner(14.0), egui::Rangef::new(base.y - 210.0, base.y - 110.0), 0.0, scrim);
+        }
+        super::artist_photo::Header {
+            name: base - vec2(0.0, 44.0),
+            name_room: hero.right() - 16.0 - base.x,
+            numbers: base - vec2(0.0, 18.0),
+            buttons: None,
+        }
+    };
+    // White over the darkened banner; on a phone it's over the page itself.
+    let (ink, faint) = if super::phone::on() { (theme::text(), theme::text_dim()) } else { (Color32::WHITE, theme::text_dim()) };
+    // Smaller on a phone, for a long name to fit its room.
+    let room = head.name_room;
+    let name_w = |px: f32| ui.painter().layout_no_wrap(a.name.clone(), theme::bold(px), ink).size().x;
     let px = if super::phone::on() { (40.0 * room / name_w(40.0).max(1.0)).clamp(13.0, 40.0).floor() } else { 58.0 };
-    ui.painter().text(base - vec2(0.0, 44.0), Align2::LEFT_BOTTOM, &a.name, theme::bold(px), Color32::WHITE);
+    ui.painter().text(head.name, Align2::LEFT_BOTTOM, &a.name, theme::bold(px), ink);
     let numbers: Vec<String> = [
         a.subscribers.map(|s| crate::tr!("status-subscribers", count = s, shown = crate::i18n::count(s))),
         a.monthly_audience.map(|m| crate::tr!("status-monthly-audience", count = m, shown = crate::i18n::count(m))),
@@ -2248,9 +2259,11 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     .flatten()
     .collect();
     if !numbers.is_empty() {
-        ui.painter().text(base - vec2(0.0, 18.0), Align2::LEFT_BOTTOM, numbers.join(" • "), theme::regular(14.0), theme::text_dim());
+        ui.painter().text(head.numbers, Align2::LEFT_BOTTOM, numbers.join(" • "), theme::regular(14.0), faint);
     }
-    ui.add_space(18.0);
+    if head.buttons.is_none() {
+        ui.add_space(18.0);
+    }
     let buttons = |ui: &mut Ui| {
         ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
         let first = songs().next();
@@ -2264,8 +2277,8 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             && pill(ui, crate::tr!("ui-radio"), Some(icon::RADIO), false).clicked() {
                 acts.push(radio(first, &a.mix));
             }
-        // Its enabled scope doesn't wrap by itself: on an upright phone it'd widen the page.
-        if super::phone::on() && !super::phone::sideways() {
+        // Its enabled scope doesn't wrap by itself: on a phone it'd widen the page.
+        if super::phone::on() {
             ui.end_row();
         }
         // Greyed out while a subscribe or unsubscribe runs: a click then wouldn't count.
@@ -2275,7 +2288,9 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             acts.push(Action::Subscribe(!a.subscribed));
         }
     };
-    if super::phone::on() {
+    if let Some(at) = head.buttons {
+        ui.new_child(egui::UiBuilder::new().max_rect(at)).horizontal_wrapped(buttons);
+    } else if super::phone::on() {
         ui.horizontal_wrapped(buttons);
     } else {
         ui.horizontal(buttons);

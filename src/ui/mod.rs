@@ -7,6 +7,7 @@ mod ab_loop;
 mod account;
 mod actions;
 mod arrive;
+mod artist_photo;
 mod autoscroll;
 mod bar_swipe;
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
