@@ -39,7 +39,7 @@
         {
           "version": "0.5.5",
           "date": "2026-12-25",
-          "localizedDescription": "Hold a cover for its menu. A message when a song is already in a playlist, with Add anyway. Dialogs fit the screen. A soft fade on artist photos, larger tap areas, and small fixes for phones. Tested in the iOS Simulator only.",
+          "localizedDescription": "Hold a cover for its menu. A message when a song is already in a playlist, with Add anyway. Dialogs fit the screen. A soft fade on artist photos, larger tap areas, and small fixes for phones.",
           "downloadURL": "https://github.com/ClairoFan34/ytm-ios/releases/download/v0.5.0-ios.5/ytm-ios-small.ipa",
           "size": 22478302,
           "minOSVersion": "17.0"

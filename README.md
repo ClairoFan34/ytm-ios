@@ -110,8 +110,6 @@ The version in a source ends in the iPhone build number: 0.5.5 is build 5 of the
 
 ## Status and limits
 
-This is an early release, **mostly tested in the iOS Simulator only**. Much of it has not been checked on a real iPhone, including downloads surviving an update, offline mode on signal loss, widget buttons, automatic Shortcuts triggers, asking Siri by voice and AirPlay. Features that need a signed-in account, including your playlists and liked songs, have had limited testing. The SideStore and LiveContainer sources haven't been tried on a phone.
-
 Siri and Shortcuts list your playlists only after the app has been opened once following an install or update.
 
 **CarPlay:** the app has its own CarPlay screens, but they most likely won't appear on a normally sideloaded copy, because Apple has to grant permission for CarPlay audio apps.
