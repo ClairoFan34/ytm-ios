@@ -97,7 +97,7 @@ fn lastfm_key() {
 // The app's half of its widgets, in Swift (ios/widget). ios/build.sh makes the other half,
 // and tells the system about the buttons in both.
 fn widget_side() {
-    let sources = ["ios/widget/Shared.swift", "ios/widget/App.swift", "ios/widget/Resume.swift"];
+    let sources = ["ios/widget/Shared.swift", "ios/widget/App.swift", "ios/widget/Resume.swift", "ios/widget/Siri.swift"];
     for s in sources {
         println!("cargo:rerun-if-changed={s}");
     }

@@ -47,7 +47,13 @@ swift AeriWidgets -application-extension Shared.swift Widgets.swift Control.swif
 intents AeriWidgets "$appex" Shared.swift Widgets.swift Control.swift
 
 # The app's side is compiled into it by build.rs; here only what it declares is looked at.
-swift AeriApp -D AERI_APP -c Shared.swift App.swift Resume.swift -o "$tmp/app.o"
-intents AeriApp "$app" Shared.swift App.swift Resume.swift
+swift AeriApp -D AERI_APP -c Shared.swift App.swift Resume.swift Siri.swift -o "$tmp/app.o"
+intents AeriApp "$app" Shared.swift App.swift Resume.swift Siri.swift
+
+# What Siri learns the phrases of Siri.swift from, as Xcode makes it.
+mkdir -p "$tmp/ssu"
+xcrun appintentsnltrainingprocessor --infoplist-path "$app/Info.plist" --temp-dir-path "$tmp/ssu" --bundle-id "$id" \
+    --product-path "$app" --extracted-metadata-path "$app/Metadata.appintents" --archive-ssu-assets >"$tmp/ssu.log" 2>&1 || { cat "$tmp/ssu.log"; exit 1; }
+[ -z "$AERI_SHOW_SSU" ] || cat "$tmp/ssu.log"
 
 codesign --force --sign - --entitlements "$tmp/groups.entitlements" "$appex"

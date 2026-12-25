@@ -14,6 +14,28 @@
 	<string>6.0</string>
 	<key>CFBundleName</key>
 	<string>ytm-ios</string>
+	<!-- What Siri takes for the app's name besides ytm-ios, which is hard to say (three at most). -->
+	<key>INAlternativeAppNames</key>
+	<array>
+		<dict>
+			<key>INAlternativeAppName</key>
+			<string>YTM</string>
+			<key>INAlternativeAppNamePronunciationHint</key>
+			<string>why tee em</string>
+		</dict>
+		<dict>
+			<key>INAlternativeAppName</key>
+			<string>Aeri</string>
+			<key>INAlternativeAppNamePronunciationHint</key>
+			<string>airy</string>
+		</dict>
+		<dict>
+			<key>INAlternativeAppName</key>
+			<string>YTM iOS</string>
+			<key>INAlternativeAppNamePronunciationHint</key>
+			<string>why tee em eye oh ess</string>
+		</dict>
+	</array>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
