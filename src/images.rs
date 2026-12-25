@@ -75,7 +75,9 @@ impl HttpImages {
     pub fn new(backend: Backend) -> Self {
         let dir = backend.data_dir().join("thumbs");
         let _ = std::fs::create_dir_all(&dir);
-        trim(&dir);
+        // Off the main thread: it looks at every file, and the window waits for this.
+        let trimmed = dir.clone();
+        let _ = std::thread::Builder::new().name("trim-thumbs".into()).spawn(move || trim(&trimmed));
         Self { backend, cache: Default::default(), dir, turns: Arc::new(tokio::sync::Semaphore::new(MAX_DOWNLOADS)) }
     }
 }
@@ -230,7 +232,10 @@ const TEXTURE_BUDGET: usize = 64 * 1024 * 1024;
 /// A big picture (now playing's cover, a banner: 3.5 MB at 960 px) not drawn for this
 /// long is dropped even under the budget: one per song played would otherwise pile up
 /// until it. It comes back from the disk cache when it's next shown.
-const BIG: usize = 1024 * 1024;
+///
+/// An iPhone's cards are 544 px, or 720 on a Pro Max (2 MB): not big ones there, or Home's
+/// covers would load again each time it's scrolled back to.
+const BIG: usize = if cfg!(target_os = "ios") { 5 * 512 * 1024 } else { 1024 * 1024 };
 const BIG_UNUSED: Duration = Duration::from_secs(30);
 /// Small covers also become stale after a few minutes without being drawn.
 const UNUSED: Duration = Duration::from_secs(4 * 60);

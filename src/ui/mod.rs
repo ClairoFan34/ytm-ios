@@ -1372,8 +1372,8 @@ impl App {
         // A jam keeps in step with the others' positions.
         let jam = self.jam.active().then_some(Duration::from_secs(1));
         // MPRIS widgets count the position on themselves: now and then, it's checked for
-        // drift (`media.rs`, `sync`). Windows and macOS keep it themselves.
-        let mpris = (cfg!(all(unix, not(target_os = "macos"))) && playing && self.media.is_some())
+        // drift (`media.rs`, `sync`). Windows, macOS and iOS keep it themselves.
+        let mpris = (cfg!(all(unix, not(any(target_os = "macos", target_os = "ios")))) && playing && self.media.is_some())
             .then_some(Duration::from_secs(5));
         [self.scrobble_wait(), sleep, buffering, jam, mpris].into_iter().flatten().min()
     }
