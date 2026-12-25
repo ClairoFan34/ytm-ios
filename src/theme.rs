@@ -1826,12 +1826,24 @@ pub fn sync_window_theme(ctx: &egui::Context, light: bool) {
     }
 }
 
+/// How long a finger is held before a menu opens on an iPhone, in seconds. egui's own is
+/// 0.8. A press held longer than this isn't a tap either.
+const IOS_HOLD_SECS: f64 = 0.55;
+
+/// Gives `ctx` the iPhone's time to hold for a menu.
+pub fn set_ios_hold(ctx: &egui::Context) {
+    ctx.options_mut(|o| o.input_options.max_click_duration = IOS_HOLD_SECS);
+}
+
 pub fn install_style(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
     // egui's theme is always Dark: the app draws light or dark itself (`Appearance`). Left
     // on, egui would pin the window to that Dark too, and a pinned window hears nothing more
     // from the system, so on macOS Mode: System stayed as it was at launch (#412).
     ctx.options_mut(|o| o.sync_window_theme = false);
+    if cfg!(target_os = "ios") {
+        set_ios_hold(ctx);
+    }
     ctx.global_style_mut(|s| {
         s.spacing.item_spacing = egui::vec2(8.0, 6.0);
         s.spacing.button_padding = egui::vec2(14.0, 7.0);

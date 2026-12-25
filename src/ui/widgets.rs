@@ -5488,6 +5488,17 @@ mod held_cover_tests {
     }
 
     #[test]
+    fn an_iphones_hold_opens_the_menu_sooner() {
+        let mut s = Screen::new();
+        crate::theme::set_ios_hold(&s.ctx);
+        s.finger(TouchPhase::Start, COVER);
+        s.wait(4);
+        assert!(!s.menu_open(), "the menu opened before the hold was up");
+        s.wait(3);
+        assert!(s.menu_open(), "0.7 seconds is long enough");
+    }
+
+    #[test]
     fn a_tap_on_a_cover_opens_it_and_no_menu() {
         let mut s = Screen::new();
         s.finger(TouchPhase::Start, COVER);
