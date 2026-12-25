@@ -2721,14 +2721,14 @@ impl Backend {
             return Ok(());
         }
         // The URL is looked up meanwhile, but the playing song finishes downloading
-        // first: it gets the whole bandwidth. Not that a source's file waits for that: only
+        // first (on mobile data, as far ahead as it goes there): it gets the whole bandwidth. Not that a source's file waits for that: only
         // its start is fetched, and it's there for the play if that comes sooner.
         let playing = self.current.lock().unwrap().as_ref().map(|(_, s)| s.clone());
         let found = self.find_stream(&video_id, ask.map(|song| Ask { song, turn: SourceTurn::Next, held: Held::default() }), &moot).await;
         if !matches!(found, Ok(Found::Own(_)))
             && let Some(s) = playing
         {
-            s.finished().await;
+            s.settled().await;
         }
         // Not wanted after all: a source's file, already on its way, is the play's if the
         // song's turn has come, and stops otherwise.
