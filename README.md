@@ -110,6 +110,8 @@ The version in a source ends in the iPhone build number: 0.5.5 is build 5 of the
 
 ## Status and limits
 
+The app has only been tested on an iPhone 14 Pro Max.
+
 Siri and Shortcuts list your playlists only after the app has been opened once following an install or update.
 
 **CarPlay:** the app has its own CarPlay screens, but they most likely won't appear on a normally sideloaded copy, because Apple has to grant permission for CarPlay audio apps.
