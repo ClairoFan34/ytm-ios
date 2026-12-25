@@ -1748,8 +1748,34 @@ impl<'a> Menu<'a> {
     }
 
     pub fn show<R>(self, contents: impl FnOnce(&mut Ui) -> R) -> Option<egui::InnerResponse<R>> {
-        self.0.show(|ui| super::phone::fits(ui, contents))
+        // Desktop menus let the click that closes them act on what's under it, as they did.
+        self.show_shielded(cfg!(target_os = "ios"), contents)
     }
+
+    fn show_shielded<R>(self, shield: bool, contents: impl FnOnce(&mut Ui) -> R) -> Option<egui::InnerResponse<R>> {
+        let ctx = self.0.ctx().clone();
+        // Before the menu, which closes on this frame's tap: the shield has to be there for it.
+        let under = (shield && self.0.is_open()).then(|| menu_shield(&ctx));
+        let shown = self.0.show(|ui| super::phone::fits(ui, contents));
+        if let (Some(under), Some(menu)) = (under, &shown) {
+            // A press on the shield would otherwise raise it over the menu.
+            ctx.set_sublayer(under, menu.response.layer_id);
+        }
+        shown
+    }
+}
+
+/// A clear sheet over everything but the open menu, so a touch beside the menu only closes
+/// it: egui would also click whatever is under the finger.
+fn menu_shield(ctx: &egui::Context) -> egui::LayerId {
+    let all = ctx.viewport_rect();
+    let area = egui::Area::new(egui::Id::unique("menu-shield")).order(egui::Order::Foreground).fixed_pos(all.min).constrain(false);
+    let layer = area.layer();
+    area.show(ctx, |ui| {
+        ui.set_clip_rect(all);
+        ui.allocate_exact_size(all.size(), Sense::click_and_drag());
+    });
+    layer
 }
 
 /// A button's menu, in the theme's look.
@@ -1757,6 +1783,11 @@ pub fn menu_popup<'a>(resp: &Response) -> Menu<'a> {
     let id = egui::Popup::default_response_id(resp);
     popup_extras(&resp.ctx, id, egui::Popup::is_id_open(&resp.ctx, id));
     Menu(egui::Popup::menu(resp).frame(theme::menu_frame(&resp.ctx.global_style())))
+}
+
+/// [`menu_popup`] in egui's own look, for the colour picker.
+pub fn plain_popup<'a>(resp: &Response) -> Menu<'a> {
+    Menu(egui::Popup::menu(resp))
 }
 
 /// [`menu_popup`] open while `open` is, for a dropdown inside another menu: egui keeps
@@ -5250,3 +5281,92 @@ mod artist_column_tests {
     }
 }
 
+
+#[cfg(test)]
+mod menu_shield_tests {
+    use egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Sense, pos2, vec2};
+
+    /// A menu's button with something tappable well away from it, as Now playing's cover is.
+    struct Screen {
+        ctx: Context,
+        time: f64,
+        shield: bool,
+        under: u32,
+        rows: u32,
+        open: bool,
+        row: Pos2,
+    }
+
+    const BUTTON: Pos2 = pos2(20.0, 20.0);
+    const UNDER: Pos2 = pos2(300.0, 600.0);
+
+    impl Screen {
+        fn new(shield: bool) -> Self {
+            let mut s = Self { ctx: Context::default(), time: 0.0, shield, under: 0, rows: 0, open: false, row: Pos2::ZERO };
+            s.frame(vec![]);
+            s
+        }
+
+        fn frame(&mut self, events: Vec<Event>) {
+            self.time += 1.0 / 60.0;
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0))), time: Some(self.time), events, ..Default::default() };
+            let ctx = self.ctx.clone();
+            let mut out = ctx.run_ui(input, |ui| {
+                if ui.interact(Rect::from_center_size(UNDER, vec2(150.0, 150.0)), egui::Id::unique("under"), Sense::click()).clicked() {
+                    self.under += 1;
+                }
+                let button = ui.interact(Rect::from_center_size(BUTTON, vec2(30.0, 30.0)), egui::Id::unique("button"), Sense::click());
+                let (rows, row) = (&mut self.rows, &mut self.row);
+                self.open = super::menu_popup(&button)
+                    .show_shielded(self.shield, |ui| {
+                        let r = ui.button("A row of the menu");
+                        *row = r.rect.center();
+                        if r.clicked() {
+                            *rows += 1;
+                        }
+                    })
+                    .is_some();
+            });
+            out.textures_delta.clear();
+        }
+
+        fn tap(&mut self, pos: Pos2) {
+            let press = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            self.frame(vec![Event::PointerMoved(pos), press(true)]);
+            self.frame(vec![press(false)]);
+            self.frame(vec![]);
+            self.frame(vec![]);
+        }
+    }
+
+    #[test]
+    fn a_tap_beside_an_open_menu_only_closes_it() {
+        let mut s = Screen::new(true);
+        s.tap(BUTTON);
+        assert!(s.open);
+        s.tap(UNDER);
+        assert!(!s.open, "the menu stayed open");
+        assert_eq!(s.under, 0, "the tap went through the menu's shield");
+        s.tap(UNDER);
+        assert_eq!(s.under, 1, "the shield outlived the menu");
+    }
+
+    #[test]
+    fn a_menu_row_still_answers_after_a_tap_beside_it_closed_it_once() {
+        let mut s = Screen::new(true);
+        s.tap(BUTTON);
+        s.tap(UNDER);
+        s.tap(BUTTON);
+        assert!(s.open);
+        s.tap(s.row);
+        assert_eq!(s.rows, 1, "the shield covered the menu");
+    }
+
+    #[test]
+    fn without_the_shield_the_tap_goes_through() {
+        let mut s = Screen::new(false);
+        s.tap(BUTTON);
+        s.tap(UNDER);
+        assert_eq!(s.under, 1);
+    }
+}
