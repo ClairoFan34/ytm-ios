@@ -2064,7 +2064,18 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
         if icon(ui, icon::LIST_PLUS, crate::tr!("ui-add-playlist")) {
             acts.push(Action::AddToPlaylist(vec![t.clone()]));
         }
-        if icon(ui, icon::LINK, crate::tr!("ui-share")) {
+        // A phone's Share opens its share sheet: the arrow says so, where a link says copy.
+        let share = if super::phone::on() {
+            let (r, resp, color) = cell(ui, crate::tr!("ui-share"));
+            super::vector::share(ui, r.center(), 16.0, color);
+            if resp.clicked() {
+                ui.close();
+            }
+            resp.clicked()
+        } else {
+            icon(ui, icon::LINK, crate::tr!("ui-share"))
+        };
+        if share {
             acts.push(Action::Share(Target::Song(t.clone())));
         }
         match crate::downloads::file_for(t) {
@@ -3200,7 +3211,7 @@ fn page_width_for(stops: &[f32], page_widths: &[f32], offset: f32, fallback: f32
 }
 
 fn shelf_arrows_id(id: &str) -> egui::Id {
-    egui::Id::unique(("hscroll", id)).with("arrows")
+    h_scroll_id(id).with("arrows")
 }
 
 /// Which arrows (left, right) have somewhere to go on the [`h_scroll`] of this `id`, as last
@@ -3211,7 +3222,7 @@ pub fn shelf_arrows(ui: &Ui, id: &str, more: bool) -> (bool, bool) {
 }
 
 fn shelf_reveal_id(id: &str) -> egui::Id {
-    egui::Id::unique(("hscroll", id)).with("reveal")
+    h_scroll_id(id).with("reveal")
 }
 
 /// Has the [`h_scroll`] of this `id` glide to its item `index` when it's next laid out:
@@ -3264,6 +3275,17 @@ pub fn h_scroll_widths<R>(ui: &mut Ui, id: &str, nudge: i32, widths: &[f32], gap
     h_scroll_with(ui, id, nudge, full, layout.content_width, &layout.xs, &layout.stops, &layout.page_widths, layout.stops.len() > 1, add)
 }
 
+fn h_scroll_id(id: &str) -> egui::Id {
+    egui::Id::unique(("hscroll", id))
+}
+
+const SHELF_DRAG: &str = "drag";
+
+/// The id of the finger's drag on the shelf `id`.
+pub(super) fn h_scroll_drag_id(id: &str) -> egui::Id {
+    h_scroll_id(id).with(SHELF_DRAG)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn h_scroll_with<R>(
     ui: &mut Ui,
@@ -3277,7 +3299,7 @@ fn h_scroll_with<R>(
     has_more: bool,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> (R, bool) {
-    let sid = egui::Id::unique(("hscroll", id));
+    let sid = h_scroll_id(id);
     let reveal = ui.ctx().data_mut(|d| d.remove_temp::<usize>(shelf_reveal_id(id)));
     let (inner, arrows, reached_end) = scroll_strip(ui, sid, reveal, nudge, full, content_width, xs, stops, page_widths, has_more, add);
     let was = ui.ctx().data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(shelf_arrows_id(id)), arrows));
@@ -3354,7 +3376,7 @@ fn scroll_strip<R>(
     // as they are, so it doesn't reach the shelves below).
     let cards = ui.ctx().data(|d| d.get_temp::<Vec2>(size_id)).map(|size| Rect::from_min_size(ui.cursor().min, size));
     let drag = cards.map_or(ShelfDrag::Idle, |rect| {
-        let resp = ui.interact(rect, sid.with("drag"), Sense::DRAG);
+        let resp = ui.interact(rect, sid.with(SHELF_DRAG), Sense::DRAG);
         shelf_drag(ui, &resp, sid.with("axis"))
     });
     // Sideways scrolling over the shelf (touchpad, Shift+wheel) takes over from any glide,
