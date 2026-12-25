@@ -85,8 +85,6 @@ This is an early release, **mostly tested in the iOS Simulator only**. Much of i
 
 Siri and Shortcuts list your playlists only after the app has been opened once following an install or update.
 
-**Known issue:** tapping the cover to close the ⋮ menu in Now playing can also pause the song.
-
 **CarPlay:** the app has its own CarPlay screens, but they most likely won't appear on a normally sideloaded copy, because Apple has to grant permission for CarPlay audio apps.
 
 As an unofficial client, it can break when YouTube changes, and using it may go against YouTube's terms. Signing in keeps your Google session on the phone and gives the app access to your account, so consider a secondary account.
