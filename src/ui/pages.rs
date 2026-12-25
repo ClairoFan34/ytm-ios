@@ -50,6 +50,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     ui.set_opacity(0.15 + 0.85 * t);
     let page = app.page.clone();
     let insets = app.page_insets;
+    ui.data_mut(|d| d.insert_temp(insets_id(), insets));
     if page == Page::Home && app.look().app.scrollbar_home_hidden {
         let bar = &mut ui.spacing_mut().scroll;
         (bar.dormant_handle_opacity, bar.active_handle_opacity, bar.interact_handle_opacity) = (0.0, 0.0, 0.0);
@@ -210,7 +211,7 @@ pub fn search_list(app: &mut App, ui: &mut Ui, now: f64) {
     let number = |i: usize, t: &Track| album.map(|_| t.track_nr.map_or(i + 1, |n| n as usize));
     let out = area.show(&mut list_ui, |ui| {
         ui.set_max_width((ui.available_width() - 20.0).max(0.0));
-        list(ui, &rows, &app.liked, tracks, album.is_none(), number, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &page, own, album }, &mut app.actions);
+        list(ui, &rows, &app.liked, tracks, album.is_none(), number, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &page, own, album, back: None }, &mut app.actions);
         ui.add_space(16.0);
     });
     selection_bar(app, ui.ctx(), &page, out.inner_rect);
@@ -489,6 +490,8 @@ struct ListCtx<'a> {
     /// The album the rows are of: rows by just its own artists leave their artist line
     /// out, and the rest link their credits through the album's own songs.
     album: Option<&'a Collection>,
+    /// A move of this playlist just taken back: `Lists::moved_back`.
+    back: Option<(usize, usize, f32)>,
 }
 
 /// A song is by the album's own artists (in any order), so its row needn't name them:
@@ -510,11 +513,16 @@ fn row_artists(song: &[Link], album: Option<&[Link]>, column: bool) -> (bool, bo
     (album.is_some_and(|a| by_album_artists(song, a)), column && album.is_none())
 }
 
+/// Where `page_insets` are left for [`list`].
+fn insets_id() -> egui::Id {
+    egui::Id::unique("page-insets")
+}
+
 /// A long song list; only the rows on screen are built. Clicking one plays `tracks` from it,
 /// or picks it while selecting: Ctrl-click picks one song, Shift-click a run of them.
 #[allow(clippy::too_many_arguments)]
 fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], show_album: bool, number: impl Fn(usize, &Track) -> Option<usize>, cx: ListCtx, acts: &mut Vec<Action>) {
-    let ListCtx { sel, find, drag, movable, page, own, album } = cx;
+    let ListCtx { sel, find, drag, movable, page, own, album, back } = cx;
     let shown = find.rows(page, tracks);
     let selecting = sel.on(page);
     let plays_col = tracks.iter().any(|t| t.plays.is_some());
@@ -527,9 +535,19 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
     // Rows on show changing mid-drag (find typed into) make it another list: the drag ends.
     let (drag_list, top) = (egui::Id::unique(("list", page)).with(&shown), ui.cursor().top());
     let g = arrive::group(ui, ("list", page));
-    widgets::visible_rows(ui, n, |ui, k| {
+    // Your own playlist's rows make way for the song held, as the queue's do.
+    let places = row_drag::Rows { top, first: 0, lowest: 0, end: n, accent: rows.accent, spaced: None };
+    let held = if movable { row_drag::held(ui, drag, drag_list, places) } else { None };
+    // Rows on show are in the list's own order here: a row's place among them.
+    let place = |r: usize| shown.as_ref().map_or(r, |s| s.partition_point(|&x| x < r));
+    let back = back.map(|(at, was, secs)| row_drag::Back { at: place(at), was: place(was), secs });
+    let still = own && super::phone::reduce_motion();
+    let row = |ui: &mut Ui, k: usize| {
         let i = shown.as_ref().map_or(k, |s| s[k]);
         let t = &tracks[i];
+        // Only a finger needs a handle: a mouse drags the row itself.
+        let grip = movable && super::phone::on();
+        let at = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), widgets::row_height(ui)));
         // Keyed on the song as well as the place: a song's open menu closes when the order
         // changes under it, instead of turning into another song's.
         ui.push_id(&t.id, |ui| {
@@ -543,11 +561,15 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
                 dur_w,
                 album_artists,
                 artist_col,
-                swipe: !rows.transfer_pick,
+                swipe: !rows.transfer_pick && !(grip && drag.is_some()),
+                grip,
                 ..rows.opts(liked, t, number(i, t), show_album)
             };
             let credit_video = album.map(|album| album.artist_credit_video(i, &t.id));
             let resp = arrive::item(ui, g, k, 10.0, |ui| widgets::track_row_with_artist_links(ui, t, &o, credit_video, acts));
+            if grip {
+                row_drag::handle_track(ui, drag, drag_list, k, t, None, widgets::grip_rect(at));
+            }
             // A run of picks is of the rows on show, in their order on screen.
             let click = widgets::row_click(ui, &resp, rows.transfer_pick, selecting, sel.active);
             if sel.click(page, i, shown.as_deref(), click) {
@@ -560,10 +582,23 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
                 }
             }
         });
-    });
+    };
+    let mut row = row;
+    // Not only while `movable`: a refused move slides back as the playlist loads again.
+    if own {
+        widgets::visible_rows_around(ui, n, 0, 0.0, |ui, k| {
+            let id = &tracks[shown.as_ref().map_or(k, |s| s[k])].id;
+            row_drag::slid_row(ui, drag_list, held, back, (k, id), None, 0.0, still, |ui| row(ui, k));
+        });
+    } else {
+        widgets::visible_rows(ui, n, row);
+    }
+    let [over, under] = ui.data(|d| d.get_temp::<[f32; 2]>(insets_id())).unwrap_or_default();
+    let clip = ui.clip_rect();
+    let see = egui::Rangef::new(clip.top() + over, clip.bottom() - under);
     if !movable {
         row_drag::carry(ui, drag, drag_list);
-    } else if let Some(d) = row_drag::feedback(ui, drag, drag_list, row_drag::Rows { top, first: 0, lowest: 0, end: n, accent: rows.accent, spaced: None }) {
+    } else if let Some(d) = row_drag::feedback_slid(ui, drag, drag_list, held, see) {
         // Past the last row on show is the end of the whole list.
         let whole = |r: usize| shown.as_ref().map_or(r, |s| s.get(r).copied().unwrap_or(tracks.len()));
         acts.push(Action::PlaylistMove { from: whole(d.from), gap: whole(d.gap), id: d.id });
@@ -2095,8 +2130,10 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     // Only with all of it here and no load that would bring the old order back.
     // And in the custom order, not one of YouTube Music's sorts.
     let suggest = own && o.complete && !matches!(id, "LM" | "SE");
-    let movable = own && o.complete && !app.lists.loading(id) && !matches!(id, "LM" | "SE") && c.sorts.iter().all(|s| !s.on || s.manual);
-    list(ui, &rows, &app.liked, tracks, !is_album, number, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable, page: &app.page, own, album: is_album.then_some(c) }, acts);
+    // A phone keeps its handles while it loads again, after a refused move say: they'd
+    // blink out otherwise. A move made then is turned down with a message.
+    let movable = own && o.complete && (super::phone::on() || !app.lists.loading(id)) && !matches!(id, "LM" | "SE") && c.sorts.iter().all(|s| !s.on || s.manual);
+    list(ui, &rows, &app.liked, tracks, !is_album, number, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable, page: &app.page, own, album: is_album.then_some(c), back: app.lists.moved_back(id) }, acts);
     if more {
         widgets::skeleton_rows(ui, now, 3);
     }
@@ -2520,7 +2557,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             let Some(h) = &app.history else { return };
             ui.horizontal(|ui| find_box_right(ui, &mut app.find, &mut app.selection, &app.page, h));
             ui.add_space(8.0);
-            list(ui, &rows, &app.liked, h, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None }, &mut app.actions);
+            list(ui, &rows, &app.liked, h, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None, back: None }, &mut app.actions);
         }
         LibTab::Uploads => {
             let buttons = |ui: &mut Ui| {
@@ -2560,7 +2597,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 ui.add_space(20.0);
                 ui.label(RichText::new(crate::tr!("nav-no-uploads")).color(theme::text_dim()));
             }
-            list(ui, &rows, &app.liked, up, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None }, &mut app.actions);
+            list(ui, &rows, &app.liked, up, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None, back: None }, &mut app.actions);
         }
         LibTab::Downloads => {
             if super::offline_mode::supported() {
@@ -2623,7 +2660,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 ui.label(RichText::new(crate::tr!("nav-no-downloads")).color(theme::text_dim()));
                 return;
             }
-            list(ui, &rows, &app.liked, songs, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None }, &mut app.actions);
+            list(ui, &rows, &app.liked, songs, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None, back: None }, &mut app.actions);
         }
         // Liked Music, and the songs saved to the library: kept like any playlist.
         LibTab::Songs | LibTab::Saved => {
@@ -2656,7 +2693,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 find_box_below(ui, &mut app.find, &mut app.selection, &app.page, liked);
                 ui.add_space(10.0);
             }
-            list(ui, &rows, &app.liked, liked, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None }, &mut app.actions);
+            list(ui, &rows, &app.liked, liked, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None, back: None }, &mut app.actions);
             if more {
                 widgets::skeleton_rows(ui, now, 3);
             }
