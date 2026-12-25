@@ -136,7 +136,7 @@ pub(super) fn dialog_fits<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 
 pub(super) fn bar(app: &mut App, ui: &mut Ui, now: f64) {
     let full = ui.max_rect();
-    super::bar_swipe::swipe(app, ui.ctx(), full, "bar", None);
+    super::bar_swipe::swipe(app, ui.ctx(), full, "bar", &[]);
     if sideways() {
         if app.np_open && app.current().is_some() {
             low_transport(app, ui, full, now);
@@ -231,7 +231,11 @@ enum Pill {
     Rate,
     Comments,
     Save,
-    Share,
+}
+
+/// The drag of the buttons under the song as they slide: theirs only sideways.
+pub(super) fn pills_drag_id() -> egui::Id {
+    widgets::h_scroll_drag_id("np-pills")
 }
 
 /// Where the buttons under the song were last drawn, if they slide: a finger going sideways
@@ -245,8 +249,9 @@ pub(super) fn sliding_pills(ctx: &egui::Context) -> Rect {
     ctx.data(|d| d.get_temp::<(Rect, u64)>(pills_id())).filter(|(_, at)| at + 1 >= pass).map_or(Rect::NOTHING, |(r, _)| r)
 }
 
-/// The buttons for what's heard, in one row in `r`: like and dislike, comments, save and
-/// share. When there's no room for them all they slide, as far as `bleed` past its sides.
+/// The buttons for what's heard, in one row across `r`: like and dislike, comments and save.
+/// Share is in the ⋮ menu. When there's no room for them all they slide, as far as `bleed`
+/// past its sides.
 pub(super) fn pills(app: &mut App, ui: &mut Ui, r: Rect, bleed: [f32; 2]) {
     const GAP: f32 = 8.0;
     let Some(heard) = app.playing_track().or(app.current()).cloned() else { return };
@@ -262,7 +267,6 @@ pub(super) fn pills(app: &mut App, ui: &mut Ui, r: Rect, bleed: [f32; 2]) {
         row.push((Pill::Comments, labelled(ui, &counts.comments)));
     }
     row.push((Pill::Save, Some(text(ui, crate::tr!("settings-save")))));
-    row.push((Pill::Share, Some(text(ui, crate::tr!("ui-share")))));
     type Row = [(Pill, Option<std::sync::Arc<egui::Galley>>)];
     let width = |(pill, label): &(Pill, Option<std::sync::Arc<egui::Galley>>), pad: f32| {
         let one = pad + PILL_ICON + label.as_ref().map_or(0.0, |g| 7.0 + g.size().x) + pad;
@@ -270,24 +274,27 @@ pub(super) fn pills(app: &mut App, ui: &mut Ui, r: Rect, bleed: [f32; 2]) {
     };
     let whole = |row: &Row, pad: f32| row.iter().map(|one| width(one, pad)).sum::<f32>() + GAP * (row.len() - 1) as f32;
     let mut pad = 14.0;
-    // Beside the cover there's no edge of the screen for them to slide off: there Share, then
-    // Save, go without their words first, then all are narrower, and the comments' count goes last.
+    // All of them on screen, narrower if need be. Beside the cover there's no edge of the
+    // screen for them to slide off: there Save then goes without its word, and last the
+    // comments without their count.
+    if whole(&row, pad) > r.width() {
+        pad = 10.0;
+    }
     if sideways() {
-        for pill in [Pill::Share, Pill::Save, Pill::Comments] {
-            if pill == Pill::Comments && whole(&row, pad) > r.width() {
-                pad = 10.0;
-            }
+        for pill in [Pill::Save, Pill::Comments] {
             if whole(&row, pad) > r.width() {
                 row.iter_mut().filter(|(p, _)| *p == pill).for_each(|(_, label)| *label = None);
             }
         }
     }
-    let widths: Vec<f32> = row.iter().map(|one| width(one, pad)).collect();
     let all = whole(&row, pad);
+    // What's left of the width goes to them in equal parts, half to each side of what's on them.
+    let extra = ((r.width() - all) / row.len() as f32).max(0.0);
+    let widths: Vec<f32> = row.iter().map(|one| width(one, pad) + extra).collect();
     let mut draw = |app: &mut App, ui: &mut Ui| {
         for ((pill, label), w) in row.iter().zip(&widths) {
             let (at, _) = ui.allocate_exact_size(vec2(*w, r.height()), Sense::hover());
-            one_pill(app, ui, at, pad, *pill, label.clone(), &heard, liked, thumb);
+            one_pill(app, ui, at, pad + extra / 2.0, *pill, label.clone(), &heard, liked, thumb);
         }
     };
     let ctx = ui.ctx().clone();
@@ -330,7 +337,6 @@ fn one_pill(app: &mut App, ui: &mut Ui, at: Rect, pad: f32, pill: Pill, label: O
         Pill::Rate => crate::tr!("ui-like"),
         Pill::Comments => crate::tr!("player-comments"),
         Pill::Save => crate::tr!("ui-add-playlist"),
-        Pill::Share => crate::tr!("ui-share"),
     };
     let id = ui.scope_id().with(("np-pill", pill as u8, &heard.id));
     let resp = named(ui.interact(tall(first), id, Sense::click()), name);
@@ -365,12 +371,6 @@ fn one_pill(app: &mut App, ui: &mut Ui, at: Rect, pad: f32, pill: Pill, label: O
             icon_at(ui, icon, icon::LIST_PLUS, PILL_ICON, ink);
             if resp.clicked() {
                 app.actions.push(Action::AddToPlaylist(vec![heard.clone()]));
-            }
-        }
-        Pill::Share => {
-            super::vector::share(ui, icon, PILL_ICON, ink);
-            if resp.clicked() {
-                app.actions.push(Action::Share(crate::model::Target::Song(heard.clone())));
             }
         }
     }

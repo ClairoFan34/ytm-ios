@@ -103,7 +103,7 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
             if t >= 1.0 {
                 let seek = if super::phone::upright() { super::phone::SEEK_H + pad_y } else { 0.0 };
                 super::page_swipe::update(app, ctx, rect.with_max_y(rect.bottom() - seek));
-                super::bar_swipe::swipe(app, ctx, rect, "now-playing", Some(sheet_id));
+                super::bar_swipe::swipe(app, ctx, rect, "now-playing", &[sheet_id, super::phone::pills_drag_id()]);
             }
         });
 }
