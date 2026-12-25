@@ -3,7 +3,7 @@
 //! (the next song) and a queue row's (play next, take out) stay theirs, so those pages are
 //! turned from beside them. As with `bar_swipe`, only touches count.
 
-use egui::{Event, Pos2, Rect, TouchId, TouchPhase, pos2};
+use egui::{Event, Pos2, Rect, TouchId, TouchPhase};
 
 use super::{App, NpTab};
 use crate::theme;
@@ -184,7 +184,7 @@ pub(super) fn place(ctx: &egui::Context, shows: NpTab, lyrics: bool, step: f32) 
 }
 
 /// Reads the finger, once the page is drawn, so what took the drag for itself is known.
-/// `area`: Now playing above the player bar.
+/// `area`: Now playing above the player bar and, upright, the seek line.
 pub(super) fn update(app: &mut App, ctx: &egui::Context, area: Rect) {
     let mut s: Swipe = ctx.data(|d| d.get_temp(id())).unwrap_or_default();
     let (touched, now) = ctx.input(|i| (i.events.iter().any(|e| matches!(e, Event::Touch { .. })), i.time));
@@ -204,10 +204,10 @@ pub(super) fn update(app: &mut App, ctx: &egui::Context, area: Rect) {
     if app.row_drag.is_some() || super::row_swipe::holds(ctx) || egui::Popup::is_any_open(ctx) {
         s.finger = None;
     }
-    let cover = super::cover_swipe::cover_at(ctx);
+    let (cover, pills) = (super::cover_swipe::cover_at(ctx), super::phone::sliding_pills(ctx));
     let events = ctx.input(|i| i.events.clone());
     let was_held = s.held();
-    let starts = |p: Pos2| area.contains(p) && !cover.contains(p) && ctx.layer_id_at(p).is_none_or(|l| l == super::nowplaying::layer());
+    let starts = |p: Pos2| area.contains(p) && !cover.contains(p) && !pills.contains(p) && ctx.layer_id_at(p).is_none_or(|l| l == super::nowplaying::layer());
     let went = s.feed(&events, now, shows, lyrics, starts);
     if s.held() && !was_held {
         // From the lyrics or the list, which would scroll with it.
@@ -229,21 +229,10 @@ pub(super) fn update(app: &mut App, ctx: &egui::Context, area: Rect) {
     ctx.data_mut(|d| d.insert_temp(id(), s));
 }
 
-/// Small dots for where this page is among them, centered at the bottom of `area`.
-pub(super) fn dots(ui: &egui::Ui, area: Rect, shows: NpTab, lyrics: bool) {
-    const GAP: f32 = 14.0;
-    let pages: &[NpTab] = if lyrics { &[NpTab::Lyrics, NpTab::Art, NpTab::UpNext] } else { &[NpTab::Art, NpTab::UpNext] };
-    let left = area.center().x - GAP * (pages.len() - 1) as f32 / 2.0;
-    for (i, page) in pages.iter().enumerate() {
-        let alpha = if *page == shows { 0.85 } else { 0.3 };
-        ui.painter().circle_filled(pos2(left + GAP * i as f32, area.bottom() - 4.0), 3.0, theme::with_alpha(egui::Color32::WHITE, alpha));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::TouchDeviceId;
+    use egui::{TouchDeviceId, pos2};
 
     fn touch(id: u64, phase: TouchPhase, x: f32, y: f32) -> Event {
         Event::Touch { device_id: TouchDeviceId(1), id: TouchId(id), phase, pos: pos2(x, y), force: None }

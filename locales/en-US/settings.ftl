@@ -33,6 +33,9 @@ settings-search-box = Search settings
 settings-clear = Clear
 # A button above the settings, there while one changed here waits for the next start.
 settings-restart-to-apply = Restart to apply
+# An iPhone app can close but can't open itself again.
+settings-reopen-to-apply = Close Aeri, then open it again to apply your change.
+settings-show-in-files = Show in Files
 
 ## Account
 

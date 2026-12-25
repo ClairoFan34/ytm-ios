@@ -1063,6 +1063,7 @@ impl App {
         // A few hundred bytes each: a long run's worth is let go at once.
         if self.heatmaps.len() >= 500 {
             self.heatmaps.clear();
+            self.counts.clear();
         }
         self.heatmaps.insert(id.clone(), None);
         self.backend.request(Req::Heatmap { video_id: id });

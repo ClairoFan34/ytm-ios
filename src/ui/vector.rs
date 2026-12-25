@@ -318,6 +318,24 @@ pub fn dislike(ui: &Ui, center: Pos2, size: f32, filled: bool, color: Color32) {
     paint_icon(ui, "thumbs-down", outline, center, size, color);
 }
 
+/// Lucide's message-square and forward (ISC too), which the icon font's subset doesn't have.
+const COMMENTS: &str = "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM8 8h8M8 12h5";
+const SHARE: &str = "M15 17l5-5-5-5M4 18v-2a4 4 0 0 1 4-4h12";
+
+pub fn comments(ui: &Ui, center: Pos2, size: f32, color: Color32) {
+    static ICON: std::sync::OnceLock<crate::preset::VectorIcon> = std::sync::OnceLock::new();
+    paint_icon(ui, "np-comments", ICON.get_or_init(|| line_icon(COMMENTS)), center, size, color);
+}
+
+pub fn share(ui: &Ui, center: Pos2, size: f32, color: Color32) {
+    static ICON: std::sync::OnceLock<crate::preset::VectorIcon> = std::sync::OnceLock::new();
+    paint_icon(ui, "np-share", ICON.get_or_init(|| line_icon(SHARE)), center, size, color);
+}
+
+fn line_icon(d: &str) -> crate::preset::VectorIcon {
+    crate::preset::VectorIcon { view: [24.0, 24.0], origin: [0.0, 0.0], d: d.to_owned(), flip: false, stroke: 2.0 }
+}
+
 /// The heart's curve, x = 16 sin³ t, y = 13 cos t − 5 cos 2t − 2 cos 3t − cos 4t, in a box
 /// 34 units wide with its middle at 0, y flipped for the screen.
 fn heart_curve() -> &'static [[f32; 2]] {

@@ -628,6 +628,17 @@ pub fn squircle(rect: Rect, r: f32) -> Vec<Pos2> {
     pts
 }
 
+/// On a phone, `resp`'s button answers a tap anywhere in a finger's room about it (44
+/// points each way); it looks the same.
+pub(super) fn finger(ui: &Ui, resp: Response) -> Response {
+    if !super::phone::on() || !resp.enabled() {
+        return resp;
+    }
+    let hit = Rect::from_center_size(resp.rect.center(), resp.rect.size().max(Vec2::splat(44.0)));
+    let wide = ui.interact(hit, resp.id.with("finger"), Sense::click());
+    resp | wide
+}
+
 /// Circular icon button with an animated hover halo.
 pub fn icon_button(ui: &mut Ui, glyph: char, size: f32, name: &str, active: bool) -> Response {
     icon_button_turning(ui, glyph, size, name, active, None)
@@ -637,7 +648,7 @@ pub fn icon_button(ui: &mut Ui, glyph: char, size: f32, name: &str, active: bool
 pub fn icon_button_turning(ui: &mut Ui, glyph: char, size: f32, name: &str, active: bool, hover: Option<[f32; 2]>) -> Response {
     let d = size + 16.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(d), Sense::click());
-    let resp = named(resp, name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let resp = named(finger(ui, resp), name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     let c = &crate::preset::active().app.controls;
     let turned = hover.map_or(0.0, |_| theme::anim_bool(ui.ctx(), resp.id.with("turn"), resp.hovered(), 0.3));
@@ -1389,6 +1400,8 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     listen_again_pin(ui, img, c.round, crate::ytm::speed_dial(&c.target), active.is_some());
     let h = if active.is_some() { 1.0 } else { h };
     let mut play_hit = false;
+    // The play button is on top of the cover, so a finger held there is its own to report.
+    let mut play_held = false;
     if h > 0.01 {
         let play_px = cl.play_px.max(32.0);
         let center = if cl.play_center {
@@ -1423,6 +1436,7 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
         let glyph_c = crate::preset::colour_or(&cl.play_glyph_color, accent).unwrap_or(Color32::WHITE);
         play_pause_glyph(ui, center, cl.play_glyph_px * (1.0 + (cl.play_hover_scale - 1.0) * ph), theme::with_alpha(glyph_c, h), playing);
         play_hit = p.clicked();
+        play_held = p.long_touched();
     }
     let tcolor = theme::text();
     let title = galley_wrapped(ui, &c.title, theme::weighted(cl.title_weight, cl.title_px), tcolor, width, 2);
@@ -1435,15 +1449,21 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     if mark_w > 0.0 {
         download_mark(ui, rect.left(), sub_y + 8.0, 1.0);
     }
-    linked_text(ui, pos2(rect.left() + mark_w, sub_y), &c.subtitle, &c.links, theme::regular(13.0), theme::with_alpha(theme::text_dim(), cl.subtitle_alpha), width - 36.0 - mark_w, acts);
-    // On the subtitle line, whose width leaves room for it, so a two-line title never sits under it.
-    let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, sub_y + 8.0), Vec2::splat(30.0));
-    let more = more_button(ui, more_rect, resp.id.with("more"), crate::tr!("ui-options"));
+    // On an iPhone a cover's menu opens by holding it, so its subtitle has the whole width.
+    let hold = held_menus(ui.ctx());
+    let more_w = if hold { 0.0 } else { 36.0 };
+    linked_text(ui, pos2(rect.left() + mark_w, sub_y), &c.subtitle, &c.links, theme::regular(13.0), theme::with_alpha(theme::text_dim(), cl.subtitle_alpha), width - more_w - mark_w, acts);
     let behavior = if matches!(c.target, Target::Song(_)) { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
-    menu_popup(&more).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, acts));
+    let more = (!hold).then(|| {
+        // On the subtitle line, whose width leaves room for it, so a two-line title never sits under it.
+        let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, sub_y + 8.0), Vec2::splat(30.0));
+        let more = more_button(ui, more_rect, resp.id.with("more"), crate::tr!("ui-options"));
+        menu_popup(&more).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, acts));
+        more
+    });
     // Right-click anywhere on the card opens the same menu, even on the play button,
     // a linked name or ⋮, which take the click themselves.
-    right_click_menu(&resp).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, acts));
+    cover_menu(&resp, hold && (resp.long_touched() || play_held)).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, acts));
 
     if play_hit {
         match &c.target {
@@ -1451,7 +1471,7 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
             Target::Song(t) => acts.push(Action::Open(Target::Song(t.clone()))),
             t => acts.push(Action::PlayCollection(t.clone(), false)),
         }
-    } else if resp.clicked() && !more.clicked() {
+    } else if resp.clicked() && !more.is_some_and(|m| m.clicked()) {
         acts.push(Action::Open(c.target.clone()));
     }
 }
@@ -1748,8 +1768,34 @@ impl<'a> Menu<'a> {
     }
 
     pub fn show<R>(self, contents: impl FnOnce(&mut Ui) -> R) -> Option<egui::InnerResponse<R>> {
-        self.0.show(|ui| super::phone::fits(ui, contents))
+        // Desktop menus let the click that closes them act on what's under it, as they did.
+        self.show_shielded(cfg!(target_os = "ios"), contents)
     }
+
+    fn show_shielded<R>(self, shield: bool, contents: impl FnOnce(&mut Ui) -> R) -> Option<egui::InnerResponse<R>> {
+        let ctx = self.0.ctx().clone();
+        // Before the menu, which closes on this frame's tap: the shield has to be there for it.
+        let under = (shield && self.0.is_open()).then(|| menu_shield(&ctx));
+        let shown = self.0.show(|ui| super::phone::fits(ui, contents));
+        if let (Some(under), Some(menu)) = (under, &shown) {
+            // A press on the shield would otherwise raise it over the menu.
+            ctx.set_sublayer(under, menu.response.layer_id);
+        }
+        shown
+    }
+}
+
+/// A clear sheet over everything but the open menu, so a touch beside the menu only closes
+/// it: egui would also click whatever is under the finger.
+fn menu_shield(ctx: &egui::Context) -> egui::LayerId {
+    let all = ctx.viewport_rect();
+    let area = egui::Area::new(egui::Id::unique("menu-shield")).order(egui::Order::Foreground).fixed_pos(all.min).constrain(false);
+    let layer = area.layer();
+    area.show(ctx, |ui| {
+        ui.set_clip_rect(all);
+        ui.allocate_exact_size(all.size(), Sense::click_and_drag());
+    });
+    layer
 }
 
 /// A button's menu, in the theme's look.
@@ -1757,6 +1803,11 @@ pub fn menu_popup<'a>(resp: &Response) -> Menu<'a> {
     let id = egui::Popup::default_response_id(resp);
     popup_extras(&resp.ctx, id, egui::Popup::is_id_open(&resp.ctx, id));
     Menu(egui::Popup::menu(resp).frame(theme::menu_frame(&resp.ctx.global_style())))
+}
+
+/// [`menu_popup`] in egui's own look, for the colour picker.
+pub fn plain_popup<'a>(resp: &Response) -> Menu<'a> {
+    Menu(egui::Popup::menu(resp))
 }
 
 /// [`menu_popup`] open while `open` is, for a dropdown inside another menu: egui keeps
@@ -1770,8 +1821,27 @@ pub fn menu_popup_bool<'a>(resp: &Response, open: &'a mut bool) -> Menu<'a> {
 /// buttons and links inside it, which take the click themselves. Any other click on
 /// it closes the menu.
 pub fn right_click_menu<'a>(resp: &Response) -> Menu<'a> {
+    cover_menu(resp, false)
+}
+
+/// Whether a cover's menu opens by holding it, in place of a ⋮ under it (iPhone only).
+pub fn held_menus(ctx: &egui::Context) -> bool {
+    #[cfg(test)]
+    if ctx.data(|d| d.get_temp(egui::Id::unique("held-menus-test"))).unwrap_or(false) {
+        return true;
+    }
+    let _ = ctx;
+    super::phone::on()
+}
+
+/// [`right_click_menu`] that also opens on the frame `held` says a finger has been held on
+/// the cover long enough, with a tap back at it.
+pub fn cover_menu<'a>(resp: &Response, held: bool) -> Menu<'a> {
+    if held {
+        super::phone::tap(super::phone::Tap::Firm);
+    }
     let popup = menu_popup(resp).0
-        .open_memory(if resp.container_secondary_clicked() {
+        .open_memory(if held || resp.container_secondary_clicked() {
             Some(egui::SetOpenCommand::Bool(true))
         } else if resp.container_clicked() {
             Some(egui::SetOpenCommand::Bool(false))
@@ -2064,7 +2134,18 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
         if icon(ui, icon::LIST_PLUS, crate::tr!("ui-add-playlist")) {
             acts.push(Action::AddToPlaylist(vec![t.clone()]));
         }
-        if icon(ui, icon::LINK, crate::tr!("ui-share")) {
+        // A phone's Share opens its share sheet: the arrow says so, where a link says copy.
+        let share = if super::phone::on() {
+            let (r, resp, color) = cell(ui, crate::tr!("ui-share"));
+            super::vector::share(ui, r.center(), 16.0, color);
+            if resp.clicked() {
+                ui.close();
+            }
+            resp.clicked()
+        } else {
+            icon(ui, icon::LINK, crate::tr!("ui-share"))
+        };
+        if share {
             acts.push(Action::Share(Target::Song(t.clone())));
         }
         match crate::downloads::file_for(t) {
@@ -2770,7 +2851,10 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
             SongRating::Indifferent => crate::tr!("ui-like-song"),
         };
         let slot = Rect::from_center_size(pos2(text_right + rating_w / 2.0, cy), Vec2::splat(26.0));
-        let button = named(ui.interact(slot, base.id.with(("rating", label)), Sense::click()), label)
+        // A finger's room on a phone, for a heart that's there to see: an empty one shows only
+        // under a finger, and more room for it would like songs by accident.
+        let hit = if super::phone::on() && rating != SongRating::Indifferent { slot.expand(9.0) } else { slot };
+        let button = named(ui.interact(hit, base.id.with(("rating", label)), Sense::click()), label)
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         let gesture = super::ratings::like_gesture(ui, &button, super::ratings::rating_id(t), rating == SongRating::Like, None);
         let highlighted = button.hovered() || button.has_focus();
@@ -2829,7 +2913,8 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
             }
         }
     }
-    let more_rect = Rect::from_center_size(pos2(rect.right() - 20.0, cy), Vec2::splat(30.0));
+    let more_side = if super::phone::on() { 44.0 } else { 30.0 };
+    let more_rect = Rect::from_center_size(pos2(rect.right() - 20.0, cy), Vec2::splat(more_side));
     // Hidden at rest in some themes, not gone: it's there on hover, and right click opens the same menu.
     let more_id = base.id.with("more");
     let open_id = more_id.with("open");
@@ -3200,7 +3285,7 @@ fn page_width_for(stops: &[f32], page_widths: &[f32], offset: f32, fallback: f32
 }
 
 fn shelf_arrows_id(id: &str) -> egui::Id {
-    egui::Id::unique(("hscroll", id)).with("arrows")
+    h_scroll_id(id).with("arrows")
 }
 
 /// Which arrows (left, right) have somewhere to go on the [`h_scroll`] of this `id`, as last
@@ -3211,7 +3296,7 @@ pub fn shelf_arrows(ui: &Ui, id: &str, more: bool) -> (bool, bool) {
 }
 
 fn shelf_reveal_id(id: &str) -> egui::Id {
-    egui::Id::unique(("hscroll", id)).with("reveal")
+    h_scroll_id(id).with("reveal")
 }
 
 /// Has the [`h_scroll`] of this `id` glide to its item `index` when it's next laid out:
@@ -3264,6 +3349,17 @@ pub fn h_scroll_widths<R>(ui: &mut Ui, id: &str, nudge: i32, widths: &[f32], gap
     h_scroll_with(ui, id, nudge, full, layout.content_width, &layout.xs, &layout.stops, &layout.page_widths, layout.stops.len() > 1, add)
 }
 
+fn h_scroll_id(id: &str) -> egui::Id {
+    egui::Id::unique(("hscroll", id))
+}
+
+const SHELF_DRAG: &str = "drag";
+
+/// The id of the finger's drag on the shelf `id`.
+pub(super) fn h_scroll_drag_id(id: &str) -> egui::Id {
+    h_scroll_id(id).with(SHELF_DRAG)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn h_scroll_with<R>(
     ui: &mut Ui,
@@ -3277,7 +3373,7 @@ fn h_scroll_with<R>(
     has_more: bool,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> (R, bool) {
-    let sid = egui::Id::unique(("hscroll", id));
+    let sid = h_scroll_id(id);
     let reveal = ui.ctx().data_mut(|d| d.remove_temp::<usize>(shelf_reveal_id(id)));
     let (inner, arrows, reached_end) = scroll_strip(ui, sid, reveal, nudge, full, content_width, xs, stops, page_widths, has_more, add);
     let was = ui.ctx().data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(shelf_arrows_id(id)), arrows));
@@ -3354,7 +3450,7 @@ fn scroll_strip<R>(
     // as they are, so it doesn't reach the shelves below).
     let cards = ui.ctx().data(|d| d.get_temp::<Vec2>(size_id)).map(|size| Rect::from_min_size(ui.cursor().min, size));
     let drag = cards.map_or(ShelfDrag::Idle, |rect| {
-        let resp = ui.interact(rect, sid.with("drag"), Sense::DRAG);
+        let resp = ui.interact(rect, sid.with(SHELF_DRAG), Sense::DRAG);
         shelf_drag(ui, &resp, sid.with("axis"))
     });
     // Sideways scrolling over the shelf (touchpad, Shift+wheel) takes over from any glide,
@@ -5228,3 +5324,189 @@ mod artist_column_tests {
     }
 }
 
+
+#[cfg(test)]
+mod menu_shield_tests {
+    use egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Sense, pos2, vec2};
+
+    /// A menu's button with something tappable well away from it, as Now playing's cover is.
+    struct Screen {
+        ctx: Context,
+        time: f64,
+        shield: bool,
+        under: u32,
+        rows: u32,
+        open: bool,
+        row: Pos2,
+    }
+
+    const BUTTON: Pos2 = pos2(20.0, 20.0);
+    const UNDER: Pos2 = pos2(300.0, 600.0);
+
+    impl Screen {
+        fn new(shield: bool) -> Self {
+            let mut s = Self { ctx: Context::default(), time: 0.0, shield, under: 0, rows: 0, open: false, row: Pos2::ZERO };
+            s.frame(vec![]);
+            s
+        }
+
+        fn frame(&mut self, events: Vec<Event>) {
+            self.time += 1.0 / 60.0;
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0))), time: Some(self.time), events, ..Default::default() };
+            let ctx = self.ctx.clone();
+            let mut out = ctx.run_ui(input, |ui| {
+                if ui.interact(Rect::from_center_size(UNDER, vec2(150.0, 150.0)), egui::Id::unique("under"), Sense::click()).clicked() {
+                    self.under += 1;
+                }
+                let button = ui.interact(Rect::from_center_size(BUTTON, vec2(30.0, 30.0)), egui::Id::unique("button"), Sense::click());
+                let (rows, row) = (&mut self.rows, &mut self.row);
+                self.open = super::menu_popup(&button)
+                    .show_shielded(self.shield, |ui| {
+                        let r = ui.button("A row of the menu");
+                        *row = r.rect.center();
+                        if r.clicked() {
+                            *rows += 1;
+                        }
+                    })
+                    .is_some();
+            });
+            out.textures_delta.clear();
+        }
+
+        fn tap(&mut self, pos: Pos2) {
+            let press = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            self.frame(vec![Event::PointerMoved(pos), press(true)]);
+            self.frame(vec![press(false)]);
+            self.frame(vec![]);
+            self.frame(vec![]);
+        }
+    }
+
+    #[test]
+    fn a_tap_beside_an_open_menu_only_closes_it() {
+        let mut s = Screen::new(true);
+        s.tap(BUTTON);
+        assert!(s.open);
+        s.tap(UNDER);
+        assert!(!s.open, "the menu stayed open");
+        assert_eq!(s.under, 0, "the tap went through the menu's shield");
+        s.tap(UNDER);
+        assert_eq!(s.under, 1, "the shield outlived the menu");
+    }
+
+    #[test]
+    fn a_menu_row_still_answers_after_a_tap_beside_it_closed_it_once() {
+        let mut s = Screen::new(true);
+        s.tap(BUTTON);
+        s.tap(UNDER);
+        s.tap(BUTTON);
+        assert!(s.open);
+        s.tap(s.row);
+        assert_eq!(s.rows, 1, "the shield covered the menu");
+    }
+
+    #[test]
+    fn without_the_shield_the_tap_goes_through() {
+        let mut s = Screen::new(false);
+        s.tap(BUTTON);
+        s.tap(UNDER);
+        assert_eq!(s.under, 1);
+    }
+}
+
+#[cfg(test)]
+mod held_cover_tests {
+    use egui::{CentralPanel, Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, TouchDeviceId, TouchId, TouchPhase, pos2, vec2};
+
+    use crate::model::{Card, Target};
+
+    /// An album's card on an iPhone, under a finger.
+    struct Screen {
+        ctx: Context,
+        time: f64,
+        acts: usize,
+    }
+
+    /// The middle of the card's cover.
+    const COVER: Pos2 = pos2(90.0, 90.0);
+
+    impl Screen {
+        fn new() -> Self {
+            let mut s = Self { ctx: Context::default(), time: 0.0, acts: 0 };
+            s.ctx.data_mut(|d| d.insert_temp(egui::Id::unique("held-menus-test"), true));
+            s.frame(vec![]);
+            s
+        }
+
+        fn frame(&mut self, events: Vec<Event>) {
+            self.time += 0.1;
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0))), time: Some(self.time), events, ..Default::default() };
+            let ctx = self.ctx.clone();
+            let card = Card { title: "Odyssey".into(), subtitle: "Album".into(), thumbs: Vec::new(), target: Target::Album("MPREb_x".into()), round: false, links: Vec::new(), album: None };
+            let mut out = ctx.run_ui(input, |ui| {
+                CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+                    let mut acts = Vec::new();
+                    super::card(ui, &card, 180.0, false, None, &mut acts);
+                    self.acts += acts.len();
+                });
+            });
+            out.textures_delta.clear();
+        }
+
+        fn finger(&mut self, phase: TouchPhase, pos: Pos2) {
+            let touch = Event::Touch { device_id: TouchDeviceId(0), id: TouchId(1), phase, pos, force: None };
+            let press = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            self.frame(match phase {
+                TouchPhase::Start => vec![touch, Event::PointerMoved(pos), press(true)],
+                TouchPhase::Move => vec![touch, Event::PointerMoved(pos)],
+                _ => vec![touch, press(false), Event::PointerGone],
+            });
+        }
+
+        /// Frames with the finger still.
+        fn wait(&mut self, frames: usize) {
+            for _ in 0..frames {
+                self.frame(vec![]);
+            }
+        }
+
+        fn menu_open(&self) -> bool {
+            egui::Popup::is_any_open(&self.ctx)
+        }
+    }
+
+    #[test]
+    fn a_held_cover_opens_its_menu_and_letting_go_does_nothing_else() {
+        let mut s = Screen::new();
+        s.finger(TouchPhase::Start, COVER);
+        s.wait(12);
+        assert!(s.menu_open(), "holding opened no menu");
+        s.finger(TouchPhase::End, COVER);
+        s.wait(3);
+        assert!(s.menu_open(), "letting go closed the menu");
+        assert_eq!(s.acts, 0, "letting go also opened or played the cover");
+    }
+
+    #[test]
+    fn a_tap_on_a_cover_opens_it_and_no_menu() {
+        let mut s = Screen::new();
+        s.finger(TouchPhase::Start, COVER);
+        s.finger(TouchPhase::End, COVER);
+        s.wait(3);
+        assert!(!s.menu_open());
+        assert_eq!(s.acts, 1);
+    }
+
+    #[test]
+    fn a_swipe_over_a_cover_opens_no_menu() {
+        let mut s = Screen::new();
+        s.finger(TouchPhase::Start, COVER);
+        for step in 1..=12 {
+            s.finger(TouchPhase::Move, COVER - vec2(10.0 * step as f32, 0.0));
+        }
+        s.finger(TouchPhase::End, COVER - vec2(120.0, 0.0));
+        s.wait(3);
+        assert!(!s.menu_open(), "a swipe opened the menu");
+        assert_eq!(s.acts, 0);
+    }
+}

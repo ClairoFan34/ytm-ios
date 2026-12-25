@@ -55,7 +55,7 @@ pub fn inside(folder: &Folder, cards: &[Card], order: Vec<usize>) -> Vec<usize> 
 }
 
 /// A folder's tile in the grid: up to four of its playlists' covers, its name and how many
-/// it holds. A tap opens it; its ⋮ renames or removes it.
+/// it holds. A tap opens it; its ⋮ renames or removes it, or on an iPhone holding it does.
 pub fn card(ui: &mut Ui, f: &Folder, cards: &[Card], side: f32, acts: &mut Vec<Action>) {
     let (rect, resp) = ui.allocate_exact_size(vec2(side, side + 58.0), Sense::click());
     if !ui.is_rect_visible(rect) {
@@ -86,12 +86,17 @@ pub fn card(ui: &mut Ui, f: &Folder, cards: &[Card], side: f32, acts: &mut Vec<A
     let y = img.bottom() + 10.0;
     widgets::text_at(ui, pos2(rect.left(), y), &f.name, theme::semibold(14.0), theme::text(), side);
     let count = crate::tr!("nav-folder-count", count = held.len());
-    widgets::text_at(ui, pos2(rect.left(), y + 22.0), &count, theme::regular(13.0), theme::text_dim(), side - 36.0);
-    let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, y + 30.0), Vec2::splat(30.0));
-    let more = widgets::more_button(ui, more_rect, resp.id.with("more"), crate::tr!("ui-options"));
-    widgets::menu_popup(&more).show(|ui| menu(ui, f, acts));
-    widgets::right_click_menu(&resp).show(|ui| menu(ui, f, acts));
-    if resp.clicked() && !more.clicked() {
+    let hold = widgets::held_menus(ui.ctx());
+    let more_w = if hold { 0.0 } else { 36.0 };
+    widgets::text_at(ui, pos2(rect.left(), y + 22.0), &count, theme::regular(13.0), theme::text_dim(), side - more_w);
+    let more = (!hold).then(|| {
+        let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, y + 30.0), Vec2::splat(30.0));
+        let more = widgets::more_button(ui, more_rect, resp.id.with("more"), crate::tr!("ui-options"));
+        widgets::menu_popup(&more).show(|ui| menu(ui, f, acts));
+        more
+    });
+    widgets::cover_menu(&resp, hold && resp.long_touched()).show(|ui| menu(ui, f, acts));
+    if resp.clicked() && !more.is_some_and(|m| m.clicked()) {
         acts.push(Action::Go(Page::Folder(f.id)));
     }
 }

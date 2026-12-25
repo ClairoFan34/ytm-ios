@@ -710,7 +710,8 @@ pub enum Resp {
     UnisonCredit { video_id: String, credits: Vec<(lyrics::Provider, lyrics::UnisonCredit)> },
     Segments { video_id: String, segments: Vec<crate::sponsorblock::Segment> },
     /// `Ok(None)`: YouTube has no graph for it. `Err`: the lookup failed (offline, say).
-    Heatmap { video_id: String, heatmap: Result<Option<crate::heatmap::Heatmap>, String> },
+    /// With the like and comment counts of the same answer.
+    Heatmap { video_id: String, heatmap: Result<(Option<crate::heatmap::Heatmap>, crate::heatmap::Counts), String> },
     /// `None`: none was found.
     ArtistPicture { id: String, pic: Option<crate::discord::Badge> },
     /// Romanization/translation for one source's lines, arriving after them.
@@ -761,8 +762,9 @@ pub enum Resp {
     RemovedFromLibrary { target: Target, result: Result<String, String> },
     /// `done`, here and below: an answer to an add the Add to playlist dialog's Done sent.
     AddedToPlaylist { id: String, video_ids: Vec<String>, error: Option<String>, done: bool },
-    /// None of `tracks` went in: some are in the playlist already ([`ytm::Duplicates::Ask`]).
-    AlreadyInPlaylist { id: String, tracks: Vec<Track>, done: bool },
+    /// Some of `tracks` are in the playlist already. `added`: the ones that went in
+    /// ([`ytm::Duplicates::AddNew`]); `None`, none did and which are there isn't known.
+    AlreadyInPlaylist { id: String, tracks: Vec<Track>, added: Option<Vec<String>>, done: bool },
     /// The playlists that have the song (`None`: YouTube Music didn't say).
     PlaylistsWith { video_id: String, ids: Option<HashSet<String>> },
     /// YouTube Music answered a song dragged to a new place.
@@ -2366,8 +2368,10 @@ impl Backend {
                     let video_ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
                     // A failure says which songs too, so they stop showing in the playlist.
                     match ytm::add_videos(api, &playlist_id, &video_ids, duplicates).await {
-                        Ok(true) => Resp::AddedToPlaylist { id: playlist_id, video_ids, error: None, done },
-                        Ok(false) => Resp::AlreadyInPlaylist { id: playlist_id, tracks, done },
+                        Ok(ytm::Added::All) => Resp::AddedToPlaylist { id: playlist_id, video_ids, error: None, done },
+                        Ok(ytm::Added::Only(added)) if added.len() == video_ids.len() => Resp::AddedToPlaylist { id: playlist_id, video_ids, error: None, done },
+                        Ok(ytm::Added::Only(added)) => Resp::AlreadyInPlaylist { id: playlist_id, tracks, added: Some(added), done },
+                        Ok(ytm::Added::Refused) => Resp::AlreadyInPlaylist { id: playlist_id, tracks, added: None, done },
                         Err(e) => {
                             log::warn!("{what} failed: {e:#}");
                             Resp::AddedToPlaylist { id: playlist_id, video_ids, error: Some(crate::tr!("backend-error", operation = what, error = e.to_string())), done }
@@ -2721,14 +2725,14 @@ impl Backend {
             return Ok(());
         }
         // The URL is looked up meanwhile, but the playing song finishes downloading
-        // first: it gets the whole bandwidth. Not that a source's file waits for that: only
+        // first (on mobile data, as far ahead as it goes there): it gets the whole bandwidth. Not that a source's file waits for that: only
         // its start is fetched, and it's there for the play if that comes sooner.
         let playing = self.current.lock().unwrap().as_ref().map(|(_, s)| s.clone());
         let found = self.find_stream(&video_id, ask.map(|song| Ask { song, turn: SourceTurn::Next, held: Held::default() }), &moot).await;
         if !matches!(found, Ok(Found::Own(_)))
             && let Some(s) = playing
         {
-            s.finished().await;
+            s.settled().await;
         }
         // Not wanted after all: a source's file, already on its way, is the play's if the
         // song's turn has come, and stops otherwise.
@@ -2804,7 +2808,7 @@ impl Backend {
             });
             let heat = tokio::spawn({
                 let (http, id) = (self.http(), track.id.clone());
-                async move { crate::heatmap::fetch(&http, &id).await.ok().flatten() }
+                async move { crate::heatmap::fetch(&http, &id).await.ok().and_then(|(heatmap, _)| heatmap) }
             });
             let (lyrics, heat) = tokio::join!(tokio::time::timeout(LOOKUP_WAIT, lyrics), tokio::time::timeout(LOOKUP_WAIT, heat));
             let in_time = lyrics.is_ok() && heat.is_ok();
