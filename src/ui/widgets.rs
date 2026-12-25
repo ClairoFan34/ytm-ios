@@ -1521,6 +1521,12 @@ pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<Side>,
                     acts.push(Action::HideInSidebar(id.clone(), !hidden));
                 }
             }
+            if super::actions::shareable(t) {
+                menu_divider(ui);
+                if menu_action(ui, None, crate::tr!("ui-share")) {
+                    acts.push(Action::Share(t.clone()));
+                }
+            }
         }
     }
 }
@@ -1865,6 +1871,9 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
     {
         acts.push(Action::SpeedDial(Target::Song(t.clone()), !pinned));
     }
+    if menu_action(ui, None, crate::tr!("ui-share")) {
+        acts.push(Action::Share(Target::Song(t.clone())));
+    }
     match crate::downloads::file_for(t) {
         Some(path) => {
             if menu_action(ui, Some(icon::FOLDER_OPEN), crate::tr!("widget-show-in-folder")) {
@@ -1885,12 +1894,12 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
     song_actions_rest(ui, t, album, queued, acts);
 }
 
-/// [`song_actions`]' first four as a row of icons, each named on hover, for a menu that
+/// [`song_actions`]' first five as a row of icons, each named on hover, for a menu that
 /// has to stay short: like (held to unlike, as the row is), dislike, add to playlist,
-/// and download or show it in its folder.
+/// share, and download or show it in its folder.
 pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Action>) {
     let gap = 2.0;
-    let w = ((ui.available_width() - 3.0 * gap) / 4.0).floor();
+    let w = ((ui.available_width() - 4.0 * gap) / 5.0).floor();
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         let cell = |ui: &mut Ui, label: &str| {
@@ -1935,6 +1944,9 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
         if icon(ui, icon::LIST_PLUS, crate::tr!("ui-add-playlist")) {
             acts.push(Action::AddToPlaylist(vec![t.clone()]));
         }
+        if icon(ui, icon::LINK, crate::tr!("ui-share")) {
+            acts.push(Action::Share(Target::Song(t.clone())));
+        }
         match crate::downloads::file_for(t) {
             Some(path) => {
                 if icon(ui, icon::FOLDER_OPEN, crate::tr!("widget-show-in-folder")) {
@@ -1956,7 +1968,7 @@ pub(super) fn go_to_album(t: &Track, card: Option<&str>) -> Option<String> {
     t.album.as_ref().and_then(|a| a.id.clone()).or_else(|| card.map(str::to_owned))
 }
 
-/// The rest of [`song_actions`], past its first four: play next, queue, radio, and to
+/// The rest of [`song_actions`], past its first five: play next, queue, radio, and to
 /// the album and artist. A song `queued` at that place in the queue moves up or comes
 /// out instead of going in again.
 pub fn song_actions_rest(ui: &mut Ui, t: &Track, album: Option<&str>, queued: Option<usize>, acts: &mut Vec<Action>) {

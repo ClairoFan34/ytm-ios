@@ -343,8 +343,15 @@ impl App {
                 }
             }
             Action::Share(target) => {
-                self.share_pending = Some(share_url(&target, self.youtube_links));
-                self.toast(crate::tr!("status-link-copied"));
+                let url = share_url(&target, self.youtube_links);
+                // The phone's share sheet; elsewhere the link goes to the clipboard.
+                #[cfg(target_os = "ios")]
+                share_sheet(&url);
+                #[cfg(not(target_os = "ios"))]
+                {
+                    self.share_pending = Some(url);
+                    self.toast(crate::tr!("status-link-copied"));
+                }
             }
             Action::Pin(id, on) => {
                 self.pinned.retain(|p| *p != id);
@@ -1043,6 +1050,17 @@ pub(super) fn shareable(target: &Target) -> bool {
         Target::Playlist(id) => !crate::ytm::library_artist(id),
         Target::Song(_) => true,
     }
+}
+
+/// The iPhone's share sheet with `url`, from ios/lyriccard.m.
+#[cfg(target_os = "ios")]
+fn share_sheet(url: &str) {
+    unsafe extern "C" {
+        fn aeri_share_text(text: *const std::ffi::c_char);
+    }
+    let Ok(text) = std::ffi::CString::new(url) else { return };
+    // SAFETY: copied by the call; on the main thread, which egui draws on.
+    unsafe { aeri_share_text(text.as_ptr()) }
 }
 
 fn share_url(target: &Target, plain: bool) -> String {
