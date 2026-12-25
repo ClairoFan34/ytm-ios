@@ -363,6 +363,11 @@ pub struct Discord {
 
 impl Discord {
     pub fn spawn() -> Option<Self> {
+        // No Discord to find on an iPhone, where apps can't reach each other: it was looked
+        // for every 15 s, with no setting to turn that off.
+        if cfg!(target_os = "ios") {
+            return None;
+        }
         let id = std::env::var("YTM_DISCORD_ID").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| CLIENT_ID.to_owned());
         let (tx, rx) = crossbeam_channel::unbounded();
         std::thread::Builder::new().name("discord".into()).spawn(move || run(&id, rx)).ok()?;
