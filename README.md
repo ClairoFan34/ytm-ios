@@ -79,6 +79,34 @@ You need an iPhone on iOS 17 or later.
 
 With a free Apple ID, a sideloaded app stops opening after 7 days until it is refreshed.
 
+### Install and update from a source
+
+Add a source once and you don't need to download files by hand. Each app has its own link.
+
+| Where | Link to add | What it installs |
+| --- | --- | --- |
+| [SideStore](https://sidestore.io) or [AltStore](https://altstore.io) | `https://raw.githubusercontent.com/ClairoFan34/ytm-ios/main/sidestore.json` | The full app, with widgets |
+| [LiveContainer](https://github.com/LiveContainer/LiveContainer) | `https://raw.githubusercontent.com/ClairoFan34/ytm-ios/main/livecontainer.json` | The small app, without widgets |
+
+**SideStore**
+
+1. Open **Sources**, tap **+**, paste the SideStore link and add it.
+2. Install ytm-ios from that source. If SideStore asks about app extensions, **keep** them, or the widgets will be missing.
+3. If you already have ytm-ios, install from the source over it, without deleting it, so your downloads stay. SideStore only offers updates for a copy it installed from the source.
+4. Later versions show up as updates in **My Apps**.
+
+With a free Apple ID you can have 3 sideloaded apps at once (SideStore is one of them) and register 10 App IDs a week. The full app uses 2 App IDs, one for the app and one for its widgets. Apps stop opening after 7 days until SideStore refreshes them.
+
+**LiveContainer**
+
+1. Open the **Sources** tab, add a source and paste the LiveContainer link.
+2. Tap **Install** next to ytm-ios.
+3. To update, check the version in Sources. If it's newer than the one in your app list, tap **Install** again and choose to **replace** the existing app, not "Install as new". LiveContainer doesn't tell you when there's an update.
+
+LiveContainer can't run app extensions, so there are no widgets and no extra ytm-ios play button. A copy inside LiveContainer is separate from one installed with SideStore, with its own sign-in and downloads.
+
+The version in a source ends in the iPhone build number: 0.5.5 is build 5 of the port of Aeri 0.5.0. Settings in the app shows the Aeri version, 0.5.0.
+
 ## Status and limits
 
 This is an early release, **mostly tested in the iOS Simulator only**. Much of it has not been checked on a real iPhone, including downloads surviving an update, offline mode on signal loss, widget buttons, automatic Shortcuts triggers, asking Siri by voice and AirPlay. Features that need a signed-in account, including your playlists and liked songs, have had limited testing.
