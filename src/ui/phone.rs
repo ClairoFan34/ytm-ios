@@ -1,7 +1,9 @@
 //! The frame round the pages on a phone, where the sidebar and the desktop's player bar
 //! have no room: tabs along the bottom with the song playing above them, and with Now
-//! playing open, its transport in their place. Everything between is the app's own pages.
-//! On its side the height is short: the tabs go down the left edge, and the bar is one row.
+//! playing open, its transport and its own pages' tabs in their place. Everything between is
+//! the app's own pages. On its side the height is short: the tabs go down the left edge, and
+//! the bar is one row. What's Now playing's own on a phone is here too: the seek line over
+//! the bar, and the song with its row of buttons under the cover.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -82,6 +84,11 @@ fn low_card_side(width: f32) -> f32 {
 
 pub(super) fn on() -> bool {
     ON.load(Ordering::Relaxed)
+}
+
+/// A phone held up, the way Now playing stacks everything.
+pub(super) fn upright() -> bool {
+    on() && !sideways()
 }
 
 /// A phone on its side: wide, with little height.
@@ -198,25 +205,227 @@ pub(super) fn airplay_button(_: &App, _: &mut Ui) -> bool {
     false
 }
 
-/// The room Now playing's heart takes at the end of the song's title.
-pub(super) const HEART_W: f32 = 48.0;
+/// The height of the song and its buttons under the cover, `title_px` and `artist_px` large.
+pub(super) fn song_h(title_px: f32, artist_px: f32) -> f32 {
+    (title_px * 1.4 + artist_px * 1.4).ceil() + 16.0 + PILL_H + 4.0
+}
 
-/// Now playing's heart, beside the song's title: likes what's heard, as the player's does.
-pub(super) fn heart(app: &mut App, ui: &mut Ui, center: egui::Pos2) {
-    let Some(id) = app.playing_id().map(str::to_owned) else { return };
+/// The song under its cover, in `r`: its title and artists, and its buttons in a row that
+/// goes on to the screen's edges.
+pub(super) fn song_block(app: &mut App, ui: &mut Ui, r: Rect, track: &crate::model::Track, title: (egui::FontId, f32), artist: (egui::FontId, f32)) {
+    let line = track.artist_line();
+    widgets::title_at(ui, r.min, &track.title, track.explicit, title.0, egui::Color32::WHITE, r.width());
+    widgets::linked_text(ui, pos2(r.left(), r.top() + title.1 * 1.4), &line, &track.artists, artist.0, theme::text_dim(), r.width(), &mut app.actions);
+    pills(app, ui, Rect::from_min_max(pos2(r.left(), r.bottom() - 4.0 - PILL_H), pos2(r.right(), r.bottom() - 4.0)), [SIDE, SIDE]);
+}
+
+/// How far Now playing's things keep from the sides of a phone upright.
+pub(super) const SIDE: f32 = 24.0;
+/// The height of the buttons under the song.
+pub(super) const PILL_H: f32 = 38.0;
+const PILL_ICON: f32 = 18.0;
+
+/// What a button under the song does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pill {
+    Rate,
+    Comments,
+    Save,
+    Share,
+}
+
+/// Where the buttons under the song were last drawn, if they slide: a finger going sideways
+/// there moves them, and doesn't turn the page.
+fn pills_id() -> egui::Id {
+    egui::Id::unique("np-pills")
+}
+
+pub(super) fn sliding_pills(ctx: &egui::Context) -> Rect {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<(Rect, u64)>(pills_id())).filter(|(_, at)| at + 1 >= pass).map_or(Rect::NOTHING, |(r, _)| r)
+}
+
+/// The buttons for what's heard, in one row in `r`: like and dislike, comments, save and
+/// share. When there's no room for them all they slide, as far as `bleed` past its sides.
+pub(super) fn pills(app: &mut App, ui: &mut Ui, r: Rect, bleed: [f32; 2]) {
+    const GAP: f32 = 8.0;
+    let Some(heard) = app.playing_track().or(app.current()).cloned() else { return };
+    let counts = app.counts.get(&heard.id).cloned().unwrap_or_default();
     let liked = app.heard_liked();
-    let hit = Rect::from_center_size(center, Vec2::splat(44.0));
-    let resp = named(ui.interact(hit, ui.scope_id().with(("np-heart", &id)), Sense::click()), if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") });
-    let gesture = super::ratings::like_gesture(ui, &resp, (), liked, None);
-    let on = theme::anim_bool(ui.ctx(), ("np-liked", &id), liked, 0.3);
-    let size = 26.0 * (1.0 + 0.25 * (on * std::f32::consts::PI).sin());
-    super::ratings::unlike_heart(ui, center, size, on, theme::lerp_color(theme::text_dim(), theme::RED, on), theme::RED, gesture.progress);
-    if gesture.hint {
-        super::ratings::unlike_hint(ui, &resp);
+    let likes = if liked { counts.likes_liked.or(counts.likes) } else { counts.likes };
+    let comments = app.show_comments && crate::jam::is_video_id(&heard.id);
+    let thumb = app.rating_settings.player_button;
+    let text = |ui: &Ui, s: &str| ui.painter().layout_no_wrap(s.to_owned(), theme::semibold(13.0), egui::Color32::PLACEHOLDER);
+    let labelled = |ui: &Ui, s: &Option<String>| s.as_ref().map(|s| text(ui, s));
+    let mut row = vec![(Pill::Rate, labelled(ui, &likes))];
+    if comments {
+        row.push((Pill::Comments, labelled(ui, &counts.comments)));
     }
-    if gesture.activate && let Some(action) = app.heard_like_action(!liked) {
-        app.actions.push(action);
+    row.push((Pill::Save, Some(text(ui, crate::tr!("settings-save")))));
+    row.push((Pill::Share, Some(text(ui, crate::tr!("ui-share")))));
+    type Row = [(Pill, Option<std::sync::Arc<egui::Galley>>)];
+    let width = |(pill, label): &(Pill, Option<std::sync::Arc<egui::Galley>>), pad: f32| {
+        let one = pad + PILL_ICON + label.as_ref().map_or(0.0, |g| 7.0 + g.size().x) + pad;
+        if *pill == Pill::Rate && thumb { one + THUMB_W } else { one }
+    };
+    let whole = |row: &Row, pad: f32| row.iter().map(|one| width(one, pad)).sum::<f32>() + GAP * (row.len() - 1) as f32;
+    let mut pad = 14.0;
+    // Beside the cover there's no edge of the screen for them to slide off: there Share, then
+    // Save, go without their words first, then all are narrower, and the comments' count goes last.
+    if sideways() {
+        for pill in [Pill::Share, Pill::Save, Pill::Comments] {
+            if pill == Pill::Comments && whole(&row, pad) > r.width() {
+                pad = 10.0;
+            }
+            if whole(&row, pad) > r.width() {
+                row.iter_mut().filter(|(p, _)| *p == pill).for_each(|(_, label)| *label = None);
+            }
+        }
     }
+    let widths: Vec<f32> = row.iter().map(|one| width(one, pad)).collect();
+    let all = whole(&row, pad);
+    let mut draw = |app: &mut App, ui: &mut Ui| {
+        for ((pill, label), w) in row.iter().zip(&widths) {
+            let (at, _) = ui.allocate_exact_size(vec2(*w, r.height()), Sense::hover());
+            one_pill(app, ui, at, pad, *pill, label.clone(), &heard, liked, thumb);
+        }
+    };
+    let ctx = ui.ctx().clone();
+    if all <= r.width() {
+        let mut line = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::left_to_right(egui::Align::Min)));
+        line.spacing_mut().item_spacing.x = GAP;
+        draw(app, &mut line);
+        ctx.data_mut(|d| d.remove::<(Rect, u64)>(pills_id()));
+        return;
+    }
+    let wide = Rect::from_min_max(pos2(r.left() - bleed[0], r.top()), pos2(r.right() + bleed[1], r.bottom()));
+    // The room at either end is part of what slides.
+    let ends = bleed.map(|b| (b - GAP).max(0.0));
+    let start = (ends[0] > 0.0).then_some(ends[0]);
+    let slots: Vec<f32> = start.into_iter().chain(widths.iter().copied()).chain([ends[1]]).collect();
+    let mut line = ui.new_child(egui::UiBuilder::new().max_rect(wide));
+    widgets::h_scroll_widths(&mut line, "np-pills", 0, &slots, GAP, |ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
+        if let Some(w) = start {
+            ui.allocate_exact_size(vec2(w, r.height()), Sense::hover());
+        }
+        draw(app, ui);
+    });
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(pills_id(), (wide, pass)));
+}
+
+/// The dislike's half of its button.
+const THUMB_W: f32 = 46.0;
+
+#[allow(clippy::too_many_arguments)]
+fn one_pill(app: &mut App, ui: &mut Ui, at: Rect, pad: f32, pill: Pill, label: Option<std::sync::Arc<egui::Galley>>, heard: &crate::model::Track, liked: bool, thumb: bool) {
+    // A finger's height, though the button's drawn lower.
+    let tall = |r: Rect| r.expand2(vec2(0.0, (44.0 - r.height()).max(0.0) / 2.0));
+    let round = at.height() / 2.0;
+    let (first, second) = if pill == Pill::Rate && thumb { at.split_left_right_at_x(at.right() - THUMB_W) } else { (at, Rect::NOTHING) };
+    let commenting = pill == Pill::Comments && app.np_tab == NpTab::Comments;
+    let name = match pill {
+        Pill::Rate if liked => crate::tr!("ui-unlike"),
+        Pill::Rate => crate::tr!("ui-like"),
+        Pill::Comments => crate::tr!("player-comments"),
+        Pill::Save => crate::tr!("ui-add-playlist"),
+        Pill::Share => crate::tr!("ui-share"),
+    };
+    let id = ui.scope_id().with(("np-pill", pill as u8, &heard.id));
+    let resp = named(ui.interact(tall(first), id, Sense::click()), name);
+    let lit = |down: bool| theme::glass(if down { 0.2 } else { 0.11 });
+    let ends = |left: bool, right: bool| {
+        let r = |on: bool| if on { round as u8 } else { 0 };
+        egui::CornerRadius { nw: r(left), sw: r(left), ne: r(right), se: r(right) }
+    };
+    ui.painter().rect_filled(first, ends(true, second == Rect::NOTHING), lit(resp.is_pointer_button_down_on() || commenting));
+    let icon = pos2(first.left() + pad + PILL_ICON / 2.0, first.center().y);
+    let ink = theme::text();
+    match pill {
+        Pill::Rate => {
+            let gesture = super::ratings::like_gesture(ui, &resp, (), liked, None);
+            let on = theme::anim_bool(ui.ctx(), ("np-liked", &heard.id), liked, 0.3);
+            let size = PILL_ICON * (1.0 + 0.25 * (on * std::f32::consts::PI).sin());
+            super::ratings::unlike_heart(ui, icon, size, on, theme::lerp_color(ink, theme::RED, on), theme::RED, gesture.progress);
+            if gesture.hint {
+                super::ratings::unlike_hint(ui, &resp);
+            }
+            if gesture.activate && let Some(action) = app.heard_like_action(!liked) {
+                app.actions.push(action);
+            }
+        }
+        Pill::Comments => {
+            super::vector::comments(ui, icon, PILL_ICON, ink);
+            if resp.clicked() {
+                show(app, if commenting { NpTab::Art } else { NpTab::Comments });
+            }
+        }
+        Pill::Save => {
+            icon_at(ui, icon, icon::LIST_PLUS, PILL_ICON, ink);
+            if resp.clicked() {
+                app.actions.push(Action::AddToPlaylist(vec![heard.clone()]));
+            }
+        }
+        Pill::Share => {
+            super::vector::share(ui, icon, PILL_ICON, ink);
+            if resp.clicked() {
+                app.actions.push(Action::Share(crate::model::Target::Song(heard.clone())));
+            }
+        }
+    }
+    if let Some(g) = label {
+        ui.painter().galley(pos2(icon.x + PILL_ICON / 2.0 + 7.0, first.center().y - g.size().y / 2.0), g, ink);
+    }
+    if second == Rect::NOTHING {
+        return;
+    }
+    let disliked = app.ratings.get(&heard.id) == Some(crate::ytm::SongRating::Dislike);
+    let resp = named(ui.interact(tall(second), id.with("dislike"), Sense::click()), if disliked { crate::tr!("ui-remove-dislike") } else { crate::tr!("ui-dislike-song") });
+    ui.painter().rect_filled(second, ends(false, true), lit(resp.is_pointer_button_down_on()));
+    ui.painter().vline(second.left(), second.y_range().shrink(9.0), egui::Stroke::new(1.0, theme::glass(0.2)));
+    super::vector::dislike(ui, second.center() - vec2(1.0, 0.0), PILL_ICON, disliked, if disliked { theme::RED } else { ink });
+    if resp.clicked() {
+        app.actions.push(if disliked { Action::RemoveDislike(heard.id.clone()) } else { Action::Dislike(heard.clone()) });
+    }
+}
+
+/// Now playing on `tab`. Opened again it's on the cover, unless the queue was left up.
+fn show(app: &mut App, tab: NpTab) {
+    app.np_tab = tab;
+    app.queue_open = tab == NpTab::UpNext;
+}
+
+/// Over a page that has no tab of its own: its name, or `text`, after an arrow back to the
+/// cover. Whether that was pressed.
+pub(super) fn page_head(ui: &mut Ui, text: &str) -> bool {
+    let back = icon_button(ui, icon::CHEVRON_LEFT, 21.0, crate::tr!("nav-back"), false).clicked();
+    ui.label(egui::RichText::new(text).font(theme::semibold(16.0)).color(theme::text()));
+    back
+}
+
+/// Song or Video, as one button in two halves in the middle of `at`. The side picked now.
+pub(super) fn song_video(ui: &mut Ui, at: Rect, video: bool) -> Option<bool> {
+    let labels = [crate::tr!("ui-song"), crate::tr!("ui-video")].map(|s| ui.painter().layout_no_wrap(s.to_owned(), theme::semibold(13.5), egui::Color32::PLACEHOLDER));
+    let half = labels.iter().map(|g| g.size().x + 30.0).fold(66.0, f32::max).min(at.width() / 2.0);
+    let whole = Rect::from_center_size(at.center(), vec2(half * 2.0, 34.0));
+    // In line with the title under it, beside the cover.
+    let whole = if sideways() { whole.translate(vec2(at.left() - whole.left(), 0.0)) } else { whole };
+    ui.painter().rect_filled(whole, 17.0, theme::shade(0.28));
+    ui.painter().rect_filled(whole, 17.0, theme::glass(0.06));
+    let s = theme::anim_bool(ui.ctx(), "np-song-video", video, 0.2);
+    let lit = Rect::from_min_size(pos2(whole.left() + half * s, whole.top()), vec2(half, whole.height()));
+    ui.painter().rect_filled(lit, 17.0, theme::glass(0.2));
+    let mut picked = None;
+    for (i, (g, side)) in labels.into_iter().zip([false, true]).enumerate() {
+        let r = Rect::from_min_size(pos2(whole.left() + half * i as f32, whole.top()), lit.size());
+        let resp = named(ui.interact(r.expand2(vec2(0.0, 5.0)), ui.scope_id().with(("np-song-video", side)), Sense::click()), if side { crate::tr!("ui-video") } else { crate::tr!("ui-song") });
+        ui.painter().galley(r.center() - g.size() / 2.0, g, if side == video { theme::text() } else { theme::text_dim() });
+        if resp.clicked() {
+            picked = Some(side);
+        }
+    }
+    picked
 }
 
 /// How long the song is and where it is, seconds; where the seek line's being dragged to.
@@ -378,55 +587,58 @@ fn seek_line(app: &mut App, ui: &mut Ui, line: Rect) -> (f32, f32) {
     (pos, total)
 }
 
-/// Now playing's controls on a phone upright: the seek line with its times, and the transport.
-fn transport(app: &mut App, ui: &mut Ui, full: Rect, now: f64) {
-    let line = Rect::from_min_size(pos2(full.left() + 24.0, full.top() + 14.0), vec2(full.width() - 48.0, 4.0));
+/// The height of the seek line and its times over the bar on a phone upright.
+pub(super) const SEEK_H: f32 = 42.0;
+
+/// The seek line with its times under it, at the bottom of Now playing on a phone upright.
+pub(super) fn seek(app: &mut App, ui: &mut Ui, r: Rect) {
+    let line = Rect::from_min_size(pos2(r.left(), r.top() + 12.0), vec2(r.width(), 4.0));
     let (pos, total) = seek_line(app, ui, line);
     let font = theme::regular(12.0);
     ui.painter().text(pos2(line.left(), line.bottom() + 8.0), Align2::LEFT_TOP, fmt_time(pos as u32), font.clone(), theme::text_dim());
     ui.painter().text(pos2(line.right(), line.bottom() + 8.0), Align2::RIGHT_TOP, fmt_time(total as u32), font, theme::text_dim());
-
-    let (cx, cy) = (full.center().x, full.bottom() - 36.0);
-    // Seven across, whatever the phone's width.
-    let step = ((full.width() - 60.0) / 6.0).min(62.0);
-    controls(app, ui, |at| pos2(cx + at * step, cy), 27.0, now);
 }
 
-/// Now playing's controls on a phone on its side, in one row: previous, play and next, the
-/// seek line between its times, then the rest.
+/// Now playing's controls on a phone upright: the transport, and its pages' tabs under it.
+fn transport(app: &mut App, ui: &mut Ui, full: Rect, now: f64) {
+    let (cx, cy) = (full.center().x, full.top() + 32.0);
+    // Shuffle and repeat at the sides, in line with the seek line's ends.
+    let out = (full.width() / 2.0 - SIDE - 10.0).min(190.0);
+    controls(app, ui, |at| pos2(cx + if at.abs() > 1.5 { out * at.signum() } else { out * 0.54 * at }, cy), 31.0, now);
+    let row = full.with_min_y(full.top() + 68.0);
+    let w = row.width() / PAGES as f32;
+    pages(app, ui, |i| Rect::from_min_size(pos2(row.left() + w * i as f32, row.top()), vec2(w, row.height())), false);
+}
+
+/// Now playing's controls on a phone on its side, in one row: the transport, the seek line
+/// between its times, then the pages' tabs.
 fn low_transport(app: &mut App, ui: &mut Ui, full: Rect, now: f64) {
-    const STEP: f32 = 50.0;
+    const STEP: f32 = 48.0;
     let cy = full.center().y;
     let left = full.left() + 16.0;
     let right = full.right() - 16.0;
-    controls(
-        app,
-        ui,
-        |at| {
-            let x = match at as i32 {
-                at @ -1..=1 => left + STEP * (at as f32 + 1.5),
-                // Lyrics, shuffle, repeat, queue.
-                -3 => right - STEP * 3.5,
-                -2 => right - STEP * 2.5,
-                2 => right - STEP * 1.5,
-                _ => right - STEP * 0.5,
-            };
-            pos2(x, cy)
-        },
-        21.0,
-        now,
-    );
+    controls(app, ui, |at| pos2(left + STEP * (at + 2.5), cy), 21.0, now);
     // Room for an hour's worth of digits at either end.
     const TIME_W: f32 = 54.0;
-    let line = Rect::from_min_max(pos2(left + STEP * 3.0 + TIME_W, cy - 2.0), pos2(right - STEP * 4.0 - TIME_W, cy + 2.0));
+    let words: Vec<f32> = page_names().iter().map(|s| ui.painter().layout_no_wrap((*s).to_owned(), page_font(), egui::Color32::PLACEHOLDER).size().x + 24.0).collect();
+    let (icons, widths) = low_tabs(right - left - STEP * 5.0 - TIME_W * 2.0, &words);
+    let tabs = right - widths.iter().sum::<f32>();
+    let line = Rect::from_min_max(pos2(left + STEP * 5.0 + TIME_W, cy - 2.0), pos2(tabs - TIME_W, cy + 2.0));
     let (pos, total) = seek_line(app, ui, line);
     let font = theme::regular(12.0);
     ui.painter().text(pos2(line.left() - 12.0, cy), Align2::RIGHT_CENTER, fmt_time(pos as u32), font.clone(), theme::text_dim());
     ui.painter().text(pos2(line.right() + 12.0, cy), Align2::LEFT_CENTER, fmt_time(total as u32), font, theme::text_dim());
+    pages(app, ui, |i| Rect::from_min_size(pos2(tabs + widths[..i].iter().sum::<f32>(), full.top()), vec2(widths[i], full.height())), icons);
 }
 
-/// Lyrics, shuffle, previous, play (`r` round), next, repeat and queue, from -3 to 3, each
-/// where `place` puts it.
+/// The pages' tabs on a phone on its side, with `room` for them and the seek line: whether
+/// they're icons, their names (`words` wide) leaving too little of the line, and how wide each is.
+fn low_tabs(room: f32, words: &[f32]) -> (bool, Vec<f32>) {
+    if room - words.iter().sum::<f32>() >= 150.0 { (false, words.to_vec()) } else { (true, vec![44.0; words.len()]) }
+}
+
+/// Shuffle, previous, play (`r` round), next and repeat, from -2 to 2, each where `place`
+/// puts it.
 fn controls(app: &mut App, ui: &mut Ui, place: impl Fn(f32) -> egui::Pos2, r: f32, now: f64) {
     let accent = app.accent_color();
     let button = |ui: &mut Ui, at: f32, glyph: char, name: &str, on: bool, size: f32| {
@@ -443,26 +655,12 @@ fn controls(app: &mut App, ui: &mut Ui, place: impl Fn(f32) -> egui::Pos2, r: f3
         Repeat::All => (icon::REPEAT, true),
         Repeat::One => (icon::REPEAT_1, true),
     };
-    let (shuffled, queue) = (app.queue.shuffled(), app.queue_shown());
-    // The cover or the lyrics, each over the whole screen. Closing is the header's arrow,
-    // or a swipe down. Dimmed and dead with no lyrics to swap to: the cover stays.
-    let lyrics_off = app.no_lyrics() || app.shown_video().is_some();
-    let lyrics_on = app.np_tab == NpTab::Lyrics && !lyrics_off;
-    let lyrics = ui.scope(|ui| {
-        if lyrics_off {
-            ui.disable();
-        }
-        button(ui, -3.0, icon::MIC_VOCAL, crate::tr!("settings-lyrics"), lyrics_on, 21.0)
-    }).inner;
-    let shuffle = button(ui, -2.0, icon::SHUFFLE, crate::tr!("ui-shuffle"), shuffled, 20.0);
-    let prev = button(ui, -1.0, icon::SKIP_BACK, crate::tr!("ui-previous"), false, 25.0);
-    let next = button(ui, 1.0, icon::SKIP_FORWARD, crate::tr!("ui-next"), false, 25.0);
-    let again = button(ui, 2.0, repeat, crate::tr!("ui-repeat"), repeats, 20.0);
-    let list = button(ui, 3.0, icon::LIST_MUSIC, crate::tr!("ui-queue"), queue, 21.0);
+    let shuffled = app.queue.shuffled();
+    let shuffle = button(ui, -2.0, icon::SHUFFLE, crate::tr!("ui-shuffle"), shuffled, 21.0);
+    let prev = button(ui, -1.0, icon::SKIP_BACK, crate::tr!("ui-previous"), false, 27.0);
+    let next = button(ui, 1.0, icon::SKIP_FORWARD, crate::tr!("ui-next"), false, 27.0);
+    let again = button(ui, 2.0, repeat, crate::tr!("ui-repeat"), repeats, 21.0);
     play_button(app, ui, place(0.0), r, true, now);
-    if lyrics {
-        app.toggle_lyrics();
-    }
     if shuffle {
         app.toggle_shuffle();
     }
@@ -475,8 +673,48 @@ fn controls(app: &mut App, ui: &mut Ui, place: impl Fn(f32) -> egui::Pos2, r: f3
     if again {
         app.queue.repeat = app.queue.repeat.next();
     }
-    if list {
-        app.toggle_queue();
+}
+
+const PAGES: usize = 3;
+
+fn page_names() -> [&'static str; PAGES] {
+    [crate::tr!("ui-up-next"), crate::tr!("settings-lyrics"), crate::tr!("player-related")]
+}
+
+fn page_font() -> egui::FontId {
+    theme::semibold(13.5)
+}
+
+/// Now playing's pages (the queue, the lyrics and what's related), each a tab filling its
+/// `place`: a press opens it, or on the open one goes back to the cover.
+fn pages(app: &mut App, ui: &mut Ui, place: impl Fn(usize) -> Rect, icons: bool) {
+    // Dimmed and dead with no lyrics to swap to: the cover stays.
+    let lyrics_off = app.no_lyrics() || app.shown_video().is_some();
+    let tabs: [_; PAGES] = [(NpTab::UpNext, icon::LIST_MUSIC, false), (NpTab::Lyrics, icon::MIC_VOCAL, lyrics_off), (NpTab::Related, icon::RADIO, false)];
+    for (i, ((tab, glyph, off), name)) in tabs.into_iter().zip(page_names()).enumerate() {
+        let r = place(i);
+        let here = app.np_tab == tab && !off;
+        let resp = named(ui.interact(r, ui.scope_id().with(("np-page", i)), if off { Sense::hover() } else { Sense::click() }), name);
+        let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), here, 0.15);
+        let rest = if off { theme::with_alpha(theme::text_dim(), 0.4) } else { theme::text_dim() };
+        let color = theme::lerp_color(rest, theme::text(), s);
+        let c = r.center();
+        let half = if icons {
+            icon_at(ui, c, glyph, 20.0, color);
+            10.0
+        } else {
+            let g = widgets::galley(ui, name, page_font(), color, r.width() - 6.0);
+            let size = g.size();
+            ui.painter().galley(c - size / 2.0, g, color);
+            size.x / 2.0
+        };
+        if s > 0.0 {
+            let line = Rect::from_center_size(pos2(c.x, c.y + 15.0), vec2(half * 2.0 * s, 2.5));
+            ui.painter().rect_filled(line, 1.25, theme::with_alpha(app.accent_color(), s));
+        }
+        if resp.clicked() {
+            show(app, if here { NpTab::Art } else { tab });
+        }
     }
 }
 
@@ -493,6 +731,18 @@ mod tests {
         for (w, h) in [(744.0, 1133.0), (1024.0, 1366.0)] {
             assert_eq!(shape(vec2(w, h)), (false, false));
             assert_eq!(shape(vec2(h, w)), (false, false));
+        }
+    }
+
+    #[test]
+    fn on_its_side_the_seek_line_keeps_room_and_the_tabs_are_words_where_they_fit() {
+        // The bar's width inside the notch, smallest phone to largest, without its sides,
+        // the transport and the times.
+        for (w, icons) in [(667.0, true), (750.0, false), (832.0, false)] {
+            let room = w - 32.0 - 48.0 * 5.0 - 54.0 * 2.0;
+            let (as_icons, widths) = low_tabs(room, &[78.0, 66.0, 74.0]);
+            assert_eq!(as_icons, icons, "{w}");
+            assert!(room - widths.iter().sum::<f32>() >= 140.0, "{w}");
         }
     }
 

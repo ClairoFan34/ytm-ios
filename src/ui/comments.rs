@@ -652,6 +652,19 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
         app.backend.request(Req::Comments { video_id: video });
     }
     let mut acts = Vec::new();
+    // A phone's has no tab to press again: a way back to the cover over it.
+    if super::phone::on() {
+        let name = if st.load == Load::Ready && !st.count.is_empty() { st.count.clone() } else { crate::tr!("player-comments").to_owned() };
+        let back = ui.horizontal(|ui| {
+            let back = super::phone::page_head(ui, &name);
+            sorts(ui, st, &mut acts);
+            back
+        }).inner;
+        if back {
+            app.np_tab = super::NpTab::Art;
+        }
+        ui.add_space(8.0);
+    }
     match st.load {
         Load::Loading => {
             ui.label(RichText::new(crate::tr!("comment-loading")).color(theme::text_dim()));
@@ -752,26 +765,34 @@ struct RowState<'a> {
     failed: &'a HashSet<String>,
 }
 
+/// Top or Newest, at the right.
+fn sorts(ui: &mut Ui, st: &State, acts: &mut Vec<Act>) {
+    if st.load != Load::Ready || !st.sort.iter().all(Option::is_some) {
+        return;
+    }
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        if widgets::default_chip(ui, crate::tr!("comment-newest"), st.newest).clicked() {
+            acts.push(Act::Sort(true));
+        }
+        if widgets::default_chip(ui, crate::tr!("comment-top"), !st.newest).clicked() {
+            acts.push(Act::Sort(false));
+        }
+    });
+}
+
 /// The loaded list: header, comment box, comments and their open replies.
 fn list(app: &App, ui: &mut Ui, st: &mut State, acts: &mut Vec<Act>) {
     let signed_in = app.logged_in;
     let look = app.look();
     let row = look.app.row_look.clone();
     let accent = app.accent_color();
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(&st.count).font(theme::semibold(15.0)).color(theme::text()));
-        if st.sort.iter().all(Option::is_some) {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if widgets::default_chip(ui, crate::tr!("comment-newest"), st.newest).clicked() {
-                    acts.push(Act::Sort(true));
-                }
-                if widgets::default_chip(ui, crate::tr!("comment-top"), !st.newest).clicked() {
-                    acts.push(Act::Sort(false));
-                }
-            });
-        }
-    });
-    ui.add_space(10.0);
+    if !super::phone::on() {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&st.count).font(theme::semibold(15.0)).color(theme::text()));
+            sorts(ui, st, acts);
+        });
+        ui.add_space(10.0);
+    }
     egui::ScrollArea::vertical().id_salt(("np-comments", st.video.clone(), st.newest)).auto_shrink(false).show(ui, |ui| {
         composer(ui, st, signed_in, app.account_avatar.as_deref(), &row, acts);
         if st.sorting.is_some() {
