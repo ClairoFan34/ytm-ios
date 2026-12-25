@@ -602,7 +602,8 @@ impl App {
             }
             Resp::Heatmap { video_id, heatmap } => {
                 match heatmap {
-                    Ok(heatmap) => {
+                    Ok((heatmap, counts)) => {
+                        self.counts.insert(video_id.clone(), counts);
                         match &heatmap {
                             Some(h) => log::info!("most replayed {video_id}: {:.0} s, peak {:?}", h.secs, h.peak.map(|p| (p * h.secs).round())),
                             None => log::info!("most replayed {video_id}: none"),

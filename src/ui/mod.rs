@@ -914,7 +914,7 @@ pub struct App {
     hide_explicit: bool,
     /// Podcast shows and episodes on Home, in search and in the library.
     show_podcasts: bool,
-    /// Now playing's Comments panel. Off by default.
+    /// Now playing's Comments panel. Off by default, but for an iPhone's.
     show_comments: bool,
     /// With them, ask YouTube for its Restricted Mode too.
     restricted_mode: bool,
@@ -1079,6 +1079,8 @@ pub struct App {
     /// YouTube's "Most replayed" graphs this run, by video id: `None` while one is on its
     /// way, or when the video has none.
     heatmaps: HashMap<String, Option<crate::heatmap::Heatmap>>,
+    /// The likes and comments of songs played this run, which come with those graphs.
+    counts: HashMap<String, crate::heatmap::Counts>,
     /// A-B repeat's stretch, and when it last went back to its start.
     ab_loop: Option<ab_loop::AbLoop>,
     loop_sought: Option<std::time::Instant>,
@@ -1457,7 +1459,7 @@ impl App {
         let locale = crate::locale::Locale::from_codes(get("content_language").as_deref(), get("content_country").as_deref());
         backend.set_locale(locale);
         let show_podcasts = get("podcasts").is_some_and(|v| v == "1");
-        let show_comments = get("comments").is_some_and(|v| v == "1");
+        let show_comments = get(COMMENTS_KEY).map_or(cfg!(target_os = "ios"), |v| v == "1");
         let home_videos = get("home_videos").is_some_and(|v| v == "1");
         crate::ytm::set_podcasts(show_podcasts);
         // Load 1, which Home waits for (`home_load`).
@@ -1820,6 +1822,7 @@ impl App {
             sing_level: get("sing_level").and_then(|v| v.parse::<u8>().ok()).unwrap_or(sing::DEFAULT_LEVEL).min(100),
             segments: None,
             heatmaps: HashMap::new(),
+            counts: HashMap::new(),
             segment_skipped: None,
             ab_loop: None,
             loop_sought: None,
@@ -3246,8 +3249,10 @@ impl eframe::App for App {
                     Some(a) => theme::shade(a),
                     None => shell::bar_fill(shell::flat_bar_color(self), look, bar_alpha),
                 };
+                // Over a phone's now playing the bar is part of it, with no edge between the two.
+                let fill = if phone::on() { fill.gamma_multiply(1.0 - np) } else { fill };
                 let mut f = egui::Frame::new().fill(fill);
-                if (app_style.bar_border || look.chrome.bar_border_alpha.is_some()) && (look.chrome.bar_np_border || !self.np_open) && !look.chrome.bar_edge_top {
+                if (app_style.bar_border || look.chrome.bar_border_alpha.is_some()) && (look.chrome.bar_np_border || !self.np_open) && !look.chrome.bar_edge_top && !(phone::on() && self.np_open) {
                     f = f.stroke(egui::Stroke::new(1.0, theme::glass(look.chrome.bar_border_alpha.unwrap_or(0.1))));
                 }
                 f
@@ -3696,7 +3701,12 @@ impl App {
         storage.set_string("hidden_playlists", serde_json::to_string(&self.hidden).unwrap_or_default());
         storage.set_string("playlist_folders", serde_json::to_string(&self.folders).unwrap_or_default());
         storage.set_string("podcasts", b(self.show_podcasts));
-        storage.set_string("comments", b(self.show_comments));
+        // Each by its `COMMENTS_KEY`.
+        if cfg!(target_os = "ios") {
+            storage.set_string("comments_iphone", b(self.show_comments));
+        } else {
+            storage.set_string("comments", b(self.show_comments));
+        }
         storage.set_string("restricted_mode", b(self.restricted_mode));
         storage.set_string("content_language", self.locale.hl.to_owned());
         storage.set_string("content_country", self.locale.gl.to_owned());
@@ -3848,6 +3858,9 @@ impl App {
 }
 
 const SESSION_KEY: &str = "session";
+/// An iPhone has a button of its own for comments, so there they're on until turned off. Its own
+/// key: the desktop's was saved as off on phones that had no way to them.
+const COMMENTS_KEY: &str = if cfg!(target_os = "ios") { "comments_iphone" } else { "comments" };
 
 /// The heights offered for music videos. Decoding is on the CPU: 720p is easy, 1080p takes
 /// about three times as much.

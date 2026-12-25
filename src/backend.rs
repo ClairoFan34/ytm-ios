@@ -710,7 +710,8 @@ pub enum Resp {
     UnisonCredit { video_id: String, credits: Vec<(lyrics::Provider, lyrics::UnisonCredit)> },
     Segments { video_id: String, segments: Vec<crate::sponsorblock::Segment> },
     /// `Ok(None)`: YouTube has no graph for it. `Err`: the lookup failed (offline, say).
-    Heatmap { video_id: String, heatmap: Result<Option<crate::heatmap::Heatmap>, String> },
+    /// With the like and comment counts of the same answer.
+    Heatmap { video_id: String, heatmap: Result<(Option<crate::heatmap::Heatmap>, crate::heatmap::Counts), String> },
     /// `None`: none was found.
     ArtistPicture { id: String, pic: Option<crate::discord::Badge> },
     /// Romanization/translation for one source's lines, arriving after them.
@@ -2804,7 +2805,7 @@ impl Backend {
             });
             let heat = tokio::spawn({
                 let (http, id) = (self.http(), track.id.clone());
-                async move { crate::heatmap::fetch(&http, &id).await.ok().flatten() }
+                async move { crate::heatmap::fetch(&http, &id).await.ok().and_then(|(heatmap, _)| heatmap) }
             });
             let (lyrics, heat) = tokio::join!(tokio::time::timeout(LOOKUP_WAIT, lyrics), tokio::time::timeout(LOOKUP_WAIT, heat));
             let in_time = lyrics.is_ok() && heat.is_ok();
