@@ -759,11 +759,66 @@ pub fn chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
     chip_at_least(ui, label, selected, 0.0)
 }
 
+/// Chips as [`chip`]s: wrapped onto as many lines as they take, or on a phone all on one
+/// that a finger slides sideways, the selected one brought into view as it's picked.
+/// Each is drawn by `add`, with its place in `chips`; which was clicked.
+pub fn chip_row(ui: &mut Ui, id: &str, chips: &[(&str, bool)], gap: f32, mut add: impl FnMut(&mut Ui, usize) -> Response) -> Option<usize> {
+    let mut clicked = None;
+    if !super::phone::on() {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for i in 0..chips.len() {
+                if add(ui, i).clicked() {
+                    clicked = Some(i);
+                }
+            }
+        });
+        return clicked;
+    }
+    let mut widths: Vec<f32> = chips.iter().map(|&(label, selected)| chip_text(ui, label, selected).size().x + 28.0).collect();
+    // On to the screen's edge, where a chip cut off says there are more; past the last one,
+    // the page's margin.
+    let room = ui.available_rect_before_wrap();
+    let margin = (ui.ctx().content_rect().right() - room.right()).max(gap);
+    widths.push(margin - gap);
+    let mut line = ui.new_child(egui::UiBuilder::new().max_rect(room.with_max_x(room.right() + margin)));
+    let selected = chips.iter().position(|c| c.1);
+    let mut hidden = false;
+    h_scroll_widths(&mut line, id, 0, &widths, gap, |ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        for i in 0..chips.len() {
+            let resp = add(ui, i);
+            if Some(i) == selected {
+                let seen = ui.clip_rect().x_range();
+                hidden = resp.rect.left() < seen.min - 0.5 || resp.rect.right() > seen.max + 0.5;
+            }
+            if resp.clicked() {
+                clicked = Some(i);
+            }
+        }
+    });
+    let h = line.min_rect().height();
+    ui.allocate_exact_size(vec2(room.width(), h), Sense::hover());
+    // Only as it's picked: after that the row stays where it's slid to.
+    let was = ui.ctx().data_mut(|d| std::mem::replace(d.get_temp_mut_or_insert_with(egui::Id::unique(("chip-row", id)), || None), selected));
+    if let Some(i) = selected.filter(|_| hidden && was != selected) {
+        shelf_reveal(ui.ctx(), id, i);
+        ui.ctx().request_repaint();
+    }
+    clicked
+}
+
+/// A chip's label, laid out.
+fn chip_text(ui: &Ui, label: &str, selected: bool) -> std::sync::Arc<egui::Galley> {
+    let chips = &crate::preset::active().app.chip_look;
+    let weight = if selected { chips.selected_weight.unwrap_or(chips.weight) } else { chips.weight };
+    ui.painter().layout_no_wrap(label.to_owned(), theme::weighted(weight, 13.5), Color32::PLACEHOLDER)
+}
+
 /// A chip at least `width` wide, its label in the middle: a row of them sharing a width.
 pub fn chip_at_least(ui: &mut Ui, label: &str, selected: bool, width: f32) -> Response {
     let chips = &crate::preset::active().app.chip_look;
-    let weight = if selected { chips.selected_weight.unwrap_or(chips.weight) } else { chips.weight };
-    let text = ui.painter().layout_no_wrap(label.to_owned(), theme::weighted(weight, 13.5), Color32::PLACEHOLDER);
+    let text = chip_text(ui, label, selected);
     let (rect, resp) = ui.allocate_exact_size(vec2((text.size().x + 28.0).max(width), chips.height), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
@@ -2980,6 +3035,8 @@ impl<'a> HeaderButton<'a> {
 /// given. Where the title wouldn't fit on one line beside them, those with an icon show only
 /// that. Returns the arrow clicks and which button was clicked.
 pub fn shelf_header_buttons(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: Option<&str>, arrows: Option<(bool, bool)>, buttons: &[HeaderButton], hide: Option<&mut bool>) -> ((bool, bool), Option<usize>) {
+    // A finger swipes the shelf itself.
+    let arrows = arrows.filter(|_| !super::phone::on());
     let mut res = (false, false);
     let mut clicked = None;
     let look = &crate::preset::active().app;
@@ -3330,6 +3387,8 @@ fn scroll_strip<R>(
             }
             ShelfDrag::Idle => rolling = c.step(dt, ends),
         }
+        // Swiped to its end, as with the right arrow: there can be more to bring in.
+        reached_end |= has_more && drag_max > 0.5 && c.at >= drag_max - 0.5;
     }
     match drag {
         _ if touch => {}
@@ -3815,6 +3874,8 @@ mod shelf_touch_tests {
         count: usize,
         more: bool,
         arrows: (bool, bool),
+        /// Whether it ever said it was at its end.
+        ended: bool,
         /// How wide its cards are.
         card: f32,
         /// The top shelf's key: the page it's on, as `pages` gives it.
@@ -3842,7 +3903,7 @@ mod shelf_touch_tests {
 
     impl Page {
         fn new(touch_screen: bool) -> Self {
-            let mut p = Self { ctx: egui::Context::default(), time: 0.0, above: 100.0, nudge: 0, count: 20, more: false, arrows: (false, false), card: 150.0, key: "shelf-a".into(), cards: [Rect::NOTHING; 2], start: [Pos2::ZERO; 2], clicks: 0 };
+            let mut p = Self { ctx: egui::Context::default(), time: 0.0, above: 100.0, nudge: 0, count: 20, more: false, arrows: (false, false), ended: false, card: 150.0, key: "shelf-a".into(), cards: [Rect::NOTHING; 2], start: [Pos2::ZERO; 2], clicks: 0 };
             if touch_screen {
                 // A touch elsewhere first, so the page knows there's a touch screen.
                 p.frame(vec![touch(TouchPhase::Start, pos2(790.0, 590.0)), touch(TouchPhase::End, pos2(790.0, 590.0))]);
@@ -3859,6 +3920,7 @@ mod shelf_touch_tests {
             let key = self.key.clone();
             let (above, nudge, count, more, width) = (self.above, std::mem::take(&mut self.nudge), self.count, self.more, self.card);
             let mut arrows = (false, false);
+            let mut ended = false;
             let mut cards = [Rect::NOTHING; 2];
             let mut clicks = 0;
             let mut out = ctx.run_ui(raw, |ui| {
@@ -3869,7 +3931,7 @@ mod shelf_touch_tests {
                         if s == 0 {
                             arrows = super::shelf_arrows(ui, id, more);
                         }
-                        super::h_scroll(ui, id, nudge, count, width, 10.0, |ui| {
+                        let end = super::h_scroll(ui, id, nudge, count, width, 10.0, |ui| {
                             for i in 0..count {
                                 let (r, resp) = ui.allocate_exact_size(vec2(width, 150.0), egui::Sense::click());
                                 if i == 0 {
@@ -3877,7 +3939,8 @@ mod shelf_touch_tests {
                                 }
                                 clicks += usize::from(resp.clicked());
                             }
-                        });
+                        }).1;
+                        ended |= s == 0 && end;
                         ui.add_space(50.0);
                     }
                     ui.add_space(2000.0);
@@ -3886,6 +3949,7 @@ mod shelf_touch_tests {
             out.textures_delta.clear();
             self.cards = cards;
             self.arrows = arrows;
+            self.ended |= ended;
             self.clicks += clicks;
         }
 
@@ -4038,6 +4102,22 @@ mod shelf_touch_tests {
         assert!(p.seen().shelf[0] - let_go > 300.0, "{:?}", p.seen());
         assert_eq!(paces[230..], [0.0; 10], "it doesn't stop");
         assert_eq!((p.seen().page, p.clicks), (0.0, 0));
+    }
+
+    #[test]
+    fn on_an_iphone_a_finger_at_the_shelfs_end_asks_for_more() {
+        let mut p = iphone();
+        p.count = 7;
+        p.more = true;
+        p.idle(2);
+        assert!(!p.ended, "asked before anything was swiped");
+        p.drag(How::Finger, p.on(0, 600.0), vec2(-60.0, 0.0), 10);
+        assert!(!p.ended, "asked before its end: {:?}", p.seen());
+        for _ in 0..4 {
+            p.drag(How::Finger, p.on(0, 600.0), vec2(-400.0, 0.0), 10);
+            p.idle(30);
+        }
+        assert!(p.ended, "its end didn't ask: {:?}", p.seen());
     }
 
     #[test]

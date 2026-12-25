@@ -165,7 +165,7 @@ impl App {
     /// socket open only while the setting is on. Runs every frame; clients are told only
     /// when the snapshot changes.
     pub(super) fn sync_remote(&mut self, ctx: &egui::Context) {
-        if !self.remote_enabled {
+        if !self.remote_enabled || cfg!(target_os = "ios") {
             if self.remote.is_running() {
                 self.remote.stop();
             }

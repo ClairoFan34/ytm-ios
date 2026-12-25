@@ -64,10 +64,22 @@ fn own_name(src: &str, app: &str) -> String {
     src.split_inclusive('\n').map(|l| if ["jam-intro", "window-release-available"].iter().any(|id| l.starts_with(id)) { l.to_owned() } else { l.replace("Aeri", app) }).collect()
 }
 
+/// Ends the id of a message's own wording on an iPhone, where the usual one talks of a
+/// mouse, windows or a computer.
+const IPHONE: &str = "-iphone";
+
 /// The message `id` in `lang`, else in English.
 fn lookup(lang: &str, id: &str, args: Option<&FluentArgs>) -> String {
+    lookup_for(cfg!(target_os = "ios"), lang, id, args)
+}
+
+/// [`lookup`], `iphone`: with an iPhone's own wording where `lang` has it. A language
+/// without it keeps its usual one, rather than turn English.
+fn lookup_for(iphone: bool, lang: &str, id: &str, args: Option<&FluentArgs>) -> String {
+    let own = iphone.then(|| format!("{id}{IPHONE}"));
     [lang, "en-US"].into_iter().filter_map(bundle).find_map(|bundle| {
-        let pattern = bundle.get_message(id)?.value()?;
+        let message = own.as_ref().and_then(|own| bundle.get_message(own)).or_else(|| bundle.get_message(id))?;
+        let pattern = message.value()?;
         let mut errors = Vec::new();
         let text = bundle.format_pattern(pattern, args, &mut errors);
         errors.is_empty().then(|| text.into_owned())
@@ -397,11 +409,21 @@ mod tests {
         let english = defined_ids("en-US");
         let missing: Vec<_> = used.iter().filter(|(id, _)| !english.contains(id)).collect();
         assert!(missing.is_empty(), "not in locales/en-US: {missing:?}");
-        let unused: Vec<_> = english.iter().filter(|id| *id != "language-name" && !used.iter().any(|(u, _)| u == *id)).collect();
+        let unused: Vec<_> = english.iter().filter(|id| *id != "language-name" && !used.iter().any(|(u, _)| u == id.strip_suffix(IPHONE).unwrap_or(id))).collect();
         assert!(unused.is_empty(), "in locales/en-US but not used: {unused:?}");
         let mut seen = std::collections::HashSet::new();
         let twice: Vec<_> = english.iter().filter(|id| !seen.insert(*id)).collect();
         assert!(twice.is_empty(), "defined twice in locales/en-US: {twice:?}");
+    }
+
+    #[test]
+    fn an_iphone_has_its_own_wording_and_other_languages_keep_theirs() {
+        let zoom = |iphone, lang| lookup_for(iphone, lang, "settings-zoom", None);
+        assert_eq!(zoom(false, "en-US"), "Zoom");
+        assert_eq!(zoom(true, "en-US"), "Text and button size");
+        assert_eq!(zoom(true, "de-DE"), zoom(false, "de-DE"));
+        // One without its own is the same on both.
+        assert_eq!(lookup_for(true, "en-US", "settings-language", None), "Language");
     }
 
     #[test]

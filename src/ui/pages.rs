@@ -242,7 +242,8 @@ impl Rows {
             hide_explicit: app.hide_explicit,
             replays: app.click_replays(),
             transfer_pick: app.xfer.picking.is_some(),
-            artist_column: app.artist_column,
+            // A phone hasn't the setting: too narrow for it upright.
+            artist_column: app.artist_column && !super::phone::on(),
         }
     }
 
@@ -867,20 +868,16 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
 
 // ------------------------------------------------------------------ home
 
-/// Home's mood chips, wrapped onto as many lines as they take: the one clicked.
+/// Home's mood chips: the one clicked.
 fn mood_chips<'a>(ui: &mut Ui, id: &str, chips: &'a [Chip], selected: impl Fn(&Chip) -> bool) -> Option<&'a Chip> {
     ui.add_space(6.0);
     let g = arrive::group(ui, id);
-    let mut clicked = None;
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
-        for (i, c) in chips.iter().enumerate() {
-            if arrive::item(ui, g, i, 6.0, |ui| chip(ui, browse_label(&c.title), selected(c))).clicked() {
-                clicked = Some(c);
-            }
-        }
-    });
-    clicked
+    let row: Vec<(&str, bool)> = chips.iter().map(|c| (browse_label(&c.title), selected(c))).collect();
+    // Between the lines too, where they wrap.
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 10.0;
+        widgets::chip_row(ui, id, &row, 10.0, |ui, i| arrive::item(ui, g, i, 6.0, |ui| chip(ui, row[i].0, row[i].1)))
+    }).inner.map(|i| &chips[i])
 }
 
 fn home(app: &mut App, ui: &mut Ui, now: f64) {
@@ -2521,21 +2518,18 @@ fn folder(app: &mut App, ui: &mut Ui, id: u64, now: f64) {
 fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
     page_title(ui, tr!("nav-library"));
     ui.add_space(12.0);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        let (podcasts, offline) = (app.show_podcasts, app.offline_mode.on());
-        for t in LibTab::ALL.into_iter().filter(|t| (podcasts || *t != LibTab::Podcasts) && (!offline || *t == LibTab::Downloads)) {
-            if chip(ui, t.label(), tab == t).clicked() {
-                // Tabs swap in place (no history entry); the current one refreshes.
-                if tab == t {
-                    app.refresh();
-                } else {
-                    app.page = Page::Library(t);
-                    app.page_loaded();
-                }
-            }
+    let (podcasts, offline) = (app.show_podcasts, app.offline_mode.on());
+    let tabs: Vec<LibTab> = LibTab::ALL.into_iter().filter(|t| (podcasts || *t != LibTab::Podcasts) && (!offline || *t == LibTab::Downloads)).collect();
+    let chips: Vec<(&str, bool)> = tabs.iter().map(|&t| (t.label(), tab == t)).collect();
+    if let Some(i) = widgets::chip_row(ui, "library-tabs", &chips, 10.0, |ui, i| chip(ui, chips[i].0, chips[i].1)) {
+        // Tabs swap in place (no history entry); the current one refreshes.
+        if tab == tabs[i] {
+            app.refresh();
+        } else {
+            app.page = Page::Library(tabs[i]);
+            app.page_loaded();
         }
-    });
+    }
     ui.add_space(12.0);
     // Downloads are on this computer; the rest is the account's.
     if !app.logged_in && tab != LibTab::Downloads {
@@ -3612,10 +3606,13 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-keep-screen-on"), Some(tr!("settings-keep-screen-on-desc")), |ui| {
             toggle(ui, &mut app.keep_screen_on, tr!("settings-keep-screen-on"));
         });
-        divider(ui);
-        setting_row(ui, tr!("settings-double-click-play"), Some(tr!("settings-double-click-play-desc")), |ui| {
-            toggle(ui, &mut app.double_click_to_play, tr!("settings-double-click-play"));
-        });
+        // A finger's tap plays.
+        if !super::phone::on() {
+            divider(ui);
+            setting_row(ui, tr!("settings-double-click-play"), Some(tr!("settings-double-click-play-desc")), |ui| {
+                toggle(ui, &mut app.double_click_to_play, tr!("settings-double-click-play"));
+            });
+        }
     });
 }
 
@@ -3921,26 +3918,29 @@ fn settings_sound(app: &mut App, ui: &mut Ui) {
             });
         });
         divider(ui);
-        setting_row(ui, tr!("settings-logarithmic-volume"), Some(tr!("settings-logarithmic-volume-desc")), |ui| {
-            if toggle(ui, &mut app.log_volume, tr!("settings-logarithmic-volume")).changed() {
-                app.audio.set_log_volume(app.log_volume);
-            }
-        });
-        divider(ui);
-        setting_row(ui, tr!("settings-volume-step"), Some(tr!("settings-volume-step-desc")), |ui| {
-            let pct = |s: u32| format!("{s}%");
-            let btn = dropdown_button(ui, &pct(app.volume_step), 120.0, tr!("settings-volume-step"));
-            widgets::menu_popup(&btn).show(|ui| {
-                widgets::menu_body(ui, 120.0);
-                for step in super::volume_wheel::STEPS {
-                    if option_row(ui, &pct(step), step == app.volume_step).clicked() {
-                        app.volume_step = step;
-                        ui.close();
-                    }
+        // A phone's own buttons set how loud it is.
+        if !super::phone::on() {
+            setting_row(ui, tr!("settings-logarithmic-volume"), Some(tr!("settings-logarithmic-volume-desc")), |ui| {
+                if toggle(ui, &mut app.log_volume, tr!("settings-logarithmic-volume")).changed() {
+                    app.audio.set_log_volume(app.log_volume);
                 }
             });
-        });
-        divider(ui);
+            divider(ui);
+            setting_row(ui, tr!("settings-volume-step"), Some(tr!("settings-volume-step-desc")), |ui| {
+                let pct = |s: u32| format!("{s}%");
+                let btn = dropdown_button(ui, &pct(app.volume_step), 120.0, tr!("settings-volume-step"));
+                widgets::menu_popup(&btn).show(|ui| {
+                    widgets::menu_body(ui, 120.0);
+                    for step in super::volume_wheel::STEPS {
+                        if option_row(ui, &pct(step), step == app.volume_step).clicked() {
+                            app.volume_step = step;
+                            ui.close();
+                        }
+                    }
+                });
+            });
+            divider(ui);
+        }
         setting_row(ui, tr!("settings-fade-when-pausing"), Some(tr!("settings-fade-when-pausing-desc")), |ui| {
             if toggle(ui, &mut app.pause_fade, tr!("settings-fade-when-pausing")).changed() {
                 app.audio.set_pause_fade(app.pause_fade);
@@ -3954,18 +3954,26 @@ fn settings_sound(app: &mut App, ui: &mut Ui) {
         });
         divider(ui);
         stereo_settings(app, ui);
+        // A phone's AirPlay button picks the speaker. These stay only where they were set to
+        // something else before, or there'd be no way back.
+        let elsewhere = app.local_network || app.destination != crate::destination::Destination::default();
+        if super::phone::on() && !elsewhere {
+            return;
+        }
         divider(ui);
         let desc = if cfg!(windows) { tr!("settings-output-device-desc") } else { tr!("settings-output-device-desc-system") };
         setting_row(ui, tr!("settings-output-device"), Some(desc), |ui| {
             play_on_picker(app, ui);
         });
         divider(ui);
-        setting_row(ui, tr!("settings-pinned-devices"), Some(tr!("settings-pinned-devices-desc")), |ui| {
-            pinned_device_picker(app, ui, Slot::A);
-            ui.add_space(8.0);
-            pinned_device_picker(app, ui, Slot::B);
-        });
-        divider(ui);
+        if !super::phone::on() {
+            setting_row(ui, tr!("settings-pinned-devices"), Some(tr!("settings-pinned-devices-desc")), |ui| {
+                pinned_device_picker(app, ui, Slot::A);
+                ui.add_space(8.0);
+                pinned_device_picker(app, ui, Slot::B);
+            });
+            divider(ui);
+        }
         let label = tr!("settings-local-network");
         setting_row(ui, label, Some(tr!("settings-local-network-desc")), |ui| {
             if toggle(ui, &mut app.local_network, label).changed() {
@@ -4571,22 +4579,25 @@ fn settings_themes(app: &mut App, ui: &mut Ui) {
 /// Settings › Appearance: the background, the window and the type.
 fn settings_appearance(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-appearance"), None, None, |ui| {
-        setting_row(ui, tr!("settings-always-show-seek-knob"), Some(tr!("settings-always-show-seek-knob-desc")), |ui| {
-            toggle(ui, &mut app.seek_knob_always, tr!("settings-always-show-seek-knob"));
-        });
-        divider(ui);
-        setting_row(ui, tr!("settings-centered-search-bar"), Some(tr!("settings-centered-search-bar-desc")), |ui| {
-            toggle(ui, &mut app.centered_search_bar, tr!("settings-centered-search-bar"));
-        });
-        divider(ui);
-        setting_row(ui, tr!("settings-artist-column"), Some(tr!("settings-artist-column-desc")), |ui| {
-            toggle(ui, &mut app.artist_column, tr!("settings-artist-column"));
-        });
-        if crate::backdrop::supported() {
+        // A phone's knob always shows, its search box fills the bar, and its lists have no columns.
+        if !super::phone::on() {
+            setting_row(ui, tr!("settings-always-show-seek-knob"), Some(tr!("settings-always-show-seek-knob-desc")), |ui| {
+                toggle(ui, &mut app.seek_knob_always, tr!("settings-always-show-seek-knob"));
+            });
             divider(ui);
-            settings_backdrop(app, ui);
+            setting_row(ui, tr!("settings-centered-search-bar"), Some(tr!("settings-centered-search-bar-desc")), |ui| {
+                toggle(ui, &mut app.centered_search_bar, tr!("settings-centered-search-bar"));
+            });
+            divider(ui);
+            setting_row(ui, tr!("settings-artist-column"), Some(tr!("settings-artist-column-desc")), |ui| {
+                toggle(ui, &mut app.artist_column, tr!("settings-artist-column"));
+            });
+            divider(ui);
         }
-        divider(ui);
+        if crate::backdrop::supported() {
+            settings_backdrop(app, ui);
+            divider(ui);
+        }
         setting_row(ui, tr!("settings-animated-background"), Some(tr!("settings-animated-background-desc")), |ui| {
             toggle(ui, &mut app.anim_bg, tr!("settings-animated-background"));
         });
@@ -4651,10 +4662,13 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-animation-speed"), Some(tr!("settings-animation-speed-desc")), |ui| {
             anim_speed_stepper(ui, &mut app.anim_speed);
         });
-        divider(ui);
-        setting_row(ui, tr!("settings-smooth-scrolling"), Some(tr!("settings-smooth-scrolling-desc")), |ui| {
-            toggle(ui, &mut app.smooth_scroll, tr!("settings-smooth-scrolling"));
-        });
+        // For a mouse wheel.
+        if !super::phone::on() {
+            divider(ui);
+            setting_row(ui, tr!("settings-smooth-scrolling"), Some(tr!("settings-smooth-scrolling-desc")), |ui| {
+                toggle(ui, &mut app.smooth_scroll, tr!("settings-smooth-scrolling"));
+            });
+        }
         if cfg!(target_os = "macos") {
             divider(ui);
             setting_row(ui, tr!("settings-rubber-band-scrolling"), Some(tr!("settings-rubber-band-scrolling-desc")), |ui| {
@@ -4986,14 +5000,17 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
                 });
             });
         }
-        divider(ui);
-        setting_row(ui, tr!("settings-media-controls"), Some(tr!("settings-media-controls-desc")), |ui| {
-            if toggle(ui, &mut app.media_controls, tr!("settings-media-controls")).changed()
-                && let Some(m) = &mut app.media
-            {
-                m.set_enabled(app.media_controls);
-            }
-        });
+        // An iPhone's Lock Screen and Control Center always have them.
+        if !cfg!(target_os = "ios") {
+            divider(ui);
+            setting_row(ui, tr!("settings-media-controls"), Some(tr!("settings-media-controls-desc")), |ui| {
+                if toggle(ui, &mut app.media_controls, tr!("settings-media-controls")).changed()
+                    && let Some(m) = &mut app.media
+                {
+                    m.set_enabled(app.media_controls);
+                }
+            });
+        }
         // A phone has the tab bar in its place.
         if super::phone::on() {
             return;
@@ -5227,10 +5244,13 @@ fn settings_app_icon(app: &mut App, ui: &mut Ui) {
 fn settings_connections(app: &mut App, ui: &mut Ui) {
     let mut remote_enabled = app.remote_enabled;
     settings_section(ui, tr!("settings-connections"), None, None, |ui| {
-        setting_row(ui, tr!("settings-stream-deck"), Some(tr!("settings-stream-deck-desc")), |ui| {
-            toggle(ui, &mut remote_enabled, tr!("settings-stream-deck"));
-        });
-        divider(ui);
+        // Its plugin runs on a computer.
+        if !cfg!(target_os = "ios") {
+            setting_row(ui, tr!("settings-stream-deck"), Some(tr!("settings-stream-deck-desc")), |ui| {
+                toggle(ui, &mut remote_enabled, tr!("settings-stream-deck"));
+            });
+            divider(ui);
+        }
         let busy = app.lastfm_busy.load(Ordering::Relaxed);
         let available = crate::lastfm::available();
         let desc = match &app.lastfm_user {
