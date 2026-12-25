@@ -1798,6 +1798,7 @@ fn top_result(ui: &mut Ui, c: &Card, liked: bool, pick: bool, acts: &mut Vec<Act
             ui.painter().rect_filled(img, theme::card_radius(), theme::shade(0.45));
             widgets::equalizer(ui, img.shrink(32.0), ui.input(|i| i.time), true, Color32::WHITE);
         }
+        widgets::listen_again_pin(ui, img, c.round, crate::ytm::speed_dial(&c.target), active.is_some());
         let playing = active == Some(true);
         let label = if playing { tr!("player-pause-item", title = c.title.as_str()) } else { tr!("player-play-item", title = c.title.as_str()) };
         let p = named(ui.interact(pr, resp.id.with("play"), Sense::click()), &label).on_hover_cursor(egui::CursorIcon::PointingHand);
