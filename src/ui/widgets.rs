@@ -1523,7 +1523,7 @@ pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<Side>,
             }
             if super::actions::shareable(t) {
                 menu_divider(ui);
-                if menu_action(ui, None, crate::tr!("ui-copy-link")) {
+                if menu_action(ui, None, crate::tr!("ui-share")) {
                     acts.push(Action::Share(t.clone()));
                 }
             }
@@ -1871,7 +1871,7 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
     {
         acts.push(Action::SpeedDial(Target::Song(t.clone()), !pinned));
     }
-    if menu_action(ui, None, crate::tr!("ui-copy-link")) {
+    if menu_action(ui, None, crate::tr!("ui-share")) {
         acts.push(Action::Share(Target::Song(t.clone())));
     }
     match crate::downloads::file_for(t) {
@@ -1896,7 +1896,7 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
 
 /// [`song_actions`]' first five as a row of icons, each named on hover, for a menu that
 /// has to stay short: like (held to unlike, as the row is), dislike, add to playlist,
-/// copy link, and download or show it in its folder.
+/// share, and download or show it in its folder.
 pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Action>) {
     let gap = 2.0;
     let w = ((ui.available_width() - 4.0 * gap) / 5.0).floor();
@@ -1944,7 +1944,7 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
         if icon(ui, icon::LIST_PLUS, crate::tr!("ui-add-playlist")) {
             acts.push(Action::AddToPlaylist(vec![t.clone()]));
         }
-        if icon(ui, icon::LINK, crate::tr!("ui-copy-link")) {
+        if icon(ui, icon::LINK, crate::tr!("ui-share")) {
             acts.push(Action::Share(Target::Song(t.clone())));
         }
         match crate::downloads::file_for(t) {

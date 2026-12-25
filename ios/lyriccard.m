@@ -261,6 +261,47 @@ static UIImage *card(NSDictionary *about, NSArray<NSDictionary *> *lines, UIImag
 }
 @end
 
+static void aeri_present_share(NSString *string);
+
+// The share sheet with a link (src/ui/actions.rs share_sheet). Same window as the card's
+// share, for the same reason: over the app's own window an iPhone lays it out sideways.
+void aeri_share_text(const char *text) {
+    NSString *string = [NSString stringWithUTF8String:text];
+    if (!string) return;
+    // Once the menu has closed and the tap is over: a sheet presented in the tap itself is
+    // dismissed at once.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        aeri_present_share(string);
+    });
+}
+
+static void aeri_present_share(NSString *string) {
+    UIWindow *window = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes)
+        if ([scene isKindOfClass:UIWindowScene.class] && [scene.session.role isEqualToString:UIWindowSceneSessionRoleApplication])
+            for (UIWindow *w in ((UIWindowScene *)scene).windows)
+                if (!window || w.isKeyWindow) window = w;
+    if (!window.rootViewController || window.rootViewController.presentedViewController) return;
+    UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:@[ string ] applicationActivities:nil];
+    if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad) {
+        sheet.popoverPresentationController.sourceView = window.rootViewController.view;
+        sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(window.bounds), CGRectGetMidY(window.bounds), 1, 1);
+        [window.rootViewController presentViewController:sheet animated:YES completion:nil];
+        return;
+    }
+    UIWindowScene *scene = window.windowScene;
+    if (!scene) return;
+    UIWindow *over = [[UIWindow alloc] initWithWindowScene:scene];
+    over.rootViewController = [UIViewController new];
+    over.hidden = NO;
+    __weak UIActivityViewController *weakSheet = sheet;
+    sheet.completionWithItemsHandler = ^(UIActivityType type, BOOL completed, NSArray *items, NSError *error) {
+        over.hidden = YES;
+        weakSheet.completionWithItemsHandler = nil;
+    };
+    [over.rootViewController presentViewController:sheet animated:YES completion:nil];
+}
+
 // On the main thread. `json`: see `request` in src/ui/lyric_card.rs.
 void aeri_lyric_card(const char *json, const uint8_t *cover, size_t len) {
     NSData *data = [NSData dataWithBytes:json length:strlen(json)];
