@@ -1091,6 +1091,9 @@ fn sideways_places(area: Rect, glide: f32) -> Sideways {
 /// else in two short lines.
 fn sideways_title(app: &mut App, ui: &mut Ui, r: Rect, track: &crate::model::Track, beside: bool) {
     let artists = track.artist_line();
+    // The heart at the end of the title's room.
+    super::phone::heart(app, ui, pos2(r.right() - 16.0, if beside { r.center().y - 22.0 } else { r.top() + 20.0 }));
+    let r = r.with_max_x(r.right() - super::phone::HEART_W);
     if !beside {
         widgets::title_at_elided(ui, r.min, &track.title, track.explicit, theme::semibold(15.0), Color32::WHITE, r.width());
         widgets::linked_text(ui, r.min + vec2(0.0, 21.0), &artists, &track.artists, theme::regular(13.0), theme::text_dim(), r.width(), &mut app.actions);
@@ -1766,6 +1769,10 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     // On a phone the cover's no wider than a few words: the title has the whole width, centered.
     let wide = super::phone::on() && title_card.is_none();
     let w = if wide { col.width() } else { side.min(col.width()).min(np.title_max_px.unwrap_or(f32::INFINITY)) - pad * 2.0 };
+    // A phone has a heart at the end of the title's room.
+    let heart = if super::phone::on() { super::phone::HEART_W } else { 0.0 };
+    let end = if wide { col.right() } else { art.right() - pad } - heart;
+    let w = (w - heart).max(40.0);
     let joined = title_card.is_some_and(|c| c.attached);
     let title_y = art.bottom().min(col.bottom() - title_px - artist_px - 24.0) + if joined { pad.max(12.0) } else { 22.0 };
     let line = track.artist_line();
@@ -1803,10 +1810,11 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         let at = |text: &str, font: egui::FontId, ui: &Ui| {
             let g = widgets::galley(ui, text, font, Color32::WHITE, w);
             match np.title_align {
-                _ if wide => col.center().x - g.size().x / 2.0,
+                // Moved over by the heart when it would run into it.
+                _ if wide => (col.center().x - g.size().x / 2.0).min(end - g.size().x).max(col.left()),
                 crate::preset::Align::Left => art.left() + pad,
                 crate::preset::Align::Center => col.center().x - g.size().x / 2.0,
-                crate::preset::Align::Right => art.right() - pad - g.size().x,
+                crate::preset::Align::Right => end - g.size().x,
             }
         };
         let title_x = at(&track.title, title_font.clone(), ui);
@@ -1821,6 +1829,9 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         }
         // Each artist opens their own page (features included).
         widgets::linked_text(ui, pos2(artist_x, title_y + title_px * 1.4), &line, &track.artists, artist_font, theme::with_alpha(theme::text_dim(), np.artist_alpha), w, &mut app.actions);
+        if heart > 0.0 {
+            super::phone::heart(app, ui, pos2(end + heart - 16.0, title_y + (title_px + artist_px) * 0.7));
+        }
     }
     // (On a phone's side the lyrics button is dimmed, and there's no room under the cover.)
     if no_lyrics && app.np_tab == NpTab::Lyrics && !super::phone::sideways() {

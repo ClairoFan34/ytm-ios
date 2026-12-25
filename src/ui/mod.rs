@@ -2042,7 +2042,8 @@ impl App {
         // The saved repeat goes out now, not on the first frame: a widget can ask as soon
         // as the name appears.
         if let Some(m) = &mut app.media {
-            m.set_enabled(app.media_controls);
+            // An iPhone always has them: the setting isn't there to turn them back on.
+            m.set_enabled(app.media_controls || cfg!(target_os = "ios"));
             m.sync_modes(app.queue.shuffled(), app.queue.repeat);
         }
         app
@@ -3045,7 +3046,7 @@ impl eframe::App for App {
             self.set_fullscreen(&ctx, false);
         }
         self.rating_settings.share_unlike_settings(&ctx, self.backend.api().epoch());
-        widgets::set_double_click_to_play(&ctx, self.double_click_to_play);
+        widgets::set_double_click_to_play(&ctx, self.double_click_to_play && !phone::on());
         crate::shader::set_glass_on(self.glass_on);
         let now = ctx.input(|i| i.time);
         self.sync_ratings(&ctx, now);

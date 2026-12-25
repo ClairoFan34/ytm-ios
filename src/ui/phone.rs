@@ -198,6 +198,27 @@ pub(super) fn airplay_button(_: &App, _: &mut Ui) -> bool {
     false
 }
 
+/// The room Now playing's heart takes at the end of the song's title.
+pub(super) const HEART_W: f32 = 48.0;
+
+/// Now playing's heart, beside the song's title: likes what's heard, as the player's does.
+pub(super) fn heart(app: &mut App, ui: &mut Ui, center: egui::Pos2) {
+    let Some(id) = app.playing_id().map(str::to_owned) else { return };
+    let liked = app.heard_liked();
+    let hit = Rect::from_center_size(center, Vec2::splat(44.0));
+    let resp = named(ui.interact(hit, ui.scope_id().with(("np-heart", &id)), Sense::click()), if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") });
+    let gesture = super::ratings::like_gesture(ui, &resp, (), liked, None);
+    let on = theme::anim_bool(ui.ctx(), ("np-liked", &id), liked, 0.3);
+    let size = 26.0 * (1.0 + 0.25 * (on * std::f32::consts::PI).sin());
+    super::ratings::unlike_heart(ui, center, size, on, theme::lerp_color(theme::text_dim(), theme::RED, on), theme::RED, gesture.progress);
+    if gesture.hint {
+        super::ratings::unlike_hint(ui, &resp);
+    }
+    if gesture.activate && let Some(action) = app.heard_like_action(!liked) {
+        app.actions.push(action);
+    }
+}
+
 /// How long the song is and where it is, seconds; where the seek line's being dragged to.
 fn times(app: &App) -> (f32, f32) {
     let status = &app.audio.status;
