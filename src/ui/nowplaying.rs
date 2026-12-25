@@ -2845,6 +2845,9 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
                 app.car_mode = true;
                 egui::Popup::close_all(ui.ctx());
             }
+            if lyrics {
+                super::lyric_card::menu_row(app, ui);
+            }
             menu_divider(ui);
         }
         if lyrics {

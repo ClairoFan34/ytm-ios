@@ -33,6 +33,8 @@ mod integrations;
 mod jam;
 mod karaoke;
 mod lists;
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+mod lyric_card;
 mod lyric_prefs;
 mod lyrics_ask;
 mod mini;
@@ -3070,6 +3072,7 @@ impl eframe::App for App {
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(screen));
         let ui = &mut inside;
         phone::sync(&ctx);
+        lyric_card::poll(self, &ctx);
         // On a phone the queue is Now playing's own tab, never the panel over a page.
         if phone::on() && !self.np_open {
             self.queue_open = false;
