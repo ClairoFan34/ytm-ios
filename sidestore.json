@@ -1,0 +1,53 @@
+{
+  "name": "ytm-ios",
+  "identifier": "io.github.clairofan34.ytm-ios.sidestore",
+  "subtitle": "An unofficial YouTube Music app for iPhone",
+  "iconURL": "https://raw.githubusercontent.com/ClairoFan34/ytm-ios/main/ios/icon-1024.png",
+  "website": "https://github.com/ClairoFan34/ytm-ios",
+  "apps": [
+    {
+      "name": "ytm-ios",
+      "bundleIdentifier": "io.github.grapedjuice.aeri.ios",
+      "developerName": "ClairoFan34",
+      "subtitle": "An unofficial YouTube Music app for iPhone",
+      "localizedDescription": "An unofficial YouTube Music app for iPhone, built from Aeri by grapedjuice and contributors (GPL-3.0). Not affiliated with Aeri, YouTube or Google.\n\nSynced lyrics, a queue with swipes, car mode, downloads and offline mode, and playlist folders. Includes the Home Screen and Lock Screen widgets.",
+      "iconURL": "https://raw.githubusercontent.com/ClairoFan34/ytm-ios/main/ios/icon-1024.png",
+      "screenshotURLs": [
+        "https://raw.githubusercontent.com/ClairoFan34/ytm-ios/main/docs/ios/now-playing.jpg",
+        "https://raw.githubusercontent.com/ClairoFan34/ytm-ios/main/docs/ios/artist.jpg",
+        "https://raw.githubusercontent.com/ClairoFan34/ytm-ios/main/docs/ios/underscores.jpg",
+        "https://raw.githubusercontent.com/ClairoFan34/ytm-ios/main/docs/ios/search.jpg",
+        "https://raw.githubusercontent.com/ClairoFan34/ytm-ios/main/docs/ios/queue.jpg",
+        "https://raw.githubusercontent.com/ClairoFan34/ytm-ios/main/docs/ios/album.jpg"
+      ],
+      "screenshots": [
+        "https://raw.githubusercontent.com/ClairoFan34/ytm-ios/main/docs/ios/now-playing.jpg",
+        "https://raw.githubusercontent.com/ClairoFan34/ytm-ios/main/docs/ios/artist.jpg",
+        "https://raw.githubusercontent.com/ClairoFan34/ytm-ios/main/docs/ios/underscores.jpg",
+        "https://raw.githubusercontent.com/ClairoFan34/ytm-ios/main/docs/ios/search.jpg",
+        "https://raw.githubusercontent.com/ClairoFan34/ytm-ios/main/docs/ios/queue.jpg",
+        "https://raw.githubusercontent.com/ClairoFan34/ytm-ios/main/docs/ios/album.jpg"
+      ],
+      "appPermissions": {
+        "entitlements": [
+          "com.apple.security.application-groups"
+        ],
+        "privacy": {
+          "NSLocalNetworkUsageDescription": "ytm-ios looks for AirPlay and Chromecast speakers on your network to play on.",
+          "NSPhotoLibraryAddUsageDescription": "ytm-ios saves the lyric cards you make to your photos."
+        }
+      },
+      "versions": [
+        {
+          "version": "0.5.5",
+          "date": "2026-12-25",
+          "localizedDescription": "Hold a cover for its menu. A message when a song is already in a playlist, with Add anyway. Dialogs fit the screen. A soft fade on artist photos, larger tap areas, and small fixes for phones. Tested in the iOS Simulator only.",
+          "downloadURL": "https://github.com/ClairoFan34/ytm-ios/releases/download/v0.5.0-ios.5/ytm-ios-full.ipa",
+          "size": 22605021,
+          "minOSVersion": "17.0"
+        }
+      ]
+    }
+  ],
+  "news": []
+}
