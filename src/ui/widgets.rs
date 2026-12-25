@@ -1389,6 +1389,8 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     listen_again_pin(ui, img, c.round, crate::ytm::speed_dial(&c.target), active.is_some());
     let h = if active.is_some() { 1.0 } else { h };
     let mut play_hit = false;
+    // The play button is on top of the cover, so a finger held there is its own to report.
+    let mut play_held = false;
     if h > 0.01 {
         let play_px = cl.play_px.max(32.0);
         let center = if cl.play_center {
@@ -1423,6 +1425,7 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
         let glyph_c = crate::preset::colour_or(&cl.play_glyph_color, accent).unwrap_or(Color32::WHITE);
         play_pause_glyph(ui, center, cl.play_glyph_px * (1.0 + (cl.play_hover_scale - 1.0) * ph), theme::with_alpha(glyph_c, h), playing);
         play_hit = p.clicked();
+        play_held = p.long_touched();
     }
     let tcolor = theme::text();
     let title = galley_wrapped(ui, &c.title, theme::weighted(cl.title_weight, cl.title_px), tcolor, width, 2);
@@ -1435,15 +1438,21 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     if mark_w > 0.0 {
         download_mark(ui, rect.left(), sub_y + 8.0, 1.0);
     }
-    linked_text(ui, pos2(rect.left() + mark_w, sub_y), &c.subtitle, &c.links, theme::regular(13.0), theme::with_alpha(theme::text_dim(), cl.subtitle_alpha), width - 36.0 - mark_w, acts);
-    // On the subtitle line, whose width leaves room for it, so a two-line title never sits under it.
-    let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, sub_y + 8.0), Vec2::splat(30.0));
-    let more = more_button(ui, more_rect, resp.id.with("more"), crate::tr!("ui-options"));
+    // On an iPhone a cover's menu opens by holding it, so its subtitle has the whole width.
+    let hold = held_menus(ui.ctx());
+    let more_w = if hold { 0.0 } else { 36.0 };
+    linked_text(ui, pos2(rect.left() + mark_w, sub_y), &c.subtitle, &c.links, theme::regular(13.0), theme::with_alpha(theme::text_dim(), cl.subtitle_alpha), width - more_w - mark_w, acts);
     let behavior = if matches!(c.target, Target::Song(_)) { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
-    menu_popup(&more).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, acts));
+    let more = (!hold).then(|| {
+        // On the subtitle line, whose width leaves room for it, so a two-line title never sits under it.
+        let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, sub_y + 8.0), Vec2::splat(30.0));
+        let more = more_button(ui, more_rect, resp.id.with("more"), crate::tr!("ui-options"));
+        menu_popup(&more).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, acts));
+        more
+    });
     // Right-click anywhere on the card opens the same menu, even on the play button,
     // a linked name or ⋮, which take the click themselves.
-    right_click_menu(&resp).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, acts));
+    cover_menu(&resp, hold && (resp.long_touched() || play_held)).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, acts));
 
     if play_hit {
         match &c.target {
@@ -1451,7 +1460,7 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
             Target::Song(t) => acts.push(Action::Open(Target::Song(t.clone()))),
             t => acts.push(Action::PlayCollection(t.clone(), false)),
         }
-    } else if resp.clicked() && !more.clicked() {
+    } else if resp.clicked() && !more.is_some_and(|m| m.clicked()) {
         acts.push(Action::Open(c.target.clone()));
     }
 }
@@ -1801,8 +1810,27 @@ pub fn menu_popup_bool<'a>(resp: &Response, open: &'a mut bool) -> Menu<'a> {
 /// buttons and links inside it, which take the click themselves. Any other click on
 /// it closes the menu.
 pub fn right_click_menu<'a>(resp: &Response) -> Menu<'a> {
+    cover_menu(resp, false)
+}
+
+/// Whether a cover's menu opens by holding it, in place of a ⋮ under it (iPhone only).
+pub fn held_menus(ctx: &egui::Context) -> bool {
+    #[cfg(test)]
+    if ctx.data(|d| d.get_temp(egui::Id::unique("held-menus-test"))).unwrap_or(false) {
+        return true;
+    }
+    let _ = ctx;
+    super::phone::on()
+}
+
+/// [`right_click_menu`] that also opens on the frame `held` says a finger has been held on
+/// the cover long enough, with a tap back at it.
+pub fn cover_menu<'a>(resp: &Response, held: bool) -> Menu<'a> {
+    if held {
+        super::phone::tap(super::phone::Tap::Firm);
+    }
     let popup = menu_popup(resp).0
-        .open_memory(if resp.container_secondary_clicked() {
+        .open_memory(if held || resp.container_secondary_clicked() {
             Some(egui::SetOpenCommand::Bool(true))
         } else if resp.container_clicked() {
             Some(egui::SetOpenCommand::Bool(false))
@@ -5368,5 +5396,102 @@ mod menu_shield_tests {
         s.tap(BUTTON);
         s.tap(UNDER);
         assert_eq!(s.under, 1);
+    }
+}
+
+#[cfg(test)]
+mod held_cover_tests {
+    use egui::{CentralPanel, Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, TouchDeviceId, TouchId, TouchPhase, pos2, vec2};
+
+    use crate::model::{Card, Target};
+
+    /// An album's card on an iPhone, under a finger.
+    struct Screen {
+        ctx: Context,
+        time: f64,
+        acts: usize,
+    }
+
+    /// The middle of the card's cover.
+    const COVER: Pos2 = pos2(90.0, 90.0);
+
+    impl Screen {
+        fn new() -> Self {
+            let mut s = Self { ctx: Context::default(), time: 0.0, acts: 0 };
+            s.ctx.data_mut(|d| d.insert_temp(egui::Id::unique("held-menus-test"), true));
+            s.frame(vec![]);
+            s
+        }
+
+        fn frame(&mut self, events: Vec<Event>) {
+            self.time += 0.1;
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0))), time: Some(self.time), events, ..Default::default() };
+            let ctx = self.ctx.clone();
+            let card = Card { title: "Odyssey".into(), subtitle: "Album".into(), thumbs: Vec::new(), target: Target::Album("MPREb_x".into()), round: false, links: Vec::new(), album: None };
+            let mut out = ctx.run_ui(input, |ui| {
+                CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+                    let mut acts = Vec::new();
+                    super::card(ui, &card, 180.0, false, None, &mut acts);
+                    self.acts += acts.len();
+                });
+            });
+            out.textures_delta.clear();
+        }
+
+        fn finger(&mut self, phase: TouchPhase, pos: Pos2) {
+            let touch = Event::Touch { device_id: TouchDeviceId(0), id: TouchId(1), phase, pos, force: None };
+            let press = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            self.frame(match phase {
+                TouchPhase::Start => vec![touch, Event::PointerMoved(pos), press(true)],
+                TouchPhase::Move => vec![touch, Event::PointerMoved(pos)],
+                _ => vec![touch, press(false), Event::PointerGone],
+            });
+        }
+
+        /// Frames with the finger still.
+        fn wait(&mut self, frames: usize) {
+            for _ in 0..frames {
+                self.frame(vec![]);
+            }
+        }
+
+        fn menu_open(&self) -> bool {
+            egui::Popup::is_any_open(&self.ctx)
+        }
+    }
+
+    #[test]
+    fn a_held_cover_opens_its_menu_and_letting_go_does_nothing_else() {
+        let mut s = Screen::new();
+        s.finger(TouchPhase::Start, COVER);
+        s.wait(12);
+        assert!(s.menu_open(), "holding opened no menu");
+        s.finger(TouchPhase::End, COVER);
+        s.wait(3);
+        assert!(s.menu_open(), "letting go closed the menu");
+        assert_eq!(s.acts, 0, "letting go also opened or played the cover");
+    }
+
+    #[test]
+    fn a_tap_on_a_cover_opens_it_and_no_menu() {
+        let mut s = Screen::new();
+        s.finger(TouchPhase::Start, COVER);
+        s.finger(TouchPhase::End, COVER);
+        s.wait(3);
+        assert!(!s.menu_open());
+        assert_eq!(s.acts, 1);
+    }
+
+    #[test]
+    fn a_swipe_over_a_cover_opens_no_menu() {
+        let mut s = Screen::new();
+        s.finger(TouchPhase::Start, COVER);
+        for step in 1..=12 {
+            s.finger(TouchPhase::Move, COVER - vec2(10.0 * step as f32, 0.0));
+        }
+        s.finger(TouchPhase::End, COVER - vec2(120.0, 0.0));
+        s.wait(3);
+        assert!(!s.menu_open(), "a swipe opened the menu");
+        assert_eq!(s.acts, 0);
     }
 }
