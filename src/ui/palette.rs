@@ -71,7 +71,6 @@ enum Act {
     Dislike,
     Artist,
     Album,
-    CopyLink,
     SongInfo,
     /// Or delete the download.
     Download,
@@ -83,7 +82,7 @@ impl Act {
     fn changes_things(self) -> bool {
         !matches!(
             self,
-            Self::Lyrics | Self::Queue | Self::Mini | Self::FullScreen | Self::NewPlaylist | Self::AddToPlaylist | Self::Artist | Self::Album | Self::CopyLink | Self::SongInfo
+            Self::Lyrics | Self::Queue | Self::Mini | Self::FullScreen | Self::NewPlaylist | Self::AddToPlaylist | Self::Artist | Self::Album | Self::SongInfo
         )
     }
 }
@@ -116,7 +115,6 @@ fn song_acts(t: &Track, logged_in: bool, disliked: bool, file: SongFile) -> Vec<
         out.push((Act::Dislike, if disliked { crate::tr!("ui-remove-dislike") } else { crate::tr!("ui-dislike-song") }, icon::THUMBS_DOWN));
         out.push((Act::AddToPlaylist, crate::tr!("ui-add-playlist"), icon::LIST_PLUS));
     }
-    out.push((Act::CopyLink, crate::tr!("ui-copy-link"), icon::LINK));
     match file {
         SongFile::None => out.push((Act::Download, crate::tr!("settings-download"), icon::DOWNLOAD)),
         SongFile::Own => out.push((Act::Download, crate::tr!("widget-delete-download"), icon::TRASH_2)),
@@ -143,7 +141,6 @@ fn song_action(act: Act, t: Track, logged_in: bool, disliked: bool, file: SongFi
         Act::AddToPlaylist if logged_in => Action::AddToPlaylist(vec![t]),
         Act::Dislike if logged_in && disliked => Action::RemoveDislike(t.id),
         Act::Dislike if logged_in => Action::Dislike(t),
-        Act::CopyLink => Action::Share(Target::Song(t)),
         Act::Download => match file {
             SongFile::None => Action::Download(t),
             SongFile::Own => Action::DeleteDownload(t),
@@ -765,7 +762,7 @@ fn run_command(app: &mut App, ctx: &egui::Context, cmd: Command) {
             }
             Act::NewPlaylist => app.actions.push(Action::NewPlaylist(Vec::new())),
             Act::Recognize => super::recognize::start(app),
-            Act::AddToPlaylist | Act::Dislike | Act::Artist | Act::Album | Act::CopyLink | Act::SongInfo | Act::Download | Act::Radio => {
+            Act::AddToPlaylist | Act::Dislike | Act::Artist | Act::Album | Act::SongInfo | Act::Download | Act::Radio => {
                 // The song playing now: another may have started since the palette opened.
                 let Some(t) = app.playing_track().cloned() else { return };
                 let disliked = app.ratings.get(&t.id) == Some(crate::ytm::SongRating::Dislike);
@@ -994,7 +991,7 @@ mod tests {
     fn a_song_with_everything_has_every_action_in_its_menus_order() {
         let t = song("dQw4w9WgXcQ", Some("MPREb_album"), Some("UCartist"));
         use Act::*;
-        assert_eq!(acts(&t, true, false, SongFile::None), [Dislike, AddToPlaylist, CopyLink, Download, Radio, Album, Artist, SongInfo]);
+        assert_eq!(acts(&t, true, false, SongFile::None), [Dislike, AddToPlaylist, Download, Radio, Album, Artist, SongInfo]);
     }
 
     #[test]
@@ -1002,7 +999,7 @@ mod tests {
         let t = song("dQw4w9WgXcQ", Some("MPREb_album"), Some("UCartist"));
         let signed_out = acts(&t, false, false, SongFile::None);
         assert!(!signed_out.contains(&Act::Dislike) && !signed_out.contains(&Act::AddToPlaylist), "listed signed out");
-        assert!(signed_out.contains(&Act::CopyLink) && signed_out.contains(&Act::Radio) && signed_out.contains(&Act::Download));
+        assert!(signed_out.contains(&Act::Radio) && signed_out.contains(&Act::Download));
         // And run signed out (signed out since it opened), they do nothing.
         assert!(song_action(Act::Dislike, t.clone(), false, false, SongFile::None).is_none());
         assert!(song_action(Act::Dislike, t.clone(), false, true, SongFile::None).is_none());
@@ -1064,7 +1061,6 @@ mod tests {
         let t = song("dQw4w9WgXcQ", None, None);
         let run = |act| song_action(act, t.clone(), true, false, SongFile::None);
         assert!(matches!(run(Act::AddToPlaylist), Some(Action::AddToPlaylist(v)) if v.len() == 1 && v[0].id == t.id));
-        assert!(matches!(run(Act::CopyLink), Some(Action::Share(Target::Song(s))) if s.id == t.id));
         assert!(matches!(run(Act::Radio), Some(Action::Radio(s)) if s.id == t.id));
         // Not the song's: run elsewhere.
         for act in [Act::TogglePlay, Act::Next, Act::Like, Act::Lyrics, Act::NewPlaylist, Act::Recognize] {
@@ -1077,7 +1073,7 @@ mod tests {
         for a in [Act::Dislike, Act::Download, Act::Radio] {
             assert!(a.changes_things());
         }
-        for a in [Act::AddToPlaylist, Act::Artist, Act::Album, Act::CopyLink, Act::SongInfo] {
+        for a in [Act::AddToPlaylist, Act::Artist, Act::Album, Act::SongInfo] {
             assert!(!a.changes_things());
         }
         let list = || {
