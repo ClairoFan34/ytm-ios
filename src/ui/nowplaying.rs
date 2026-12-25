@@ -99,7 +99,9 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
             body(app, &mut child, now);
             // A finger swiping down it closes it, as on the bar; not one dragging the
             // lyrics, the seek line or the window. After `body`, so those drags are known.
+            // Sideways, one turns the page, on a phone.
             if t >= 1.0 {
+                super::page_swipe::update(app, ctx, rect);
                 super::bar_swipe::swipe(app, ctx, rect, "now-playing", Some(sheet_id));
             }
         });
@@ -687,6 +689,18 @@ fn panel_anim_id() -> egui::Id {
     egui::Id::unique("np-panel")
 }
 
+/// `tab` was swiped into place: nothing's left to slide or fade.
+pub(super) fn snap_panel(ctx: &egui::Context, tab: NpTab) {
+    ctx.animate_bool_with_time(panel_anim_id(), tab != NpTab::Art, 0.0);
+    if tab != NpTab::Art {
+        for (other, key) in PANEL_TABS {
+            ctx.animate_bool_with_time(egui::Id::unique(key), other == tab, 0.0);
+        }
+    }
+}
+
+const PANEL_TABS: [(NpTab, &str); 4] = [(NpTab::Lyrics, "np-tab-lyrics"), (NpTab::UpNext, "np-tab-upnext"), (NpTab::Related, "np-tab-related"), (NpTab::Comments, "np-tab-comments")];
+
 /// The side panel (lyrics / up next / comments) slides in and out when toggled or when
 /// switching between songs with and without lyrics. Called again in the same pass it gives
 /// the same answer.
@@ -816,6 +830,24 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     let corner_h = (content.height() * 0.24).clamp(96.0, 190.0);
     // Where the card goes: the cover's column when there is one, else the corner of everything.
     let mut card_at = content;
+    // A phone's pages (lyrics, cover, queue): dots for where this one is, and while a finger
+    // has them, the two side by side in place of everything below.
+    let lyrics = !no_lyrics;
+    let pages = (super::phone::on() && (one_at_a_time || low)).then(|| super::page_swipe::page(app.np_tab, lyrics)).flatten();
+    if let Some(shows) = pages {
+        // On its side the pages are what's right of the cover.
+        let sides = low.then(|| sideways_places(content, 1.0));
+        let step = sides.as_ref().map_or_else(|| ui.ctx().content_rect().width(), |at| content.right() - at.panel.left() + 24.0);
+        let turning = super::page_swipe::place(ui.ctx(), shows, lyrics, step);
+        let dots_in = sides.as_ref().map_or(content, |at| at.panel);
+        super::page_swipe::dots(ui, dots_in, shows, lyrics);
+        if let Some(turning) = turning {
+            turning_pages(app, ui, content, track, turning, no_lyrics, col_alone, now);
+            return;
+        }
+    }
+    // The dots' room, under the lyrics or the queue.
+    let under_panel = if pages.is_some() { PAGE_DOTS } else { 0.0 };
     let right = if low {
         let at = sideways_places(content, glide);
         // One image size for the whole glide, the bigger of its two ends.
@@ -828,7 +860,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
                 sideways_title(app, &mut tui, r, track, beside);
             }
         }
-        at.panel
+        at.panel.with_max_y(at.panel.bottom() - under_panel)
     } else if fs_corner {
         // A small cover at the bottom left with the title beside it, the lyrics on the right.
         let share = look.now_playing.fullscreen_panel_frac.unwrap_or(0.5);
@@ -865,7 +897,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         if let Some(f) = full_panel {
             let side = content.width() * (1.0 - f);
             if cover_side == Side::Right { Rect::from_min_max(content.min, pos2(content.right() - side, content.bottom())) } else { Rect::from_min_max(pos2(content.left() + side, content.top()), content.max) }
-        } else if beside_cover { Rect::from_min_max(pos2(content.left() + content.width() * 0.46, content.top()), content.max) } else { content }
+        } else if beside_cover { Rect::from_min_max(pos2(content.left() + content.width() * 0.46, content.top()), content.max) } else { content.with_max_y(content.bottom() - under_panel) }
     } else if stacked_portrait {
         let (col_panel, side_panel, card_panel) = portrait_panel(look, content, app.fullscreen);
         let side_alone = art_side(cs, col_alone, app.fullscreen, window_w);
@@ -925,7 +957,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     });
     // Switching between Lyrics, Up next and Comments: the old one fades out over the first 55%,
     // the new one fades in and rises into place from a third of the way.
-    for (tab, key) in [(NpTab::Lyrics, "np-tab-lyrics"), (NpTab::UpNext, "np-tab-upnext"), (NpTab::Related, "np-tab-related"), (NpTab::Comments, "np-tab-comments")] {
+    for (tab, key) in PANEL_TABS {
         let w = ui.ctx().animate_bool_with_time(egui::Id::unique(key), panel_tab == tab, 0.45 * theme::speed());
         if w > 0.0 && w < 1.0 {
             ui.ctx().request_repaint();
@@ -953,6 +985,66 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
             NpTab::Related => super::related::panel(app, &mut rui, now),
             NpTab::Comments => super::comments::panel(app, &mut rui),
             _ => super::shell::queue_list(app, &mut rui, "np"),
+        }
+    }
+}
+
+/// The height kept for the page dots.
+const PAGE_DOTS: f32 = 14.0;
+
+/// Now playing's pages off their places, following a finger: see `page_swipe`.
+#[allow(clippy::too_many_arguments)]
+fn turning_pages(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track, turning: super::page_swipe::Turning, no_lyrics: bool, col_alone: Rect, now: f64) {
+    let ppp = ui.ctx().pixels_per_point();
+    let low = super::phone::sideways();
+    let pages = [Some(turning.shows), turning.other];
+    // On its side the cover glides between its two places as the finger goes.
+    let cover_at = low.then(|| {
+        let step = content.right() - sideways_places(content, 1.0).panel.left() + 24.0;
+        let gone = (turning.shows.1.abs() / step).min(1.0);
+        let shows = if turning.shows.0 == NpTab::Art { 0.0 } else { 1.0 };
+        let other = turning.other.map_or(shows, |(tab, _)| if tab == NpTab::Art { 0.0 } else { 1.0 });
+        sideways_places(content, egui::lerp(shows..=other, gone))
+    });
+    let mut clip = ui.clip_rect();
+    if let Some(at) = &cover_at {
+        let px = (sideways_places(content, 0.0).cover.width() * ppp) as u32;
+        cover_column(app, ui, at.cover, track, no_lyrics, now, px, Some((at.cover.width(), 1.0)));
+        clip = clip.with_min_x(at.cover.right() + 8.0);
+    }
+    for (tab, x) in pages.into_iter().flatten() {
+        let shift = vec2(x, 0.0);
+        match (&cover_at, tab) {
+            (Some(at), NpTab::Art) => {
+                let r = at.beside.translate(shift);
+                let mut tui = ui.new_child(egui::UiBuilder::new().max_rect(r));
+                tui.set_clip_rect(clip);
+                sideways_title(app, &mut tui, r, track, true);
+            }
+            (None, NpTab::Art) => {
+                let px = (art_side(&app.look().cover, col_alone, app.fullscreen, ui.ctx().content_rect().width()) * ppp) as u32;
+                let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content));
+                cui.set_clip_rect(clip);
+                cover_column(app, &mut cui, col_alone.translate(shift), track, no_lyrics, now, px, None);
+                super::cover_swipe::rests(cui.ctx(), -shift);
+            }
+            _ => {
+                // The title under the small cover goes with the panel.
+                if let Some(at) = &cover_at {
+                    let mut tui = ui.new_child(egui::UiBuilder::new().max_rect(at.under));
+                    sideways_title(app, &mut tui, at.under, track, false);
+                }
+                let panel = cover_at.as_ref().map_or(content, |_| sideways_places(content, 1.0).panel);
+                let panel = panel.with_max_y(panel.bottom() - PAGE_DOTS);
+                let r = panel.translate(shift);
+                let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(r));
+                rui.set_clip_rect(clip.with_min_y(content.top()).with_max_y(content.bottom()));
+                if tab == NpTab::Lyrics {
+                    lyrics_panel(app, &mut rui, r, now, !low);
+                } else {
+                    super::shell::queue_list(app, &mut rui, "np");
+                }
+            }
         }
     }
 }

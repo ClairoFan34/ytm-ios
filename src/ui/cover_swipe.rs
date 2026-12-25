@@ -200,6 +200,21 @@ fn beside(app: &App, side: Side) -> Option<&Track> {
     app.queue.beside(side == Side::Next, &app.passed_over_lately()).or_else(|| app.jam.guest().then(|| app.current()).flatten())
 }
 
+/// Where the cover is, if one was drawn lately.
+pub(super) fn cover_at(ctx: &egui::Context) -> Rect {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<Swipe>(id())).and_then(|s| s.cover).filter(|(_, at)| at + 1 >= pass).map_or(Rect::NOTHING, |(r, _)| r)
+}
+
+/// The cover was drawn on a page off its place: a finger finds it where it'll rest, `by` on.
+pub(super) fn rests(ctx: &egui::Context, by: Vec2) {
+    ctx.data_mut(|d| {
+        if let Some((r, _)) = &mut d.get_temp_mut_or_default::<Swipe>(id()).cover {
+            *r = r.translate(by);
+        }
+    });
+}
+
 /// The cover's at `rest` this pass, for a finger to find. How far off it to draw it.
 pub(super) fn place(ctx: &egui::Context, rest: Rect) -> Vec2 {
     let pass = ctx.cumulative_pass_nr();

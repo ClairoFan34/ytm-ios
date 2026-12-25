@@ -44,6 +44,7 @@ mod offline_mode;
 mod offline_playlists;
 mod pace;
 mod pages;
+mod page_swipe;
 mod palette;
 mod phone;
 mod playback;

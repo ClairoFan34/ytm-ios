@@ -162,6 +162,12 @@ fn swipe_id() -> Id {
     Id::unique("row-swipe")
 }
 
+/// Whether a finger has a row off its place.
+pub(super) fn holds(ctx: &egui::Context) -> bool {
+    let now = ctx.input(|i| i.time);
+    ctx.data(|d| d.get_temp::<Swipe>(swipe_id())).is_some_and(|s| s.offset != 0.0 && now - s.last < 0.1)
+}
+
 /// Reads the finger for the row at `rect`, before it's drawn, and paints what a swipe
 /// does where the row has left its place. How far off it to draw the row.
 pub(super) fn row(ui: &mut Ui, rect: Rect, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) -> f32 {
