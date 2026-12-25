@@ -292,7 +292,7 @@ void aeri_watch_return(void) {
 
 // Says whether there's a connection, now and each time that changes (src/ui/offline_mode.rs).
 // `moved`: the phone is on another network than it last was, or on one again after none.
-void aeri_watch_network(void (*moved)(void)) {
+void aeri_watch_network(void (*now)(bool mobile, bool moved)) {
     static nw_path_monitor_t monitor;
     static int last; // 0 before the first, then what it goes over; -1 with no connection.
     if (monitor) return;
@@ -305,8 +305,10 @@ void aeri_watch_network(void (*moved)(void)) {
         int over = !on ? -1
             : nw_path_uses_interface_type(path, nw_interface_type_wifi) ? 1
             : nw_path_uses_interface_type(path, nw_interface_type_cellular) ? 2
-            : nw_path_uses_interface_type(path, nw_interface_type_wired) ? 3 : 4;
-        if (on && last && over != last) moved();
+            : nw_path_uses_interface_type(path, nw_interface_type_wired) ? 3
+            // A VPN, say: only its cost tells what it goes over.
+            : nw_path_is_expensive(path) ? 5 : 4;
+        if (on) now(over == 2 || over == 5, last && over != last);
         last = over;
         aeri_car_event(on ? "{\"Network\":true}" : "{\"Network\":false}");
     });

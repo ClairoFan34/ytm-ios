@@ -2149,7 +2149,8 @@ fn run(
     let start_prepared_seek = |s: &Arc<Shared>, is_seekable: bool| -> Prepared {
         let prepared = Prepared::default();
         // (HLS segments need no index: their decoder seeks as it is.)
-        if !is_seekable && !s.opus && s.segments.is_none() && s.duration_ms >= 20 * 60 * 1000 {
+        // Nor on mobile data, where that would fetch all of it at once.
+        if !is_seekable && !s.on_mobile_data() && !s.opus && s.segments.is_none() && s.duration_ms >= 20 * 60 * 1000 {
             let (sender, receiver) = crossbeam_channel::bounded(1);
             let shared = s.clone();
             std::thread::spawn(move || {
@@ -2685,8 +2686,8 @@ fn run(
                 // device to take the seek, a new decoder (below) instead. Likewise for a
                 // podcast feed's file, or one of the user's sources', not all in memory: its
                 // seek reads at the new spot, which would wait on the download inside the
-                // device's callback.
-                let in_place = seekable && shared.as_ref().is_none_or(|s| !(s.feed || s.own) || s.is_complete());
+                // device's callback. And for any song on mobile data, past what's fetched of it.
+                let in_place = seekable && shared.as_ref().is_none_or(|s| s.is_complete() || !(s.feed || s.own) && (!s.on_mobile_data() || s.here(pos)));
                 if in_place && output.pulled() && !output.casting() && player.try_seek(pos).is_ok() {
                     log::debug!("audio: seek to {pos:?} in place");
                     seek_done = seek_seq;

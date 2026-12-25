@@ -215,6 +215,44 @@ pub fn moved() {
     replace(|s| Shared::new(s.circuit), None);
 }
 
+/// Whether the device is on mobile data. Only iOS says so (`set_mobile_data`).
+static MOBILE_DATA: std::sync::LazyLock<tokio::sync::watch::Sender<bool>> = std::sync::LazyLock::new(|| tokio::sync::watch::Sender::new(false));
+
+/// Hears whether the device is on mobile data, and of each change.
+pub fn mobile_data() -> tokio::sync::watch::Receiver<bool> {
+    MOBILE_DATA.subscribe()
+}
+
+/// What the device is on now, as the system says. (Without a signal, it's on what it was on.)
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub fn set_mobile_data(on: bool) {
+    if std::env::var_os("YTM_MOBILE_DATA").is_none() {
+        put_mobile_data(on);
+    }
+}
+
+fn put_mobile_data(on: bool) {
+    if MOBILE_DATA.send_if_modified(|was| std::mem::replace(was, on) != on) {
+        log::info!("{} mobile data", if on { "on" } else { "off" });
+    }
+}
+
+/// Dev hook: YTM_MOBILE_DATA=<secs>[,<secs>…] is on mobile data from the start, and goes to
+/// Wi-Fi and back at each of those times.
+pub fn init_dev_hooks() {
+    let Ok(v) = std::env::var("YTM_MOBILE_DATA") else { return };
+    put_mobile_data(true);
+    let times: Vec<u64> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+    std::thread::spawn(move || {
+        let began = std::time::Instant::now();
+        for (i, secs) in times.into_iter().enumerate() {
+            std::thread::sleep(std::time::Duration::from_secs(secs).saturating_sub(began.elapsed()));
+            put_mobile_data(i % 2 == 1);
+            moved();
+        }
+    });
+}
+
 /// A connection of `epoch`'s went dead: new ones from here on, unless there are since. They go
 /// out as the last did, which the URLs in use are tied to.
 pub fn renew(epoch: u64) {
