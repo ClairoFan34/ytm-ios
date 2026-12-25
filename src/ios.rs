@@ -13,7 +13,7 @@ unsafe extern "C" {
     fn aeri_app_icon() -> *mut c_char;
     fn aeri_set_app_icon(name: *const c_char);
     fn aeri_watch_return();
-    fn aeri_watch_network();
+    fn aeri_watch_network(moved: extern "C" fn());
     fn aeri_keyboard_height() -> f64;
     fn aeri_safe_area(out: *mut f64);
     fn aeri_pick_route(x: f64, y: f64, w: f64, h: f64);
@@ -74,10 +74,14 @@ pub fn watch_return() {
 }
 
 /// Says whether there's a connection, and each time that changes (`Event::Network` in
-/// src/ui/car.rs).
+/// src/ui/car.rs). Going from one network to another is told to the connections directly:
+/// music plays on with the app out of sight.
 pub fn watch_network() {
-    // SAFETY: no arguments; it only starts a monitor, once.
-    unsafe { aeri_watch_network() }
+    extern "C" fn moved() {
+        crate::proxy::moved();
+    }
+    // SAFETY: a plain function that stays; it only starts a monitor, once.
+    unsafe { aeri_watch_network(moved) }
 }
 
 /// How much of the bottom of the screen the keyboard covers, in UIKit's points; 0 with it

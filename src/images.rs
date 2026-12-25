@@ -69,6 +69,9 @@ pub struct HttpImages {
     dir: std::path::PathBuf,
     /// Downloads wait for one of these.
     turns: Arc<tokio::sync::Semaphore>,
+    /// And for one of these while the playing song is short of data on a slow line, which
+    /// gets most of it.
+    narrow: Arc<tokio::sync::Semaphore>,
 }
 
 impl HttpImages {
@@ -78,7 +81,7 @@ impl HttpImages {
         // Off the main thread: it looks at every file, and the window waits for this.
         let trimmed = dir.clone();
         let _ = std::thread::Builder::new().name("trim-thumbs".into()).spawn(move || trim(&trimmed));
-        Self { backend, cache: Default::default(), dir, turns: Arc::new(tokio::sync::Semaphore::new(MAX_DOWNLOADS)) }
+        Self { backend, cache: Default::default(), dir, turns: Arc::new(tokio::sync::Semaphore::new(MAX_DOWNLOADS)), narrow: Arc::new(tokio::sync::Semaphore::new(1)) }
     }
 }
 
@@ -158,9 +161,8 @@ impl BytesLoader for HttpImages {
         cache.insert(uri.to_owned(), Entry::Pending);
         drop(cache);
 
-        let (http, cache, uri, backend) =
-            (self.backend.http(), self.cache.clone(), uri.to_owned(), self.backend.clone());
-        let turns = self.turns.clone();
+        let (cache, uri, backend) = (self.cache.clone(), uri.to_owned(), self.backend.clone());
+        let (turns, narrow) = (self.turns.clone(), self.narrow.clone());
         let file = disk_path(&self.dir, &uri);
         self.backend.spawn(async move {
             // From the song's file, which is kept anyway: not copied to the disk cache.
@@ -182,8 +184,9 @@ impl BytesLoader for HttpImages {
             }
             let res = async {
                 let _turn = turns.acquire().await;
+                let _narrow = if backend.song_catching_up() { narrow.acquire().await.ok() } else { None };
                 // A theme's picture as the site's other files are asked for: never followed elsewhere.
-                let http = if crate::themes_site::owns(&uri) { crate::themes_site::client(Duration::from_secs(20)).map_err(|e| e.to_string())? } else { http };
+                let http = if crate::themes_site::owns(&uri) { crate::themes_site::client(Duration::from_secs(20)).map_err(|e| e.to_string())? } else { backend.http() };
                 fetch(&http, &uri, MAX_IMAGE_BYTES).await
             }
             .await;

@@ -310,6 +310,11 @@ fn lyrics_edit_now(edits: &Option<HashMap<String, u64>>, video_id: &str) -> Opti
     edits.as_ref().and_then(|e| e.get(video_id)).copied()
 }
 
+/// How long the picture behind the playing song may take, the song before's staying up
+/// meanwhile, and when it's tried again after failing.
+const ART_WAIT: std::time::Duration = std::time::Duration::from_secs(6);
+const ART_RETRIES: [std::time::Duration; 2] = [std::time::Duration::from_secs(4), std::time::Duration::from_secs(15)];
+
 /// What a link is looked up for.
 #[derive(Clone, Copy, PartialEq)]
 pub enum LinkUse {
@@ -1589,6 +1594,11 @@ impl Backend {
         self.api.clone()
     }
 
+    /// The playing song is short of data on a slow line (`Shared::catching_up`).
+    pub fn song_catching_up(&self) -> bool {
+        self.current.lock().unwrap().as_ref().is_some_and(|(_, s)| s.catching_up())
+    }
+
     /// The shared client (see `proxy::http`).
     pub fn http(&self) -> reqwest::Client {
         crate::proxy::http()
@@ -2045,14 +2055,14 @@ impl Backend {
                     Resp::LyricsExtras { video_id, source, target, extras, generation }
                 }
                 Req::Art { key, url } => {
-                    let fetched = async {
-                        let Some(url) = url else { return Ok(None) };
-                        // The backdrop is a 64 px blur; fetch near that, not the 544 px art.
-                        let url = model::sized(&url, 2 * crate::art::SIZE);
-                        let bytes = self.http().get(&url).send().await?.error_for_status()?.bytes().await?;
+                    // The backdrop is a 64 px blur; fetch near that, not the 544 px art.
+                    let url = url.map(|url| model::sized(&url, 2 * crate::art::SIZE));
+                    let fetch = || async {
+                        let Some(url) = &url else { return Ok(None) };
+                        let bytes = self.http().get(url).timeout(ART_WAIT).send().await?.error_for_status()?.bytes().await?;
                         anyhow::Ok(Some(tokio::task::spawn_blocking(move || crate::art::process(&bytes)).await??))
                     };
-                    let art = match fetched.await {
+                    let art = match fetch().await {
                         Ok(art) => Ok(art),
                         // Offline, or what came wasn't an image: a downloaded song still has
                         // its cover, in its file.
@@ -2067,10 +2077,23 @@ impl Backend {
                     };
                     // Failed, it's answered all the same: without an answer the colours
                     // would stay the song before's.
-                    let art = art.unwrap_or_else(|e| {
+                    let mut art = art.unwrap_or_else(|e| {
                         log::warn!("{what} failed: {e:#}");
                         None
                     });
+                    // A bad moment of the line: said now, and tried again, or the song would
+                    // go without for as long as it plays.
+                    if art.is_none() && url.is_some() {
+                        let _ = self.tx.send(Resp::Art { key: key.clone(), art: None });
+                        self.wake();
+                        for wait in ART_RETRIES {
+                            tokio::time::sleep(wait).await;
+                            art = fetch().await.unwrap_or(None);
+                            if art.is_some() {
+                                break;
+                            }
+                        }
+                    }
                     Resp::Art { key, art }
                 }
                 Req::Radio { seed, song_of, smart, mix, ask } => {
