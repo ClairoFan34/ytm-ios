@@ -1,5 +1,5 @@
 //! The photo at the top of an artist's page on a phone: all of it, at its own shape, below the
-//! search box, nothing laid over it but the name at its foot, where it fades into the page.
+//! search box, its edges softened into the page, with nothing over it but the name at its foot.
 //! YouTube lists only a 2.4:1 cut of it, so it's asked for again without the cut.
 
 use egui::{Color32, Rect, Ui, lerp, pos2, vec2};
@@ -55,7 +55,7 @@ pub(super) fn header(ui: &mut Ui, banner: &[Thumb], accent: Color32, scrolled: f
         let w = if has { (tallest * aspect).min((screen.right() - from.x) * 0.66).min(widest) } else { width };
         let h = if has { w / aspect } else { 130.0 };
         let img = Rect::from_min_size(pos2(screen.right() - w, from.y), vec2(w, h));
-        let fade = Fade { left: (w * 0.34).min(170.0), right: 28.0, top: 0.0, bottom: (h * 0.34).clamp(40.0, 100.0) };
+        let fade = Fade { left: (w * 0.34).min(170.0), right: 28.0, top: 18.0, bottom: (h * 0.34).clamp(40.0, 100.0) };
         draw(ui, picture, img, fade, accent);
         let column = if has { img.left() + fade.left * 0.5 - from.x } else { width * 0.6 }.max(220.0);
         let height = h.max(BESIDE_H);
@@ -76,8 +76,8 @@ pub(super) fn header(ui: &mut Ui, banner: &[Thumb], accent: Color32, scrolled: f
         let img = Rect::from_min_size(pos2(screen.center().x - w / 2.0, from.y), vec2(w, h));
         // Narrower than the screen (tall, or small), its sides fade too.
         let side = if w < screen.width() - 1.0 { 36.0 } else { 0.0 };
-        // It starts below the search box, clear to its top edge; only its last part fades.
-        let fade = Fade { left: side, right: side, top: 0.0, bottom: (h * 0.22).clamp(44.0, 96.0) };
+        // It starts below the search box, with a short fade at its top and a longer one at its foot.
+        let fade = Fade { left: side, right: side, top: (h * 0.1).clamp(18.0, 30.0), bottom: (h * 0.22).clamp(44.0, 96.0) };
         draw(ui, picture, img, fade, accent);
         // The name sits on the faded foot, the numbers and buttons under the photo.
         let name_top = (img.bottom() - UNDER).max(from.y);
