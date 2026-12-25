@@ -291,8 +291,10 @@ void aeri_watch_return(void) {
 }
 
 // Says whether there's a connection, now and each time that changes (src/ui/offline_mode.rs).
-void aeri_watch_network(void) {
+// `moved`: the phone is on another network than it last was, or on one again after none.
+void aeri_watch_network(void (*moved)(void)) {
     static nw_path_monitor_t monitor;
+    static int last; // 0 before the first, then what it goes over; -1 with no connection.
     if (monitor) return;
     monitor = nw_path_monitor_create();
     nw_path_monitor_set_queue(monitor, dispatch_get_main_queue());
@@ -300,6 +302,12 @@ void aeri_watch_network(void) {
         // Satisfiable: a connection comes up as soon as one is wanted.
         nw_path_status_t status = nw_path_get_status(path);
         bool on = status == nw_path_status_satisfied || status == nw_path_status_satisfiable;
+        int over = !on ? -1
+            : nw_path_uses_interface_type(path, nw_interface_type_wifi) ? 1
+            : nw_path_uses_interface_type(path, nw_interface_type_cellular) ? 2
+            : nw_path_uses_interface_type(path, nw_interface_type_wired) ? 3 : 4;
+        if (on && last && over != last) moved();
+        last = over;
         aeri_car_event(on ? "{\"Network\":true}" : "{\"Network\":false}");
     });
     nw_path_monitor_start(monitor);

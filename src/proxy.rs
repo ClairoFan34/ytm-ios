@@ -194,6 +194,44 @@ pub fn http() -> reqwest::Client {
     shared(|s| s.client.clone())
 }
 
+/// Counts the times the connections of `http` were let go for new ones (`moved`, `renew`).
+static EPOCH: std::sync::LazyLock<tokio::sync::watch::Sender<u64>> = std::sync::LazyLock::new(|| tokio::sync::watch::Sender::new(0));
+
+/// Which connections `http` has now: it changes with each `moved` and `renew`.
+pub fn epoch() -> u64 {
+    *EPOCH.borrow()
+}
+
+/// Hears of each change of `epoch`.
+pub fn moves() -> tokio::sync::watch::Receiver<u64> {
+    EPOCH.subscribe()
+}
+
+/// The device is on another network (Wi-Fi to mobile data, say). Connections made on the last
+/// one go quiet rather than close, and requests would go on being sent down them.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub fn moved() {
+    log::info!("on another network: new connections from here on");
+    replace(|s| Shared::new(s.circuit), None);
+}
+
+/// A connection of `epoch`'s went dead: new ones from here on, unless there are since. They go
+/// out as the last did, which the URLs in use are tied to.
+pub fn renew(epoch: u64) {
+    replace(|s| Shared { client: build_for(s.circuit, s.via.clone()), circuit: s.circuit, via: s.via.clone() }, Some(epoch));
+}
+
+fn replace(new: impl FnOnce(&Shared) -> Shared, only: Option<u64>) {
+    let mut http = HTTP.write().unwrap();
+    if only.is_some_and(|e| e != epoch()) {
+        return;
+    }
+    if let Some(s) = http.as_mut() {
+        *s = new(s);
+    }
+    EPOCH.send_modify(|e| *e += 1);
+}
+
 fn shared<T>(get: impl FnOnce(&Shared) -> T) -> T {
     if let Some(s) = HTTP.read().unwrap().as_ref() {
         return get(s);
