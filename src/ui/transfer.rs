@@ -142,12 +142,23 @@ fn big_button(ui: &mut Ui, label: &str, accent: Color32, enabled: bool, width: f
 }
 
 fn breadcrumb(app: &mut App, ui: &mut Ui) {
-    let g = widgets::galley(ui, &[crate::tr!("settings-title"), crate::tr!("settings-connections"), crate::tr!("transfer-title")].join(" › "), theme::regular(13.0), theme::text_dim(), 400.0);
-    let (rect, resp) = ui.allocate_exact_size(g.size(), Sense::click());
-    let resp = named(resp, crate::tr!("transfer-back-settings")).on_hover_cursor(egui::CursorIcon::PointingHand);
-    let c = if resp.hovered() { theme::text() } else { theme::text_dim() };
-    ui.painter().galley(rect.min, g, c);
-    if resp.clicked() {
+    // A phone has an arrow back and the pages' name, not the way there in words.
+    let back = if super::phone::on() {
+        ui.horizontal(|ui| {
+            let back = widgets::icon_button(ui, icon::CHEVRON_LEFT, 21.0, crate::tr!("transfer-back-settings"), false).clicked();
+            ui.label(RichText::new(crate::tr!("transfer-title")).font(theme::bold(20.0)).color(theme::text()));
+            back
+        })
+        .inner
+    } else {
+        let g = widgets::galley(ui, &[crate::tr!("settings-title"), crate::tr!("settings-connections"), crate::tr!("transfer-title")].join(" › "), theme::regular(13.0), theme::text_dim(), 400.0);
+        let (rect, resp) = ui.allocate_exact_size(g.size(), Sense::click());
+        let resp = named(resp, crate::tr!("transfer-back-settings")).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let c = if resp.hovered() { theme::text() } else { theme::text_dim() };
+        ui.painter().galley(rect.min, g, c);
+        resp.clicked()
+    };
+    if back {
         app.settings_tab = super::pages::SettingsTab::Connections;
         app.settings_page = true;
         app.actions.push(Action::Go(Page::Settings));
@@ -215,12 +226,14 @@ fn setup(app: &mut App, ui: &mut Ui) {
     ui.add_space(6.0);
     breadcrumb(app, ui);
     ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        let (r, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
-        badge(ui, r);
-        ui.add_space(6.0);
-        ui.label(RichText::new(crate::tr!("transfer-title")).font(theme::bold(30.0)).color(theme::text()));
-    });
+    if !super::phone::on() {
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
+            badge(ui, r);
+            ui.add_space(6.0);
+            ui.label(RichText::new(crate::tr!("transfer-title")).font(theme::bold(30.0)).color(theme::text()));
+        });
+    }
     ui.add_space(4.0);
     dim(ui, crate::tr!("transfer-intro"));
     ui.add_space(18.0);

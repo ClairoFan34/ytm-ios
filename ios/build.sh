@@ -12,6 +12,11 @@ cd "$(dirname "$0")/.."
 kind=${1:-ipa}
 id=${AERI_BUNDLE_ID:-io.github.grapedjuice.aeri.ios}
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+# Each release needs its own version, or an app source (ios/source.py) and whoever installed
+# from it can't tell two builds apart: Aeri 0.5.0, iPhone build 3, is 0.5.3. Raise the number in
+# ios/BUILD for each release, and keep it under 100.
+build=$(cat ios/BUILD)
+release=${version%.*}.$(( ${version##*.} * 100 + build ))
 export IPHONEOS_DEPLOYMENT_TARGET=17.0
 # rquickjs makes its bindings with Xcode's libclang.
 export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
@@ -30,7 +35,7 @@ app=$out/Aeri.app
 rm -rf "$app"
 mkdir -p "$app"
 cp "target/ios/$target/$profile/ytm-rs" "$app/ytm-rs"
-sed -e "s/@VERSION@/$version/g" -e "s/@BUNDLE_ID@/$id/g" -e "s/@PLATFORM@/$platform/g" ios/Info.plist > "$app/Info.plist"
+sed -e "s/@VERSION@/$release/g" -e "s/@BUNDLE_ID@/$id/g" -e "s/@PLATFORM@/$platform/g" ios/Info.plist > "$app/Info.plist"
 
 # The app icon: iOS wants 1024 px with no transparency, and rounds the corners itself. Those in
 # ios/icons can take its place (Settings › App icon), by the names in src/appicon.rs: they're

@@ -3186,6 +3186,23 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
 /// "Play similar songs automatically". A long translation wraps: one wider than Up next
 /// would widen it past the window, and the page would take that overflow, over the drawer.
 fn autoplay_toggle(ui: &mut Ui, on: &mut bool, pad: f32, text: &str) {
+    // A phone has the switch of its other on/off choices, at the end of the line.
+    if super::phone::on() {
+        let row = vec2(ui.available_width(), 44.0);
+        ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(pad.max(8.0));
+            let (at, _) = ui.allocate_exact_size(vec2(44.0, 26.0), Sense::hover());
+            let resp = super::pages::toggle(&mut ui.new_child(egui::UiBuilder::new().max_rect(at)), on, text);
+            if widgets::finger(ui, resp.clone()).clicked() && !resp.clicked() {
+                *on = !*on;
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add_space(pad);
+                ui.add(egui::Label::new(widgets::ui_text(text, theme::regular(14.0), theme::text())).wrap());
+            });
+        });
+        return;
+    }
     ui.horizontal(|ui| {
         ui.add_space(pad);
         widgets::check(ui, on, text);
@@ -3425,16 +3442,34 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
     let hold = app.toast_hold();
     let undo = app.undo.is_some();
     let folder = app.shown_folder().cloned();
+    let offer = app.shown_offer().map(|o| o.can_remove());
     // With animations off it's there from its first frame, not a frame later.
     let shown = if theme::anim_off() { 1.0 } else { theme::ease_out(age / theme::secs(0.25) as f32) };
     let t = shown * (1.0 - ((age - hold) / theme::secs(0.4) as f32).clamp(0.0, 1.0));
     let screen = ctx.content_rect();
+    // A phone's song bar and tabs are taller than the desktop's player bar, and its
+    // keyboard covers them. Over the Add to playlist sheet, the top is what's clear of it.
+    let top = app.shown_offer().is_some_and(|o| o.in_sheet());
+    let above = if super::phone::on() {
+        #[cfg(target_os = "ios")]
+        let keyboard = ctx.viewport_rect().bottom() - crate::ios::keyboard_height() / ctx.zoom_factor();
+        #[cfg(not(target_os = "ios"))]
+        let keyboard = f32::INFINITY;
+        (screen.bottom() - super::phone::bar_h()).min(keyboard) - 8.0
+    } else {
+        screen.bottom() - 104.0
+    };
     let (mut clicked, mut open) = (false, false);
+    let (mut add, mut remove) = (false, false);
     egui::Area::new(egui::Id::unique("toast"))
         .order(egui::Order::Tooltip)
-        .pivot(Align2::CENTER_BOTTOM)
+        .pivot(if top { Align2::CENTER_TOP } else { Align2::CENTER_BOTTOM })
         // Above the player bar; in the mini player, over the strip's middle.
-        .fixed_pos(Pos2::new(screen.center().x, if screen.height() < 200.0 { screen.center().y + 22.0 } else { screen.bottom() - 104.0 } + 14.0 * (1.0 - t)))
+        .fixed_pos(Pos2::new(screen.center().x, match () {
+            _ if top => screen.top() + 8.0 - 14.0 * (1.0 - t),
+            _ if screen.height() < 200.0 => screen.center().y + 22.0 + 14.0 * (1.0 - t),
+            _ => above + 14.0 * (1.0 - t),
+        }))
         .show(ctx, |ui| {
             ui.set_opacity(t);
             let glass = app.look().app.glass.toast.filter(|_| crate::shader::glass_ready());
@@ -3458,8 +3493,16 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
                 .show(ui, |ui| {
                     ui.set_max_width(520.0);
                     let color = crate::preset::colour(&tl.text_color).filter(|_| !theme::light()).unwrap_or_else(theme::text);
+                    // An offer's buttons go under its message: beside it they don't fit a phone.
+                    if offer.is_some() {
+                        ui.set_max_width((screen.width() - 68.0).min(520.0));
+                        ui.add(egui::Label::new(widgets::ui_text(&msg, theme::regular(14.0), color)).wrap());
+                        ui.add_space(6.0);
+                    }
                     ui.horizontal(|ui| {
-                        ui.label(widgets::ui_text(&msg, theme::regular(14.0), color));
+                        if offer.is_none() {
+                            ui.label(widgets::ui_text(&msg, theme::regular(14.0), color));
+                        }
                         // A link-like button after the message: Undo, or an export's Open folder.
                         let button = |ui: &mut Ui, label: &str, tip: Option<&str>| {
                             ui.add_space(10.0);
@@ -3476,7 +3519,13 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
                             ui.painter().galley(r.min, text, color);
                             resp.clicked()
                         };
-                        if undo {
+                        if let Some(can_remove) = offer {
+                            add = button(ui, crate::tr!("dialog-add-anyway"), None);
+                            if can_remove {
+                                ui.add_space(10.0);
+                                remove = button(ui, crate::tr!("status-remove-from-it"), None);
+                            }
+                        } else if undo {
                             clicked = button(ui, crate::tr!("ui-undo"), Some(crate::tr!("ui-undo-shortcut")));
                         } else if folder.is_some() {
                             open = button(ui, crate::tr!("nav-open-folder"), None);
@@ -3486,6 +3535,9 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
         });
     if clicked {
         app.actions.push(Action::Undo);
+    }
+    if add || remove {
+        app.take_offer(add);
     }
     if open && let Some(dir) = folder {
         crate::downloads::open_dir(&dir);

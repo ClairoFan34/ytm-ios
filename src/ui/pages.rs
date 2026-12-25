@@ -1442,13 +1442,24 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
                 ui.label(RichText::new(crate::tr!("nav-songs")).font(theme::bold(24.0)));
                 // A song played alone starts its radio; this plays the songs found, in order
                 // (these and More songs), as a list does.
-                if !pick && !tracks.is_empty() && pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
-                    acts.push(Action::PlayFound(tracks.iter().map(|&t| t.clone()).collect(), 0));
-                }
-                // Here when there's no More songs to put it on.
-                if tracks.len() <= 4 && r.tracks_more.is_some() && show_all_pill(ui) {
-                    show_all = Some(SearchSection::Songs);
-                }
+                // At the far end of the line on a phone, where it doesn't read as one with "Songs".
+                at_line_end(ui, |ui, end| {
+                    let play = |ui: &mut Ui, acts: &mut Vec<Action>| {
+                        if !pick && !tracks.is_empty() && pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
+                            acts.push(Action::PlayFound(tracks.iter().map(|&t| t.clone()).collect(), 0));
+                        }
+                    };
+                    if !end {
+                        play(ui, acts);
+                    }
+                    // Here when there's no More songs to put it on.
+                    if tracks.len() <= 4 && r.tracks_more.is_some() && show_all_pill(ui) {
+                        show_all = Some(SearchSection::Songs);
+                    }
+                    if end {
+                        play(ui, acts);
+                    }
+                });
             });
             ui.add_space(8.0);
             let plays_col = tracks.iter().take(4).any(|t| t.plays.is_some());
@@ -1580,6 +1591,16 @@ fn show_all_pill(ui: &mut Ui) -> bool {
 }
 
 /// A search section's heading, with Show all at its end when there's more than it shows.
+/// The rest of a heading's line: on a phone laid from its far end (`true`), else on after
+/// the heading.
+fn at_line_end(ui: &mut Ui, add: impl FnOnce(&mut Ui, bool)) {
+    if super::phone::on() {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| add(ui, true));
+    } else {
+        add(ui, false);
+    }
+}
+
 fn search_heading(ui: &mut Ui, title: &str, show_all: bool) -> bool {
     ui.horizontal(|ui| {
         ui.label(RichText::new(title).font(theme::bold(24.0)));
@@ -1671,9 +1692,11 @@ fn search_all(app: &mut App, ui: &mut Ui, q: &str, section: SearchSection, pick:
             close = true;
         }
         ui.label(RichText::new(title).font(theme::bold(24.0)));
-        if !pick && section == SearchSection::Songs && !found.is_empty() && pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
-            acts.push(Action::PlayFound(found.iter().map(|&t| t.clone()).collect(), 0));
-        }
+        at_line_end(ui, |ui, _| {
+            if !pick && section == SearchSection::Songs && !found.is_empty() && pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
+                acts.push(Action::PlayFound(found.iter().map(|&t| t.clone()).collect(), 0));
+            }
+        });
     });
     ui.add_space(10.0);
     let list = egui::Id::unique(("search-all", section));
@@ -1932,7 +1955,12 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         if editable {
             let resp = widgets::named(img_resp, tr!("dialog-edit-playlist")).on_hover_cursor(egui::CursorIcon::PointingHand);
             let h = theme::anim_bool(ui.ctx(), resp.id.with("edit"), resp.hovered() || resp.has_focus(), 0.15);
-            if h > 0.0 {
+            if super::phone::on() {
+                // No pointer to show it: a small pencil in the corner, always.
+                let at = img.right_bottom() - vec2(22.0, 22.0);
+                ui.painter().circle_filled(at, 15.0, theme::shade(0.65));
+                super::vector::pencil(ui, at, 16.0, Color32::WHITE);
+            } else if h > 0.0 {
                 ui.painter().rect_filled(img, theme::card_radius() + 2.0, theme::shade(0.45 * h));
                 super::vector::pencil(ui, img.center(), 36.0, theme::with_alpha(Color32::WHITE, h));
             }
@@ -1973,11 +2001,16 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 ui.label(RichText::new(&c.title).font(theme::weighted(look.app.header_title_weight, look.app.header_title_px)).color(theme::text()));
                 ui.add_space(2.0);
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
-                widgets::linked_text(ui, r.min, &c.byline(), &c.artists, theme::regular(15.0), theme::text_dim(), r.width(), acts);
                 let total_seconds: u64 = tracks.iter().filter_map(|t| t.duration).map(u64::from).sum();
+                // A phone has the count once, with the total time on the line below.
+                let once = super::phone::on() && total_seconds > 0;
+                let byline = if once { c.subtitle.clone() } else { c.byline() };
+                widgets::linked_text(ui, r.min, &byline, &c.artists, theme::regular(15.0), theme::text_dim(), r.width(), acts);
                 if total_seconds > 0 {
+                    // A long list comes in pages: the header's count is the whole of it.
+                    let count = c.count.filter(|_| once).unwrap_or(tracks.len() as u64);
                     ui.label(
-                        RichText::new(format!("{} • {}", c.item_count(tracks.len() as u64), collection_duration(total_seconds))).font(theme::regular(13.5)).color(theme::text_faint()),
+                        RichText::new(format!("{} • {}", c.item_count(count), collection_duration(total_seconds))).font(theme::regular(13.5)).color(theme::text_faint()),
                     );
                 }
                 if let Some(d) = c.description.as_deref().filter(|d| !d.trim().is_empty()) {
@@ -2095,7 +2128,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                         {
                             acts.push(Action::KeepDownloaded(id.to_owned(), !kept));
                         }
-                        if let Some(hidden) = hidden
+                        if let Some(hidden) = hidden.filter(|_| !super::phone::on())
                             && widgets::menu_action(ui, None, if hidden { crate::tr!("widget-show-in-sidebar") } else { crate::tr!("widget-hide-from-sidebar") })
                         {
                             acts.push(Action::HideInSidebar(id.to_owned(), !hidden));
@@ -3100,7 +3133,8 @@ fn settings_header(app: &mut App, ui: &mut Ui, rect: Rect, narrow: bool) {
             app.settings_open = false;
         }
         let why = restart_reasons(app);
-        if !why.is_empty() {
+        // An iPhone's app can't open itself again: the page says what to do instead.
+        if !why.is_empty() && !cfg!(target_os = "ios") {
             ui.add_space(6.0);
             if pill(ui, tr!("settings-restart-to-apply"), None, true).on_hover_text(why.join("\n\n")).clicked() {
                 app.restart(ui.ctx());
@@ -3166,6 +3200,10 @@ fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
         let side = ((w - col) / 2.0).min(127.0) as i8;
         egui::Frame::new().inner_margin(egui::Margin { left: side, right: side, top: 0, bottom: 0 }).show(ui, |ui| {
             ui.set_width(col);
+            if cfg!(target_os = "ios") && !restart_reasons(app).is_empty() {
+                ui.add_space(8.0);
+                widgets::note(ui, tr!("settings-reopen-to-apply"), theme::semibold(13.5), theme::text());
+            }
             if filtering() {
                 for tab in SettingsTab::ALL.into_iter().filter(|t| t.shown()) {
                     FILTER.with_borrow_mut(|f| f.tab = tab.label());
@@ -4053,13 +4091,18 @@ fn settings_downloads(app: &mut App, ui: &mut Ui) {
             super::offline_mode::row(app, ui);
             divider(ui);
         }
-        let folder = crate::downloads::folder().display().to_string();
-        setting_row(ui, tr!("settings-download-folder"), Some(&folder), |ui| {
-            if pill(ui, tr!("settings-change"), None, false).clicked() {
-                crate::downloads::pick_folder(ui.ctx());
+        // An iPhone's folder can't be changed, and its path says nothing.
+        let ios = cfg!(target_os = "ios");
+        let folder = (!ios).then(|| crate::downloads::folder().display().to_string());
+        setting_row(ui, tr!("settings-download-folder"), folder.as_deref(), |ui| {
+            if !ios {
+                if pill(ui, tr!("settings-change"), None, false).clicked() {
+                    crate::downloads::pick_folder(ui.ctx());
+                }
+                ui.add_space(6.0);
             }
-            ui.add_space(6.0);
-            if pill(ui, tr!("settings-open"), Some(icon::FOLDER_OPEN), false).clicked() {
+            let open = if ios { tr!("settings-show-in-files") } else { tr!("settings-open") };
+            if pill(ui, open, Some(icon::FOLDER_OPEN), false).clicked() {
                 crate::downloads::open_folder();
             }
         });
@@ -4362,11 +4405,11 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
                     1 => &mut app.lyric_prefs.word_trim,
                     _ => &mut app.lyric_prefs.line_trim,
                 };
-                if ui.add(egui::Button::new("+").min_size(vec2(28.0, 26.0))).on_hover_text(tr!("settings-later")).clicked() {
+                if step_button(ui, "+", true, tr!("settings-later")).clicked() {
                     *v = ((*v + 0.1) * 10.0).round() / 10.0;
                 }
                 ui.label(egui::RichText::new(format!("{:+.1} s", *v).replace("+0.0", "0.0")).font(theme::semibold(13.0)));
-                if ui.add(egui::Button::new("−").min_size(vec2(28.0, 26.0))).on_hover_text(tr!("settings-earlier")).clicked() {
+                if step_button(ui, "−", true, tr!("settings-earlier")).clicked() {
                     *v = ((*v - 0.1) * 10.0).round() / 10.0;
                 }
             });
@@ -4388,7 +4431,9 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         let mut netease_enabled = false;
         for (i, entry) in app.lyric_prefs.order.iter_mut().enumerate() {
             let (p, on) = *entry;
-            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+            // A phone's row is a finger tall, with what a source syncs under its name.
+            let phone = super::phone::on();
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), if phone { 44.0 } else { 34.0 }), Sense::hover());
             let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
             let mut enabled = on;
             let toggle = toggle(&mut row, &mut enabled, p.name());
@@ -4404,14 +4449,27 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
             }
             row.add_space(10.0);
             let kind = super::nowplaying::sync_label(p.sync());
-            row.label(egui::RichText::new(p.name()).font(theme::semibold(13.5)).color(if on { theme::text() } else { theme::text_dim() }));
-            row.label(egui::RichText::new(kind).font(theme::regular(12.0)).color(theme::text_dim()));
+            let name = egui::RichText::new(p.name()).font(theme::semibold(13.5)).color(if on { theme::text() } else { theme::text_dim() });
+            let kind = egui::RichText::new(kind).font(theme::regular(12.0)).color(theme::text_dim());
+            if !phone {
+                row.label(name.clone());
+                row.label(kind.clone());
+            }
             row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add_enabled(i + 1 < n, egui::Button::new("↓").min_size(vec2(28.0, 24.0))).on_hover_text(tr!("settings-lower")).clicked() {
-                    swap = Some((i, i + 1));
+                for (sign, enabled, tip, to) in [("↓", i + 1 < n, tr!("settings-lower"), i + 1), ("↑", i > 0, tr!("settings-higher"), i.wrapping_sub(1))] {
+                    let resp = ui.add_enabled(enabled, egui::Button::new(sign).min_size(vec2(28.0, 24.0)));
+                    if widgets::finger(ui, resp).on_hover_text(tip).clicked() {
+                        swap = Some((i, to));
+                    }
                 }
-                if ui.add_enabled(i > 0, egui::Button::new("↑").min_size(vec2(28.0, 24.0))).on_hover_text(tr!("settings-higher")).clicked() {
-                    swap = Some((i, i - 1));
+                // In what the arrows leave, so a long name is cut short instead of running under them.
+                if phone {
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.add_space(5.0);
+                        ui.add(egui::Label::new(name).truncate());
+                        ui.add(egui::Label::new(kind).truncate());
+                    });
                 }
             });
         }
@@ -4430,16 +4488,22 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
     });
 }
 
+/// A stepper's + or −.
+fn step_button(ui: &mut Ui, sign: &str, enabled: bool, tip: &str) -> egui::Response {
+    let resp = ui.add_enabled(enabled, egui::Button::new(sign).min_size(vec2(28.0, 26.0)));
+    widgets::finger(ui, resp).on_hover_text(tip)
+}
+
 /// A setting that's a multiple of the theme's own value: + and − by `step` within
 /// `min..=max`, shown as a percentage (100%: the theme's).
 fn percent_stepper(ui: &mut Ui, v: &mut f32, (min, max, step): (f32, f32, f32), more: &str, less: &str) {
     // In hundredths, so steps land on exact values and 100% is exactly the theme's.
     let snap = |x: f32| (x * 100.0).round() / 100.0;
-    if ui.add_enabled(*v < max - 0.001, egui::Button::new("+").min_size(vec2(28.0, 26.0))).on_hover_text(more).clicked() {
+    if step_button(ui, "+", *v < max - 0.001, more).clicked() {
         *v = snap(*v + step).min(max);
     }
     ui.label(egui::RichText::new(format!("{:.0}%", *v * 100.0)).font(theme::semibold(13.0)));
-    if ui.add_enabled(*v > min + 0.001, egui::Button::new("−").min_size(vec2(28.0, 26.0))).on_hover_text(less).clicked() {
+    if step_button(ui, "−", *v > min + 0.001, less).clicked() {
         *v = snap(*v - step).max(min);
     }
 }
@@ -4448,14 +4512,14 @@ fn percent_stepper(ui: &mut Ui, v: &mut f32, (min, max, step): (f32, f32, f32), 
 fn anim_speed_stepper(ui: &mut Ui, v: &mut f32) {
     let (min, max, step) = theme::ANIM_SPEED_RANGE;
     let snap = |x: f32| (x * 100.0).round() / 100.0;
-    if ui.add_enabled(*v < theme::ANIM_OFF, egui::Button::new("+").min_size(vec2(28.0, 26.0))).on_hover_text(tr!("settings-faster")).clicked() {
+    if step_button(ui, "+", *v < theme::ANIM_OFF, tr!("settings-faster")).clicked() {
         *v = if *v >= max - 0.001 { theme::ANIM_OFF } else { snap(*v + step).min(max) };
     }
     // After the click: + at 400% shows Off at once.
     let off = *v >= theme::ANIM_OFF;
     let shown = if off { tr!("ui-off").to_owned() } else { format!("{:.0}%", *v * 100.0) };
     ui.label(egui::RichText::new(shown).font(theme::semibold(13.0)));
-    if ui.add_enabled(*v > min + 0.001, egui::Button::new("−").min_size(vec2(28.0, 26.0))).on_hover_text(tr!("settings-slower")).clicked() {
+    if step_button(ui, "−", *v > min + 0.001, tr!("settings-slower")).clicked() {
         *v = if off { max } else { snap(*v - step).max(min) };
     }
 }
@@ -4710,6 +4774,8 @@ fn settings_language(app: &mut App, ui: &mut Ui) {
             let current = app.language.as_deref().map_or_else(|| system.clone(), i18n::name);
             if let Some(pick) = language_picker(ui, &current, tr!("settings-language"), app.language.as_deref(), Some(&system), |lang| lang.locale) {
                 app.language = pick.map(str::to_owned);
+                // Closed by hand on an iPhone, the app gets no chance to save on its way out.
+                app.save_now = cfg!(target_os = "ios");
             }
         });
     });
