@@ -92,6 +92,12 @@ enum Event {
         #[serde(default)]
         order: Option<WidgetOrder>,
     },
+    /// A playlist asked for by its id, from Siri or a shortcut (ios/widget/Siri.swift).
+    List {
+        id: String,
+        #[serde(default)]
+        order: Option<WidgetOrder>,
+    },
     /// A cover to send over.
     Cover(String),
     Shuffle,
@@ -101,6 +107,8 @@ enum Event {
     Toggle,
     /// Goes on with the music, and never pauses it (ios/widget/Resume.swift).
     Play,
+    /// Pauses it, and never starts it (ios/widget/Siri.swift).
+    Pause,
     Next,
     Previous,
     /// The app is on the phone's screen again (ios/native.m).
@@ -414,12 +422,24 @@ impl App {
             Event::Tap(tap) => self.car_tap(tap),
             Event::Widget { tap: Tap::All { screen, .. }, order } => self.car_play_all(screen, order.unwrap_or(self.widget_order).order()),
             Event::Widget { tap, .. } => self.car_tap(tap),
+            // Liked Music is an account's: signed out there's nothing to load.
+            Event::List { id, .. } if id == LIKED_MUSIC && !self.logged_in => {}
+            Event::List { id, order } => {
+                let screen = self.widget_screen(&id);
+                self.car_play_all(screen, order.unwrap_or(self.widget_order).order());
+            }
             Event::Cover(uri) => self.car.covers.push(uri),
             Event::Shuffle => self.toggle_shuffle(),
             Event::Toggle => self.toggle(),
             // Buffering, it's on its way: a second start would begin the song again.
             Event::Play if self.playing() || self.buffering => {}
             Event::Play => self.toggle(),
+            Event::Pause if self.playing() => self.toggle(),
+            // The song starting, or the list still on its way, doesn't play either.
+            Event::Pause => {
+                self.drop_pending_play();
+                self.audio.send(crate::audio::AudioCmd::Pause);
+            }
             Event::Next => self.next(),
             Event::Previous => {
                 self.prev();

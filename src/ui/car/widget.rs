@@ -88,6 +88,13 @@ struct Playlist {
     tap: String,
 }
 
+/// A playlist by its name, for Siri and the Shortcuts app.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+struct Spoken {
+    id: String,
+    title: String,
+}
+
 /// What a playlist played lately is called.
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 struct Named {
@@ -105,6 +112,7 @@ pub(super) struct Widget {
     named: Vec<Named>,
     done: u32,
     sent: String,
+    siri_sent: String,
     made: Option<Instant>,
     /// Covers to send over once they're loaded, and since when.
     covers: Vec<(String, Instant)>,
@@ -143,6 +151,12 @@ fn first_of(tiles: impl IntoIterator<Item = Playlist>) -> Vec<Playlist> {
     lists
 }
 
+/// Each once, those without a name left out.
+fn spoken(lists: impl Iterator<Item = Spoken>) -> Vec<Spoken> {
+    let mut seen = std::collections::HashSet::new();
+    lists.filter(|l| !l.title.is_empty() && seen.insert(l.id.clone())).collect()
+}
+
 /// `id` was played last.
 fn to_front(recent: &mut Vec<String>, id: &str) {
     recent.retain(|r| r != id);
@@ -163,6 +177,13 @@ impl App {
         }
         self.car.widget.made = Some(Instant::now());
         self.sync_recents();
+        if let Some(lists) = self.siri_playlists() {
+            let text = json(&lists);
+            if text != self.car.widget.siri_sent {
+                native::siri(&text);
+                self.car.widget.siri_sent = text;
+            }
+        }
         let state = self.widget_state();
         let text = json(&state);
         if text == self.car.widget.sent {
@@ -233,13 +254,26 @@ impl App {
         })
     }
 
+    /// Where playlist `id` plays from. With no connection, one kept downloaded plays from its files.
+    pub(super) fn widget_screen(&self, id: &str) -> Screen {
+        if self.offline && self.kept_playlists().any(|k| k.id == id) { Screen::Kept(id.to_owned()) } else { Screen::List(Target::Playlist(id.to_owned())) }
+    }
+
+    /// The playlists Siri and the Shortcuts app know by name (ios/widget/Siri.swift): all of the
+    /// library's, unlike the widgets'. `None` while the library isn't known yet: the ones from
+    /// last time stay until then.
+    fn siri_playlists(&self) -> Option<Vec<Spoken>> {
+        if self.logged_in && self.library.is_none() && self.sidebar_cache.is_none() {
+            return None;
+        }
+        let lists = self.widget_lists().into_iter().chain(self.car_playlists().into_iter().chain(self.car_kept()).filter_map(tile));
+        Some(spoken(lists.map(|l| Spoken { id: l.id, title: l.title })))
+    }
+
     /// Liked Music, the playlists played last, then the library's, which YouTube Music lists
     /// by their latest use.
     fn widget_lists(&self) -> Vec<Playlist> {
-        // With no connection, a playlist kept downloaded plays from its files.
-        let screen = |id: &str| {
-            if self.offline && self.kept_playlists().any(|k| k.id == id) { Screen::Kept(id.to_owned()) } else { Screen::List(Target::Playlist(id.to_owned())) }
-        };
+        let screen = |id: &str| self.widget_screen(id);
         let liked = self.logged_in.then(|| Playlist { symbol: Some("heart.fill"), ..list_tile(LIKED_MUSIC, crate::tr!("nav-liked-songs").to_owned(), None, screen(LIKED_MUSIC)) });
         let recent = self.car.widget.named.iter().filter(|n| n.id != LIKED_MUSIC && n.id != LIBRARY_SONGS);
         let recent = recent.map(|n| list_tile(&n.id, n.title.clone(), n.cover.clone(), screen(&n.id)));
@@ -305,12 +339,19 @@ mod native {
         fn aeri_widget_show(state: *const c_char);
         fn aeri_widget_cover(uri: *const c_char, bytes: *const u8, len: isize);
         fn aeri_widget_has_cover(uri: *const c_char) -> bool;
+        fn aeri_siri_playlists(lists: *const c_char);
     }
 
     pub fn show(state: &str) {
         let state = CString::new(state).unwrap_or_default();
         // SAFETY: the string outlives the call, which copies it; the app's frames are on the main thread.
         unsafe { aeri_widget_show(state.as_ptr()) }
+    }
+
+    pub fn siri(lists: &str) {
+        let lists = CString::new(lists).unwrap_or_default();
+        // SAFETY: as above.
+        unsafe { aeri_siri_playlists(lists.as_ptr()) }
     }
 
     pub fn cover(uri: &str, bytes: &[u8]) {
@@ -329,6 +370,7 @@ mod native {
 #[cfg(not(target_os = "ios"))]
 mod native {
     pub fn show(_: &str) {}
+    pub fn siri(_: &str) {}
     pub fn cover(_: &str, _: &[u8]) {}
     pub fn has_cover(_: &str) -> bool {
         true
@@ -386,9 +428,22 @@ mod tests {
         assert_eq!(WidgetOrder::ALL.map(WidgetOrder::order), [Order::Usual, Order::Once(true), Order::Once(false)]);
     }
 
+    /// What ios/widget/Siri.swift sends for a playlist, and what it's told of them.
+    #[test]
+    fn siri_asks_by_id() {
+        for (text, wanted) in [("{\"List\":{\"id\":\"PL1\"}}", None), ("{\"List\":{\"id\":\"PL1\",\"order\":\"shuffled\"}}", Some(WidgetOrder::Shuffled))] {
+            let event: Event = serde_json::from_str(text).unwrap();
+            assert!(matches!(event, Event::List { id, order } if id == "PL1" && order == wanted), "{text}");
+        }
+        let s = |id: &str, title: &str| Spoken { id: id.into(), title: title.into() };
+        let lists = spoken([s("LM", "Liked songs"), s("PL1", "Car"), s("PL2", ""), s("PL1", "Car")].into_iter());
+        assert_eq!(lists, [s("LM", "Liked songs"), s("PL1", "Car")]);
+        assert_eq!(json(&lists[..1].to_vec()), "[{\"id\":\"LM\",\"title\":\"Liked songs\"}]");
+    }
+
     #[test]
     fn the_buttons_are_events() {
-        for (text, wanted) in [("\"Toggle\"", "Toggle"), ("\"Play\"", "Play"), ("\"Next\"", "Next"), ("\"Previous\"", "Previous")] {
+        for (text, wanted) in [("\"Toggle\"", "Toggle"), ("\"Play\"", "Play"), ("\"Pause\"", "Pause"), ("\"Next\"", "Next"), ("\"Previous\"", "Previous")] {
             assert_eq!(format!("{:?}", serde_json::from_str::<Event>(text).unwrap()), wanted);
         }
     }
