@@ -37,6 +37,14 @@
       },
       "versions": [
         {
+          "version": "0.5.8",
+          "date": "2026-12-25",
+          "localizedDescription": "Continue a playlist or album where you left it. Add to playlist shows which playlists already have the song. The app has only been tested on an iPhone 14 Pro Max.",
+          "downloadURL": "https://github.com/ClairoFan34/ytm-ios/releases/download/v0.5.0-ios.8/ytm-ios-small.ipa",
+          "size": 22675723,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.5.7",
           "date": "2026-12-25",
           "localizedDescription": "Menus and dialogs slide up from the bottom. Settings is a page. Playlists and albums show songs without scrolling. The app has only been tested on an iPhone 14 Pro Max.",
