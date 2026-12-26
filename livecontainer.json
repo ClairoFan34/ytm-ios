@@ -37,6 +37,14 @@
       },
       "versions": [
         {
+          "version": "0.5.7",
+          "date": "2026-12-25",
+          "localizedDescription": "Menus and dialogs slide up from the bottom. Settings is a page. Playlists and albums show songs without scrolling. The app has only been tested on an iPhone 14 Pro Max.",
+          "downloadURL": "https://github.com/ClairoFan34/ytm-ios/releases/download/v0.5.0-ios.7/ytm-ios-small.ipa",
+          "size": 22639408,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.5.6",
           "date": "2026-12-25",
           "localizedDescription": "A line in the heading of rows that swipe sideways shows where you are. Menus open after a shorter hold. The app has only been tested on an iPhone 14 Pro Max.",
