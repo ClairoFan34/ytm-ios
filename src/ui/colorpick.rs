@@ -7,7 +7,6 @@ use egui::{Align2, Color32, ColorImage, Id, Sense, Stroke, TextureHandle, Textur
 use super::widgets;
 use crate::theme;
 
-const WIDTH: f32 = 216.0;
 
 /// A round swatch of `c` that opens the picker.
 pub fn button(ui: &mut Ui, c: &mut Color32, name: &str) {
@@ -21,7 +20,21 @@ pub fn button(ui: &mut Ui, c: &mut Color32, name: &str) {
 }
 
 fn picker(ui: &mut Ui, id: Id, c: &mut Color32) {
-    ui.set_width(WIDTH);
+    if !super::sheet::inside(ui) {
+        return picker_in(ui, id, c, 216.0);
+    }
+    // Nearly as wide as a phone's sheet, clear of its edges.
+    let side = 14.0;
+    let width = ui.available_width() - 2.0 * side;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(side);
+        ui.vertical(|ui| picker_in(ui, id, c, width));
+    });
+}
+
+fn picker_in(ui: &mut Ui, id: Id, c: &mut Color32, width: f32) {
+    ui.set_width(width);
     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
     // Hue and saturation are kept between frames: dragging through grey or black loses
     // them from the colour itself, and the marker would jump.
@@ -30,14 +43,14 @@ fn picker(ui: &mut Ui, id: Id, c: &mut Color32) {
     let mut changed = false;
 
     // Saturation across, brightness down.
-    let (sv_rect, sv) = ui.allocate_exact_size(vec2(WIDTH, 150.0), Sense::click_and_drag());
+    let (sv_rect, sv) = ui.allocate_exact_size(vec2(width, 150.0), Sense::click_and_drag());
     if let Some(p) = sv.interact_pointer_pos() {
         hsv[1] = ((p.x - sv_rect.left()) / sv_rect.width()).clamp(0.0, 1.0);
         hsv[2] = 1.0 - ((p.y - sv_rect.top()) / sv_rect.height()).clamp(0.0, 1.0);
         changed = true;
     }
     ui.add_space(12.0);
-    let (hue_rect, hue) = ui.allocate_exact_size(vec2(WIDTH, 14.0), Sense::click_and_drag());
+    let (hue_rect, hue) = ui.allocate_exact_size(vec2(width, 14.0), Sense::click_and_drag());
     if let Some(p) = hue.interact_pointer_pos() {
         hsv[0] = ((p.x - hue_rect.left()) / hue_rect.width()).clamp(0.0, 1.0);
         changed = true;
@@ -45,7 +58,7 @@ fn picker(ui: &mut Ui, id: Id, c: &mut Color32) {
     ui.add_space(12.0);
 
     // Hex: shows the colour, and takes a typed or pasted one as soon as it's whole.
-    let (field, _) = ui.allocate_exact_size(vec2(WIDTH, 36.0), Sense::hover());
+    let (field, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());
     ui.painter().rect_filled(field, theme::menu_item_radius(), theme::glass(0.08));
     let edit_id = id.with("hex");
     let mut text = if ui.memory(|m| m.has_focus(edit_id)) { ui.data(|d| d.get_temp::<String>(edit_id)).unwrap_or_default() } else { egui::ecolor::HexColor::Hex6(*c).to_string() };

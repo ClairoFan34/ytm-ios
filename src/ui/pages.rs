@@ -705,6 +705,7 @@ fn sort_pill(ui: &mut Ui, find: &mut ListFind, page: &Page) {
     }
     let now = find.sort(page);
     let resp = pill(ui, &sort_label(find, page), None, false);
+    widgets::menu_title(&resp, crate::tr!("ui-sort"));
     widgets::menu_popup(&resp).show(|ui| {
         widgets::menu_body(ui, 190.0);
         for (s, name) in options {
@@ -733,6 +734,7 @@ fn saved_sort_pill(ui: &mut Ui, find: &mut ListFind, page: &Page, id: &str, save
         None => crate::tr!("ui-sort").to_owned(),
     };
     let resp = ui.add_enabled_ui(!busy, |ui| pill(ui, &label, None, false)).inner;
+    widgets::menu_title(&resp, crate::tr!("ui-sort"));
     widgets::menu_popup(&resp).show(|ui| {
         widgets::menu_body(ui, 190.0);
         for s in saved {
@@ -2163,6 +2165,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     let hidden = in_sidebar.then(|| app.hidden.iter().any(|h| h == id));
                     let more = widgets::more_pill(ui, crate::tr!("ui-more-options"));
                     widgets::menu_popup(&more).show(|ui| {
+                        super::sheet::about(ui, &c.title, false, &c.subtitle, |ui, art| widgets::paint_cover(ui, art, &c.thumbs, theme::corner(8.0), 1.0));
                         widgets::menu_body(ui, 190.0);
                         if compact {
                             if let Some(i) = resume
@@ -4979,13 +4982,16 @@ fn translation_exceptions(ui: &mut Ui, label: &str, prefs: &mut super::lyric_pre
             .hint_text(hint)
             .margin(egui::Margin::symmetric(10, 7))
             .desired_width(ui.available_width())).accessible_name(hint);
-        if button.clicked() {
+        // Not on a phone, whose keyboard would cover half the list.
+        let types = !super::sheet::inside(ui);
+        if button.clicked() && types {
             search.request_focus();
         }
         let filter = super::find::fold(query.trim());
         dropdown_list(ui, 280.0, |ui| {
             // Otherwise a short result list can flip the popup below the button as you type.
             ui.set_min_height(280.0);
+            super::sheet::steady(ui);
             let mut found = false;
             for lang in languages {
                 if !lang.matches(&filter) {
@@ -4997,7 +5003,9 @@ fn translation_exceptions(ui: &mut Ui, label: &str, prefs: &mut super::lyric_pre
                         selected.insert(lang.code);
                     }
                     query.clear();
-                    search.request_focus();
+                    if types {
+                        search.request_focus();
+                    }
                 }
             }
             if !found {
@@ -6597,6 +6605,7 @@ fn stereo_settings(app: &mut App, ui: &mut Ui) {
 pub(super) fn dropdown_button(ui: &mut Ui, value: &str, width: f32, name: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
     let resp = widgets::named(resp, name).on_hover_cursor(egui::CursorIcon::PointingHand);
+    widgets::menu_title(&resp, name);
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || open, 0.12);
     ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(0.08 + 0.05 * h));
@@ -6609,6 +6618,10 @@ pub(super) fn dropdown_button(ui: &mut Ui, value: &str, width: f32, name: &str) 
 /// A dropdown list that scrolls past `max_height`. While it does, rows stop short of a
 /// thin scrollbar instead of running under it.
 fn dropdown_list(ui: &mut Ui, max_height: f32, add: impl FnOnce(&mut Ui)) {
+    // A phone's sheet scrolls as a whole: not a second time in it.
+    if super::sheet::inside(ui) {
+        return add(ui);
+    }
     let key = ui.scope_id().with("overflows");
     let overflows = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
     let scroll = &mut ui.spacing_mut().scroll;
@@ -6630,19 +6643,21 @@ pub(super) fn option_row(ui: &mut Ui, label: &str, selected: bool) -> egui::Resp
 
 /// An option with an icon before it.
 fn option_row_marked(ui: &mut Ui, label: &str, mark: Option<char>, selected: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+    let sheet = super::sheet::inside(ui);
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if sheet { super::sheet::ROW } else { 34.0 }), Sense::click());
     let resp = widgets::named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     if h > 0.0 || selected {
         ui.painter().rect_filled(rect, theme::menu_item_radius(), theme::glass(0.05 * selected as u8 as f32 + 0.08 * h));
     }
-    let font = if selected { theme::semibold(14.0) } else { theme::regular(14.0) };
+    let px = if sheet { 16.0 } else { 14.0 };
+    let font = if selected { theme::semibold(px) } else { theme::regular(px) };
     let mut x = rect.left() + 12.0;
     if let Some(m) = mark {
         widgets::icon_at(ui, pos2(x + 8.0, rect.center().y), m, 15.0, theme::text_dim());
         x += 26.0;
     }
-    widgets::text_at(ui, pos2(x, rect.center().y - 9.0), label, font, theme::text(), rect.right() - 32.0 - x);
+    widgets::text_at(ui, pos2(x, rect.center().y - px * 0.64), label, font, theme::text(), rect.right() - 32.0 - x);
     if selected {
         widgets::icon_at(ui, pos2(rect.right() - 16.0, rect.center().y), theme::icon::CHECK, 15.0, theme::text());
     }

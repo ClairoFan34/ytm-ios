@@ -201,7 +201,7 @@ pub(super) fn update(app: &mut App, ctx: &egui::Context, area: Rect) {
     let Some(shows) = s.shows else { return };
     let lyrics = !app.no_lyrics();
     // A queue row's swipe, or a song held to be moved.
-    if app.row_drag.is_some() || super::row_swipe::holds(ctx) || egui::Popup::is_any_open(ctx) {
+    if app.row_drag.is_some() || super::row_swipe::holds(ctx) || egui::Popup::is_any_open(ctx) || super::sheet::any_open(ctx) {
         s.finger = None;
     }
     let (cover, pills) = (super::cover_swipe::cover_at(ctx), super::phone::sliding_pills(ctx));

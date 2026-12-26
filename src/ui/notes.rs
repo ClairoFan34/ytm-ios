@@ -283,12 +283,12 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
     let ready = app.updater.as_ref().is_some_and(|u| matches!(u.state(), crate::update::State::Ready { version, .. } if d.ready && version == d.version));
     let (mut close, mut restart) = (false, false);
     let accent = app.accent_color();
-    widgets::modal_extras(ctx, egui::Id::unique("release-notes"));
-    let modal = egui::Modal::new(egui::Id::unique("release-notes")).frame(surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| super::phone::dialog_fits(ui, |ui| {
-        let w = 540.0_f32.min(ctx.content_rect().width() - 48.0);
-        ui.set_width(w);
+    let modal = super::sheet::dialog(ctx, egui::Id::unique("release-notes"), 540.0, Margin::ZERO, |ui| {
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-        egui::Frame::new().inner_margin(Margin { left: 28, right: 28, top: 24, bottom: 18 }).show(ui, |ui| {
+        // A sheet has its own room at the sides, and scrolls as a whole.
+        let sheet = super::sheet::inside(ui);
+        let side = if sheet { 0 } else { 28 };
+        egui::Frame::new().inner_margin(Margin { left: side, right: side, top: if sheet { 4 } else { 24 }, bottom: 18 }).show(ui, |ui| {
             ui.horizontal(|ui| {
                 widgets::icon_at(ui, ui.cursor().min + vec2(8.0, 8.0), icon::SPARKLES, 15.0, accent);
                 ui.add_space(22.0);
@@ -314,8 +314,8 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
         });
         hline(ui);
         let max_h = (ctx.content_rect().height() - 330.0).clamp(160.0, 460.0);
-        egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
-            egui::Frame::new().inner_margin(Margin { left: 28, right: 28, top: 18, bottom: 18 }).show(ui, |ui| {
+        let all = |ui: &mut Ui| {
+            egui::Frame::new().inner_margin(Margin { left: side, right: side, top: 18, bottom: 18 }).show(ui, |ui| {
                 match &body {
                     Some(md) => show(ui, &parse(md), 14.0),
                     None => {
@@ -329,7 +329,14 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
                 ui.add_space(8.0);
                 github_link(ui);
             });
-        });
+        };
+        if sheet {
+            all(ui);
+            // Nothing is installed from here on an iPhone: there's only closing it.
+            close = super::sheet::buttons(ui, &[super::sheet::Button::filled(crate::tr!("ui-close"), theme::text())]).is_some();
+            return;
+        }
+        egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, all);
         hline(ui);
         egui::Frame::new().inner_margin(Margin { left: 28, right: 28, top: 16, bottom: 16 }).show(ui, |ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -350,8 +357,8 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
                 }
             });
         });
-    }));
-    if close || modal.should_close() {
+    });
+    if close || modal.closed {
         app.notes_dialog = None;
     }
     if restart {

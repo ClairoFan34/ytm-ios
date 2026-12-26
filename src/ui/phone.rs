@@ -101,69 +101,6 @@ pub(super) fn bar_h() -> f32 {
     if sideways() { LOW_BAR_H } else { BAR_H }
 }
 
-/// What a menu or dialog holds: scrolls on a phone when it's taller than the screen, which
-/// on its side is soon.
-pub(super) fn fits<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    if !on() {
-        return add(ui);
-    }
-    // Its frame's margins, and a little of what's under it at either end.
-    let tall = ui.ctx().content_rect().height() - 40.0;
-    // Its bar shows without a touch, or a last row that just fits looks like the end.
-    if sideways() {
-        ui.spacing_mut().scroll.dormant_handle_opacity = 0.5;
-    }
-    egui::ScrollArea::vertical().id_salt("fits-screen").max_height(tall).show(ui, add).inner
-}
-
-/// [`fits`] for a dialog, whose backdrop egui stops at the notch and the home indicator:
-/// this dims the rest of the screen the same.
-pub(super) fn dialog_fits<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    if on() {
-        let (all, inside) = (ui.ctx().viewport_rect(), ui.ctx().content_rect());
-        let painter = egui::Painter::new(ui.ctx().clone(), ui.layer_id(), all);
-        for strip in [
-            all.with_max_y(inside.top()),
-            all.with_min_y(inside.bottom()),
-            Rect::from_min_max(pos2(all.left(), inside.top()), inside.left_bottom()),
-            Rect::from_min_max(inside.right_top(), pos2(all.right(), inside.bottom())),
-        ] {
-            painter.rect_filled(strip, 0.0, theme::shade(0.55));
-        }
-    }
-    if !on() {
-        return add(ui);
-    }
-    let covered = keyboard_covers(ui.ctx());
-    let tall = ui.ctx().content_rect().height() - covered - 40.0;
-    if sideways() {
-        ui.spacing_mut().scroll.dormant_handle_opacity = 0.5;
-    }
-    let id = egui::Id::unique("dialog-keyboard");
-    let moved = ui.ctx().data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0) != covered;
-    ui.ctx().data_mut(|d| d.insert_temp(id, covered));
-    // At least as tall as that too: the modal's last size caps the room otherwise, and a
-    // dialog that was ever short (or small as it opened) stays cut off above its buttons.
-    egui::ScrollArea::vertical().id_salt("fits-screen").max_height(tall).min_scrolled_height(tall).show(ui, |ui| {
-        let out = add(ui);
-        // The field being typed in stays in view as the keyboard comes up.
-        if moved && let Some(field) = ui.memory(|m| m.focused()).and_then(|f| ui.ctx().read_response(f)) {
-            ui.scroll_to_rect(field.rect.expand(12.0), None);
-        }
-        out
-    }).inner
-}
-
-/// A dialog's window: in the middle of what the on-screen keyboard leaves of the screen.
-pub(super) fn modal(ctx: &egui::Context, id: egui::Id) -> egui::Modal {
-    let modal = egui::Modal::new(id);
-    let covered = keyboard_covers(ctx);
-    if covered == 0.0 {
-        return modal;
-    }
-    modal.area(egui::Modal::default_area(id).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -covered / 2.0)))
-}
-
 /// How much of `content_rect`'s bottom the on-screen keyboard is over, in egui's points.
 /// The window keeps its size under it, so nothing else makes room.
 pub(super) fn keyboard_covers(ctx: &egui::Context) -> f32 {

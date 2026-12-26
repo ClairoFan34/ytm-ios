@@ -115,3 +115,8 @@ dialog-remove-folder-title = Remove folder?
 dialog-remove-folder-body = “{ $name }” will be removed. Its playlists stay in your library.
 dialog-folder-hint = My folder
 dialog-folder-note = Folders are kept on this phone only.
+# Asked when a sheet with something typed or picked in it is swiped away.
+sheet-discard-title = Discard changes?
+sheet-discard-body = What you changed here hasn’t been saved.
+sheet-discard = Discard
+sheet-keep-editing = Keep editing
