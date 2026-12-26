@@ -37,6 +37,11 @@ fn header_side(room: f32) -> f32 {
 }
 
 pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
+    // It has a heading that stays put and scrolls what's under it itself.
+    if app.page == Page::Settings && super::phone::on() {
+        settings_screen(app, ui);
+        return;
+    }
     arrive::page(ui.ctx(), app.page_changed);
     let t = if theme::anim_off() { 1.0 } else { theme::ease_out(((now - app.page_changed) / theme::secs(0.32)) as f32) };
     let rise = app.look().app.page_rise_px * (1.0 - t);
@@ -3042,6 +3047,13 @@ const SETTINGS_SEARCH_H: f32 = 34.0;
 /// Settings, as a sheet over the app: its categories down the side and the one picked
 /// beside them. `region`: the window above the player bar, which stays usable under it.
 pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
+    if super::phone::on() {
+        // Asked for before the window was known to be a phone's: its page instead.
+        if std::mem::take(&mut app.settings_open) {
+            app.go(Page::Settings);
+        }
+        return;
+    }
     // Faded linearly: eased, it would hang on screen most of the way out.
     let e = theme::anim_bool_linear(ctx, "settings-sheet", app.settings_open, 0.16);
     if e <= 0.001 {
@@ -3084,21 +3096,7 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
         ui.interact(sheet, ui.scope_id().with("sheet"), Sense::click());
         let line = egui::Stroke::new(1.0, theme::glass(0.07));
         if narrow {
-            settings_header(app, ui, Rect::from_min_size(sheet.min, vec2(sheet.width(), SETTINGS_HEAD)), true);
-            ui.painter().hline(sheet.x_range(), sheet.top() + SETTINGS_HEAD, line);
-            let below = sheet.with_min_y(sheet.top() + SETTINGS_HEAD + 1.0);
-            if app.settings_page && !filtering() {
-                settings_body(app, ui, below);
-            } else {
-                let mut search = ui.new_child(egui::UiBuilder::new().max_rect(below.shrink2(vec2(16.0, 12.0))).layout(egui::Layout::top_down(egui::Align::Min)));
-                settings_search(app, &mut search);
-                let rest = below.with_min_y(search.min_rect().bottom() + 6.0);
-                if filtering() {
-                    settings_body(app, ui, rest);
-                } else {
-                    settings_nav(app, &mut ui.new_child(egui::UiBuilder::new().max_rect(rest.shrink2(vec2(10.0, 0.0)))), true);
-                }
-            }
+            settings_narrow(app, ui, sheet);
         } else {
             let nav = sheet.with_max_x(sheet.left() + SETTINGS_NAV);
             let rr = egui::CornerRadius { nw: radius.nw, sw: radius.sw, ne: 0, se: 0 };
@@ -3120,6 +3118,49 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
     FILTER.take();
 }
 
+/// Settings in one column: the list of categories, or one of them, under a heading.
+fn settings_narrow(app: &mut App, ui: &mut Ui, rect: Rect) {
+    settings_header(app, ui, Rect::from_min_size(rect.min, vec2(rect.width(), SETTINGS_HEAD)), true);
+    ui.painter().hline(rect.x_range(), rect.top() + SETTINGS_HEAD, egui::Stroke::new(1.0, theme::glass(0.07)));
+    let below = rect.with_min_y(rect.top() + SETTINGS_HEAD + 1.0);
+    if app.settings_page && !filtering() {
+        settings_body(app, ui, below);
+    } else {
+        let mut search = ui.new_child(egui::UiBuilder::new().max_rect(below.shrink2(vec2(16.0, 12.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+        settings_search(app, &mut search);
+        let rest = below.with_min_y(search.min_rect().bottom() + 6.0);
+        if filtering() {
+            settings_body(app, ui, rest);
+        } else {
+            settings_nav(app, &mut ui.new_child(egui::UiBuilder::new().max_rect(rest.shrink2(vec2(10.0, 0.0)))), true);
+        }
+    }
+}
+
+/// A phone's Settings tab: a page like Home or Library, above the song and the tabs.
+fn settings_screen(app: &mut App, ui: &mut Ui) {
+    let words = settings_words(&app.settings_query);
+    FILTER.set(SettingsFilter { words, ..Default::default() });
+    let panel = ui.max_rect();
+    // Out to the screen's edge past the pages' left margin, and up into the top one, so the
+    // heading is level with the other pages' top row.
+    let mut rect = panel.with_min_x(panel.left() - 16.0).with_min_y(panel.top() - 7.0);
+    // The keyboard comes up over the window, so the rows stop where it starts.
+    let covered = (super::phone::keyboard_covers(ui.ctx()) - (ui.ctx().content_rect().bottom() - rect.bottom())).max(0.0);
+    rect.max.y -= covered;
+    if covered > 0.0 {
+        // Nothing else draws a frame as the keyboard goes, or as turning the phone moves it.
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+    }
+    let id = egui::Id::unique("settings-keyboard");
+    let moved = ui.ctx().data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0) != covered;
+    ui.ctx().data_mut(|d| d.insert_temp(id, covered));
+    ui.ctx().data_mut(|d| d.insert_temp(id.with("moved"), moved && covered > 0.0));
+    ui.set_clip_rect(rect);
+    settings_narrow(app, ui, rect);
+    FILTER.take();
+}
+
 /// Above what's on show: where it is, and what closes it. A restart that settings changed
 /// here are waiting on is a button in it, so nothing on the page moves for it.
 fn settings_header(app: &mut App, ui: &mut Ui, rect: Rect, narrow: bool) {
@@ -3132,15 +3173,24 @@ fn settings_header(app: &mut App, ui: &mut Ui, rect: Rect, narrow: bool) {
         row.label(RichText::new(page).font(theme::semibold(14.5)).color(theme::text()));
     } else if app.settings_page && !filtering() {
         if widgets::icon_button(&mut row, icon::CHEVRON_LEFT, 18.0, crate::tr!("nav-back"), false).clicked() {
-            app.settings_page = false;
+            if super::phone::on() {
+                app.nav_back(row.ctx());
+            } else {
+                app.settings_page = false;
+            }
         }
         row.label(RichText::new(page).font(theme::bold(17.0)).color(theme::text()));
     } else {
+        // A phone's list has a way back only if something else led here.
+        if super::phone::on() && !app.back.is_empty() && widgets::icon_button(&mut row, icon::CHEVRON_LEFT, 18.0, crate::tr!("nav-back"), false).clicked() {
+            app.nav_back(row.ctx());
+        }
         row.add_space(6.0);
         row.label(RichText::new(tr!("settings-title")).font(theme::bold(19.0)).color(theme::text()));
     }
     row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        if widgets::icon_button(ui, icon::X, 16.0, crate::tr!("ui-close"), false).clicked() {
+        // A phone's Settings is a page: the tabs and Back leave it.
+        if !super::phone::on() && widgets::icon_button(ui, icon::X, 16.0, crate::tr!("ui-close"), false).clicked() {
             app.settings_open = false;
         }
         let why = restart_reasons(app);
@@ -3236,6 +3286,13 @@ fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
             }
             ui.add_space(32.0);
         });
+        // A phone's field being typed in stays in view as the keyboard comes up.
+        if ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::unique("settings-keyboard").with("moved"))) == Some(true)
+            && !filtering()
+            && let Some(field) = ui.memory(|m| m.focused()).and_then(|f| ui.ctx().read_response(f))
+        {
+            ui.scroll_to_rect(field.rect.expand(12.0), None);
+        }
         // A search's results follow what's typed.
         if !filtering() {
             // The space the room's own spacing takes counts too: a short page doesn't scroll.
@@ -3287,6 +3344,7 @@ fn settle_room(ctx: &egui::Context, needed: f32, fill: f32, h: f32) -> f32 {
 
 /// Picking a category ends a search: it's where you were looking to go.
 fn settings_open(app: &mut App, tab: SettingsTab) {
+    app.settings_direct = None;
     app.settings_tab = tab;
     app.settings_query.clear();
     app.settings_page = true;

@@ -166,7 +166,7 @@ pub(super) fn modal(ctx: &egui::Context, id: egui::Id) -> egui::Modal {
 
 /// How much of `content_rect`'s bottom the on-screen keyboard is over, in egui's points.
 /// The window keeps its size under it, so nothing else makes room.
-fn keyboard_covers(ctx: &egui::Context) -> f32 {
+pub(super) fn keyboard_covers(ctx: &egui::Context) -> f32 {
     #[cfg(target_os = "ios")]
     if on() {
         let keyboard = crate::ios::keyboard_height() / ctx.zoom_factor();
