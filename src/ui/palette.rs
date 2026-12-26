@@ -727,9 +727,9 @@ fn run_command(app: &mut App, ctx: &egui::Context, cmd: Command) {
         Command::NowPlaying => app.actions.push(Action::OpenNowPlaying(true)),
         Command::Setting(tab, name) => {
             // Going there clears Settings' search, so this comes after.
-            app.go(Page::Settings);
             app.settings_tab = tab;
             app.settings_page = true;
+            app.go(Page::Settings);
             if name != tab.label() {
                 app.settings_query = name.to_owned();
             }

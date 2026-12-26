@@ -238,7 +238,8 @@ impl App {
             return;
         }
         // Listening together goes on until it's left.
-        if self.page == DOWNLOADS || (self.page == Page::Jam && self.jam.active()) {
+        // A phone's Settings is a page, and where offline mode is switched.
+        if self.page == DOWNLOADS || self.page == Page::Settings || (self.page == Page::Jam && self.jam.active()) {
             return;
         }
         let page = std::mem::replace(&mut self.page, DOWNLOADS);
