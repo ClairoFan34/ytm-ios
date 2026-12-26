@@ -56,6 +56,7 @@ mod pull_tools;
 mod queue;
 mod ratings;
 mod responses;
+mod places;
 mod resume;
 mod row_drag;
 mod row_swipe;
@@ -290,6 +291,8 @@ pub enum Action {
     /// A page's Shuffle button: its songs shuffled, with shuffle on.
     Shuffle(Vec<Track>),
     PlayCollection(Target, bool),
+    /// A playlist or album's queue back as it was left (`places`).
+    ContinueList(queue::QueueList),
     /// An album's or playlist's songs after the current one (`true`), or at the end of the queue.
     QueueCollection(Target, bool),
     /// Click on a card: songs start a radio, everything else opens its page.
@@ -832,6 +835,11 @@ pub struct App {
     resume: resume::Points,
     /// The song each playlist was played up to, for its Resume.
     left_lists: resume::Lists,
+    /// Each playlist and album's queue as it was left, for Continue.
+    places: places::Places,
+    /// The list the queue playing came from, and its name: what `places` files it under
+    /// once something else replaces it.
+    live_list: Option<(queue::QueueList, String)>,
     /// The track playing, once it has started, for where it's left to be noted when another starts.
     left_from: Option<String>,
     /// The track about to start was picked (clicked, a list played, one jumped to in the
@@ -1199,6 +1207,8 @@ pub struct App {
     library_removals: undo::LibraryRemovals,
     /// The folder a toast's Open folder opens, with the toast it's for (an export's).
     toast_folder: Option<(String, std::path::PathBuf)>,
+    /// The toast with a Continue button, and the list it goes back to.
+    toast_continue: Option<(String, queue::QueueList)>,
     /// What the Add anyway button of a phone's "Already in" toast adds, and the ones
     /// waiting their turn.
     offer: Option<already::Offer>,
@@ -1460,6 +1470,7 @@ impl App {
         // On unless turned off: it stays on this computer. Test instances keep nothing.
         let listening_on = get("listening_history").is_none_or(|v| v == "1");
         let followed = followed::Followed::new(backend.data_dir());
+        let places = places::Places::load(backend.data_dir());
         let listening = crate::history::History::start(backend.data_dir(), audio.status.clone(), listening_on && crate::backend::reports_plays());
         let audio_cache = get("audio_cache").is_some_and(|v| v == "1");
         let audio_cache_gb = get("audio_cache_gb").and_then(|v| v.parse().ok()).filter(|g| crate::audio_cache::CAPS_GB.contains(g)).unwrap_or(crate::audio_cache::DEFAULT_GB);
@@ -1626,6 +1637,8 @@ impl App {
             resume: get("resume_points").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             left_lists: get("playlist_left_at").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             left_from: None,
+            places,
+            live_list: None,
             picked: false,
             queue: Queue::new(match get("repeat").as_deref() {
                 Some("all") => Repeat::All,
@@ -1908,6 +1921,7 @@ impl App {
             undo: None,
             library_removals: Default::default(),
             toast_folder: None,
+            toast_continue: None,
             offer: None,
             offers: Default::default(),
             move_downloads: move_downloads::MoveDownloads::new(get(move_downloads::ASKED_KEY)),
@@ -2664,11 +2678,17 @@ impl App {
         self.toast_folder.as_ref().filter(|(m, _)| m == msg).map(|(_, dir)| dir)
     }
 
+    /// The list the toast up now continues, if it has a Continue button.
+    fn shown_continue(&self) -> Option<&queue::QueueList> {
+        let (msg, _) = self.toast.as_ref()?;
+        self.toast_continue.as_ref().filter(|(m, _)| m == msg).map(|(_, list)| list)
+    }
+
     /// How long the toast stays before it fades: long enough to reach its Undo or Open
     /// folder, if it has one.
     fn toast_hold(&self) -> f32 {
         let secs = self.look().app.toast_look.secs.max(1.5);
-        if self.undo.is_some() || self.shown_folder().is_some() || self.shown_offer().is_some() { secs.max(7.0) } else { secs }
+        if self.undo.is_some() || self.shown_folder().is_some() || self.shown_continue().is_some() || self.shown_offer().is_some() { secs.max(7.0) } else { secs }
     }
 
     /// Settings › Storage's Clear cache, once asked. An update that's downloading or
@@ -4060,6 +4080,9 @@ struct Session {
     /// Shuffled: the songs Smart shuffle mixed in, which shuffle going off takes out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     mixed: Vec<String>,
+    /// The songs that joined the queue after it started.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    added: Vec<String>,
     /// The list the queue was started from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     list: Option<queue::QueueList>,

@@ -246,6 +246,13 @@ pub(super) fn draw(app: &mut App, ui: &mut Ui, rows: &Rows) -> bool {
     let play_label = if checking { crate::tr!("ui-loading") } else { crate::tr!("ui-play") };
     let play_all = ui.add_enabled_ui(can_play, |ui| pill(ui, play_label, Some(icon::PLAY), true).clicked()).inner;
     let mut picked = None;
+    let list = super::queue::QueueList::Playlist(app.offline_playlist.clone().unwrap_or_default());
+    if let Some(title) = app.place_in(&list).and_then(|p| p.current()).map(|t| t.title.clone()) {
+        ui.add_space(8.0);
+        if widgets::continue_pill(ui, &title, ui.available_width().min(420.0)) {
+            app.actions.push(Action::ContinueList(list));
+        }
+    }
     ui.add_space(12.0);
     if tracks.is_empty() {
         ui.label(crate::tr!("nav-empty"));

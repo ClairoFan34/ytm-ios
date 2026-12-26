@@ -6,6 +6,7 @@ ui-play = Play
 ui-play-all = Play all
 ui-pause = Pause
 ui-resume = Resume
+ui-continue = Continue
 ui-resume-from = Continue from { $title }
 ui-previous = Previous
 ui-next = Next
