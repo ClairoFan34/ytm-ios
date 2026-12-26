@@ -20,6 +20,8 @@ An unofficial YouTube Music app for iPhone, built from [Aeri](https://github.com
 ## What it does
 
 - A phone layout for Home, Explore, search, albums, artists and your library, upright or sideways. Hold a cover to open its menu
+- Menus and dialogs slide up from the bottom and close with a swipe down
+- Playlists and albums show their songs without scrolling; pull down to sort or find in a playlist
 - Now playing with like, comments and Save under the song, and Up next, Lyrics and Related along the bottom. Swipe sideways between the lyrics, the cover and the queue
 - Synced lyrics, full screen, and a few lines shared as a picture
 - A queue you can drag to reorder, with swipes to play next or remove a song. Your own playlists can be reordered the same way
@@ -106,7 +108,7 @@ With a free Apple ID you can have 3 sideloaded apps at once (SideStore is one of
 
 LiveContainer can't run app extensions, so there are no widgets and no extra ytm-ios play button. A copy inside LiveContainer is separate from one installed with SideStore, with its own sign-in and downloads.
 
-The version in a source ends in the iPhone build number: 0.5.6 is build 6 of the port of Aeri 0.5.0. Settings in the app shows the Aeri version, 0.5.0.
+The version in a source ends in the iPhone build number: 0.5.7 is build 7 of the port of Aeri 0.5.0. Settings in the app shows the Aeri version, 0.5.0.
 
 ## Status and limits
 
