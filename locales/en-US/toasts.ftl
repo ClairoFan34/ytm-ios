@@ -24,6 +24,7 @@ airplay-lost = Lost the AirPlay speaker
 # Why a Chromecast (Google Cast) speaker wouldn't play, as the airplay- lines above.
 cast-refused = it won't start playing (if it's in a stereo pair or group, pick that instead)
 cast-unreachable = it couldn't reach this computer (a firewall may be blocking it)
+cast-unreachable-iphone = it couldn't reach this iPhone (a firewall may be blocking it)
 # The Chromecast speaker playing hung up (turned off, or another device took it over).
 cast-lost = Lost the Chromecast speaker
 
