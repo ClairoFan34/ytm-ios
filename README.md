@@ -22,6 +22,7 @@ An unofficial YouTube Music app for iPhone, built from [Aeri](https://github.com
 - A phone layout for Home, Explore, search, albums, artists and your library, upright or sideways. Hold a cover to open its menu
 - Menus and dialogs slide up from the bottom and close with a swipe down
 - Playlists and albums show their songs without scrolling; pull down to sort or find in a playlist
+- Continue a playlist or album where you left it, with the same song, position, queue and shuffle
 - Now playing with like, comments and Save under the song, and Up next, Lyrics and Related along the bottom. Swipe sideways between the lyrics, the cover and the queue
 - Synced lyrics, full screen, and a few lines shared as a picture
 - A queue you can drag to reorder, with swipes to play next or remove a song. Your own playlists can be reordered the same way
@@ -31,7 +32,7 @@ An unofficial YouTube Music app for iPhone, built from [Aeri](https://github.com
 - Home Screen and Lock Screen widgets, and an extra play button for Control Center or the Action button (full download only)
 - On mobile data, a song loads about two minutes ahead instead of all at once
 - Downloads and an offline mode, with a page that shows and frees the space used
-- A message when a song is already in a playlist, with Add anyway
+- Add to playlist shows a check on playlists that already have the song, with Add anyway if you add it again
 - Playlist folders, pins for Listen again, new releases from artists you follow, and a choice of app icons
 
 <table>
@@ -108,7 +109,7 @@ With a free Apple ID you can have 3 sideloaded apps at once (SideStore is one of
 
 LiveContainer can't run app extensions, so there are no widgets and no extra ytm-ios play button. A copy inside LiveContainer is separate from one installed with SideStore, with its own sign-in and downloads.
 
-The version in a source ends in the iPhone build number: 0.5.7 is build 7 of the port of Aeri 0.5.0. Settings in the app shows the Aeri version, 0.5.0.
+The version in a source ends in the iPhone build number: 0.5.8 is build 8 of the port of Aeri 0.5.0. Settings in the app shows the Aeri version, 0.5.0.
 
 ## Status and limits
 
