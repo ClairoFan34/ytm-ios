@@ -30,10 +30,10 @@ fn card_wide() -> f32 {
     super::phone::card_side().map_or(CARD_WIDE, |side| (side * CARD_WIDE / CARD).round())
 }
 
-/// The side of the cover at the top of an album or playlist: about two thirds of a phone's
+/// The side of the cover at the top of an album or playlist: under half a phone's
 /// width, and less than its height on its side.
 fn header_side(room: f32) -> f32 {
-    if super::phone::sideways() { 168.0 } else if super::phone::on() { (room * 0.66).round().clamp(180.0, 300.0) } else { 232.0 }
+    if super::phone::sideways() { 168.0 } else if super::phone::on() { (room * 0.44).round().clamp(140.0, 190.0) } else { 232.0 }
 }
 
 pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
@@ -373,13 +373,17 @@ fn offline(app: &mut App, ui: &mut Ui) {
 }
 
 /// A page's main Play button. Shows Pause while this page's album / playlist / artist
-/// is playing, and toggles instead of restarting when it's already loaded.
-fn play_pill(ui: &mut Ui, acts: &mut Vec<Action>, target: &Target, start: impl FnOnce() -> Option<Action>) {
+/// is playing, and toggles instead of restarting when it's already loaded. `width`: a
+/// phone's wide one.
+fn play_pill(ui: &mut Ui, acts: &mut Vec<Action>, target: &Target, width: Option<f32>, start: impl FnOnce() -> Option<Action>) {
     let active = widgets::active_state(ui, target);
     let (label, glyph) = if active == Some(true) { (crate::tr!("ui-pause"), icon::PAUSE) } else { (crate::tr!("ui-play"), icon::PLAY) };
     // Under the button, placed once the button has said where it is.
     let shadow_at = ui.painter().add(egui::Shape::Noop);
-    let resp = pill(ui, label, Some(glyph), true);
+    let resp = match width {
+        Some(w) => widgets::wide_pill(ui, label, Some(glyph), true, w),
+        None => pill(ui, label, Some(glyph), true),
+    };
     if let Some([y, blur, a]) = crate::preset::active().app.header_play_shadow {
         let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
         let s = egui::epaint::Shadow { offset: [0, y as i8], blur: blur as u8, spread: 0, color: theme::with_alpha(accent, a) };
@@ -1941,6 +1945,11 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     // A phone has the words and buttons under the cover, in the middle, not beside it.
     // On its side there's the width for beside.
     let phone = super::phone::on() && !super::phone::sideways();
+    // Either way up it has Play, Shuffle, Download and ⋮, with the rest in the menu, and
+    // Sort and the find box are pulled down.
+    let compact = super::phone::on();
+    let (at_top, foot, busy_finger) = (app.page_scrolled <= 0.5, app.page_insets[1], app.row_drag.is_some() || app.np_open);
+    let visit = (app.page.clone(), app.page_changed.to_bits());
     let header = |ui: &mut Ui| {
         let sense = if editable || preview { Sense::click() } else { Sense::hover() };
         let (img, img_resp) = if phone {
@@ -2014,7 +2023,20 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                         ui.label(RichText::new(kind.to_uppercase()).font(theme::semibold(12.0)).color(theme::text_dim()));
                     }
                 }
-                ui.label(RichText::new(&c.title).font(theme::weighted(look.app.header_title_weight, look.app.header_title_px)).color(theme::text()));
+                let title_font = |px: f32| theme::weighted(look.app.header_title_weight, px);
+                if compact {
+                    // A long name gets smaller letters, then three lines of it: the songs stay
+                    // in sight.
+                    let big = look.app.header_title_px;
+                    let wrap = |px: f32, rows| widgets::galley_wrapped(ui, &c.title, title_font(px), theme::text(), ui.available_width(), rows);
+                    let mut g = wrap(big, usize::MAX);
+                    if g.rows.len() > 2 {
+                        g = wrap(big.min(26.0), 3);
+                    }
+                    ui.label(g);
+                } else {
+                    ui.label(RichText::new(&c.title).font(title_font(look.app.header_title_px)).color(theme::text()));
+                }
                 ui.add_space(2.0);
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
                 let total_seconds: u64 = tracks.iter().filter_map(|t| t.duration).map(u64::from).sum();
@@ -2047,50 +2069,82 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             // find box takes a line of its own.
             const BUTTONS_W: f32 = 820.0;
             let tools_w = super::find::BOX_W + if is_album { 0.0 } else { SORT_W };
-            let beside = full >= BUTTONS_W + tools_w;
+            let beside = !compact && full >= BUTTONS_W + tools_w;
             let page = &app.page;
             let (selection, find) = (&mut app.selection, &mut app.find);
+            let target = if is_album { Target::Album(id.to_owned()) } else { Target::Playlist(id.to_owned()) };
+            // Liked Music, Episodes for later and an artist's songs in the library are the
+            // account's own lists: they can't be saved, removed, edited or deleted.
+            let auto = matches!(id, "LM" | "SE") || crate::ytm::library_artist(id);
+            let saved = app.library.as_ref().is_some_and(|l| {
+                let cards = if is_album { &l.albums } else { &l.playlists };
+                cards.iter().any(|card| card.target == target)
+            });
+            // Saving only applies to someone else's playlist or an album.
+            let save_id = if is_album { c.save_id.clone() } else { (!c.owned).then(|| id.to_owned()) };
+            let save_id = save_id.filter(|_| app.logged_in && !auto);
+            let save_label = if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") };
+            // Played partway and left for something else: on from the song it got to. Not
+            // from its first, which is Play's.
+            let resume = (!is_album && widgets::active_state(ui, &target).is_none())
+                .then(|| app.left_lists.at(id).and_then(|at| tracks.iter().position(|t| t.id == at)).filter(|&i| i > 0))
+                .flatten();
+            // A phone's Play and Shuffle share what the two round buttons leave.
+            let wide = compact.then(|| {
+                let rounds = if tracks.is_empty() { 1.0 } else { 2.0 };
+                ((full - rounds * 48.0 - 10.0) / 2.0).clamp(96.0, 200.0).floor()
+            });
+            // Centred under the cover, as the rest is.
+            let inset = wide.filter(|_| phone).map_or(0.0, |w| ((full - 2.0 * w - 10.0 - if tracks.is_empty() { 48.0 } else { 96.0 }) / 2.0).max(0.0));
             ui.horizontal(|ui| {
-                let width = if beside { full - tools_w - 16.0 } else { full };
-                ui.allocate_ui_with_layout(vec2(width, 38.0), egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true), |ui| {
+                ui.add_space(inset);
+                let width = if beside { full - tools_w - 16.0 } else { full - inset };
+                ui.allocate_ui_with_layout(vec2(width, 38.0), egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(!compact), |ui| {
                     ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
-                    let target = if is_album { Target::Album(id.to_owned()) } else { Target::Playlist(id.to_owned()) };
-                    play_pill(ui, acts, &target, || (!tracks.is_empty()).then(|| play_all(find, page, tracks)));
-                    // Played partway and left for something else: on from the song it got
-                    // to. Not from its first, which is Play's.
-                    if !is_album
-                        && widgets::active_state(ui, &target).is_none()
-                        && let Some(i) = app.left_lists.at(id).and_then(|at| tracks.iter().position(|t| t.id == at)).filter(|&i| i > 0)
+                    play_pill(ui, acts, &target, wide, || (!tracks.is_empty()).then(|| play_all(find, page, tracks)));
+                    if !compact
+                        && let Some(i) = resume
                         && pill(ui, crate::tr!("ui-resume"), Some(icon::HISTORY), false).on_hover_text(tr!("ui-resume-from", title = tracks[i].title.as_str())).clicked()
                     {
                         acts.push(Action::Play(tracks.clone(), i));
                     }
-                    if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() && !tracks.is_empty() {
+                    let shuffle = match wide {
+                        Some(w) => widgets::wide_pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false, w),
+                        None => pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false),
+                    };
+                    if shuffle.clicked() && !tracks.is_empty() {
                         acts.push(Action::Shuffle(tracks.clone()));
                     }
-                    if let Some(first) = tracks.first()
-                        && pill(ui, crate::tr!("ui-radio"), Some(icon::RADIO), false).clicked() {
-                            acts.push(radio(first, &c.mix));
+                    if !compact {
+                        if let Some(first) = tracks.first()
+                            && pill(ui, crate::tr!("ui-radio"), Some(icon::RADIO), false).clicked() {
+                                acts.push(radio(first, &c.mix));
+                            }
+                        if !tracks.is_empty() {
+                            select_pill(ui, selection, page);
                         }
-                    if !tracks.is_empty() {
-                        select_pill(ui, selection, page);
-                    }
-                    // Liked Music, Episodes for later and an artist's songs in the library are the
-                    // account's own lists: they can't be saved, removed, edited or deleted.
-                    let auto = matches!(id, "LM" | "SE") || crate::ytm::library_artist(id);
-                    if app.logged_in && !auto {
-                        let saved = app.library.as_ref().is_some_and(|l| {
-                            let cards = if is_album { &l.albums } else { &l.playlists };
-                            cards.iter().any(|card| card.target == target)
-                        });
-                        // Saving only applies to someone else's playlist or an album.
-                        let save_id = if is_album { c.save_id.clone() } else { (!c.owned).then(|| id.to_owned()) };
-                        if let Some(save_id) = save_id
-                            && pill(ui, if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") }, None, false).clicked() {
-                                acts.push(Action::SaveToLibrary(Target::Playlist(save_id), !saved));
+                        if let Some(save_id) = &save_id
+                            && pill(ui, save_label, None, false).clicked() {
+                                acts.push(Action::SaveToLibrary(Target::Playlist(save_id.clone()), !saved));
                             }
                     }
-                    if let Some((.., true)) = run {
+                    // A whole list goes as it is; a partial one is fetched in full by the backend.
+                    let download = || Action::DownloadMany(Some(target.clone()), c.title.clone(), o.complete.then(|| tracks.clone()));
+                    let all_tip = if c.is_show() { tr!("ui-all-episodes-downloaded") } else { tr!("ui-all-downloaded") };
+                    if compact {
+                        if let Some((done, total, cancelled)) = run {
+                            let so_far = done as f32 / total.max(1) as f32;
+                            // Cancelled: the songs on their way finish first.
+                            let name = if cancelled { crate::tr!("ui-stopping") } else { crate::tr!("ui-cancel-download") };
+                            if widgets::round_download(ui, name, icon::X, Some(so_far), !cancelled).clicked() {
+                                acts.push(Action::CancelDownload(id.to_owned()));
+                            }
+                        } else if downloaded {
+                            widgets::round_download(ui, all_tip, icon::CHECK, None, false);
+                        } else if !tracks.is_empty() && widgets::round_download(ui, crate::tr!("settings-download"), icon::DOWNLOAD, None, true).clicked() {
+                            acts.push(download());
+                        }
+                    } else if let Some((.., true)) = run {
                         // Cancelled: the songs on their way finish first.
                         pill(ui, crate::tr!("ui-stopping"), None, false);
                     } else if let Some((done, total, _)) = run {
@@ -2098,11 +2152,9 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                             acts.push(Action::CancelDownload(id.to_owned()));
                         }
                     } else if downloaded {
-                        let tip = if c.is_show() { tr!("ui-all-episodes-downloaded") } else { tr!("ui-all-downloaded") };
-                        pill(ui, crate::tr!("ui-downloaded"), Some(icon::CHECK), false).on_hover_text(tip);
+                        pill(ui, crate::tr!("ui-downloaded"), Some(icon::CHECK), false).on_hover_text(all_tip);
                     } else if !tracks.is_empty() && pill(ui, crate::tr!("settings-download"), Some(icon::DOWNLOAD), false).clicked() {
-                        // A whole list goes as it is; a partial one is fetched in full by the backend.
-                        acts.push(Action::DownloadMany(Some(target.clone()), c.title.clone(), o.complete.then(|| tracks.clone())));
+                        acts.push(download());
                     }
                     // Only your own playlists can be edited or deleted (mixes and others' playlists can't).
                     let own = app.logged_in && !auto && !is_album && c.owned;
@@ -2112,6 +2164,27 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     let more = widgets::more_pill(ui, crate::tr!("ui-more-options"));
                     widgets::menu_popup(&more).show(|ui| {
                         widgets::menu_body(ui, 190.0);
+                        if compact {
+                            if let Some(i) = resume
+                                && widgets::menu_action(ui, Some(icon::HISTORY), crate::tr!("ui-resume"))
+                            {
+                                acts.push(Action::Play(tracks.clone(), i));
+                            }
+                            if let Some(first) = tracks.first() {
+                                if widgets::menu_action(ui, Some(icon::RADIO), crate::tr!("ui-radio")) {
+                                    acts.push(radio(first, &c.mix));
+                                }
+                                let on = selection.on(page);
+                                if widgets::menu_action(ui, Some(icon::LIST_CHECKS), if on { crate::tr!("ui-done") } else { crate::tr!("ui-select") }) {
+                                    if on { selection.clear() } else { selection.start(page) }
+                                }
+                            }
+                            if let Some(save_id) = &save_id
+                                && widgets::menu_action(ui, Some(if saved { icon::CHECK } else { icon::LIBRARY }), save_label)
+                            {
+                                acts.push(Action::SaveToLibrary(Target::Playlist(save_id.clone()), !saved));
+                            }
+                        }
                         if !tracks.is_empty() {
                             if widgets::menu_action(ui, Some(icon::SKIP_FORWARD), crate::tr!("player-play-next")) {
                                 acts.push(Action::QueueCollection(target.clone(), true));
@@ -2160,7 +2233,20 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     find_tools(ui, find, selection, page, tracks, &c.sorts, busy, sorting, acts, true);
                 }
             });
-            if !beside {
+            if compact {
+                if let Some((done, total, false)) = run {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(tr!("ui-download-count-progress", done = done, total = total)).font(theme::regular(12.5)).color(theme::text_dim()));
+                }
+                // Nothing to sort or look through in an empty list.
+                if !tracks.is_empty() {
+                    // In sight by itself while the list is in another order, or searched.
+                    let active = find.reordered(page) || find.searching(page) || sorting || c.sorts.iter().any(|s| s.on && !s.manual);
+                    super::pull_tools::show(ui, &visit, active, at_top, foot, busy_finger, |ui| {
+                        find_tools(ui, find, selection, page, tracks, &c.sorts, busy, sorting, acts, false);
+                    });
+                }
+            } else if !beside {
                 ui.add_space(10.0);
                 find_tools(ui, find, selection, page, tracks, &c.sorts, busy, sorting, acts, false);
             }
@@ -2353,7 +2439,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let buttons = |ui: &mut Ui| {
         ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
         let first = songs().next();
-        play_pill(ui, acts, &Target::Artist(id.to_owned()), || {
+        play_pill(ui, acts, &Target::Artist(id.to_owned()), None, || {
             first.map(|_| Action::Play(queue(), 0))
         });
         if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() && first.is_some() {
