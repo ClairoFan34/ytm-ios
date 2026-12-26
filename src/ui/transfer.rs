@@ -161,7 +161,12 @@ fn breadcrumb(app: &mut App, ui: &mut Ui) {
     if back {
         app.settings_tab = super::pages::SettingsTab::Connections;
         app.settings_page = true;
-        app.actions.push(Action::Go(Page::Settings));
+        // Come from a phone's Settings, its arrow is Back.
+        if super::phone::on() && app.back.last() == Some(&Page::Settings) {
+            app.nav_back(ui.ctx());
+        } else {
+            app.actions.push(Action::Go(Page::Settings));
+        }
     }
 }
 

@@ -102,6 +102,7 @@ pub fn card(ui: &mut Ui, f: &Folder, cards: &[Card], side: f32, acts: &mut Vec<A
 }
 
 fn menu(ui: &mut Ui, f: &Folder, acts: &mut Vec<Action>) {
+    super::sheet::thing(ui, icon::FOLDER_OPEN, &f.name, &crate::tr!("nav-folder-count", count = f.playlists.len()));
     menu_body(ui, crate::preset::active().app.menu_look.min_px);
     if menu_action(ui, None, crate::tr!("nav-folder-rename")) {
         acts.push(Action::NameFolder(Some(f.id), None));

@@ -170,7 +170,7 @@ pub(super) fn update(app: &mut App, ctx: &egui::Context, under: egui::Id) {
     s.last = now;
     // Not a cover that isn't there any more (the lyrics over it).
     let cover = s.cover.filter(|(_, pass)| pass + 2 >= ctx.cumulative_pass_nr()).map_or(Rect::NOTHING, |(r, _)| r);
-    let taken = ctx.dragged_id().is_some_and(|d| d != under) || egui::Popup::is_any_open(ctx);
+    let taken = ctx.dragged_id().is_some_and(|d| d != under) || egui::Popup::is_any_open(ctx) || super::sheet::any_open(ctx);
     let events = ctx.input(|i| i.events.clone());
     let went = s.feed(&events, cover, now, taken, |side| beside(app, side).is_some());
     if let Some(side) = went {

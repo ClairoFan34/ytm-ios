@@ -52,6 +52,7 @@ mod palette;
 mod phone;
 mod playback;
 mod pointer_hide;
+mod pull_tools;
 mod queue;
 mod ratings;
 mod responses;
@@ -63,6 +64,7 @@ mod settings_file;
 mod scroll_back;
 mod to_top;
 mod seek_wheel;
+mod sheet;
 mod shell;
 mod shuffle;
 mod sing;
@@ -1129,6 +1131,9 @@ pub struct App {
     /// box is looking for.
     settings_open: bool,
     settings_tab: pages::SettingsTab,
+    /// A phone's Settings category opened by name from another page: how long Back's
+    /// history is there, so Back from it returns to that page and not to the list.
+    settings_direct: Option<usize>,
     settings_query: String,
     /// In a narrow window, a category rather than the list of them.
     settings_page: bool,
@@ -1857,6 +1862,7 @@ impl App {
             row_drag: None,
             settings_open: false,
             settings_tab: Default::default(),
+            settings_direct: None,
             settings_query: String::new(),
             settings_page: false,
             palette: Default::default(),
@@ -2072,13 +2078,24 @@ impl App {
         };
         self.np_open = false;
         self.car_mode = false;
-        // Settings opens over the page, which stays where it is.
-        if page == Page::Settings {
+        // Settings opens over the page, which stays where it is. A phone's is a page of
+        // its own, with the others in Back's history.
+        if page == Page::Settings && phone::on() {
+            if self.page != Page::Settings {
+                // With a category already picked, it was asked for by name.
+                self.settings_direct = self.settings_page.then(|| self.back.len() + 1);
+            }
+        } else if page == Page::Settings {
             self.settings_open = true;
             self.settings_query.clear();
             return;
         }
         self.settings_open = false;
+        if page == Page::Settings && self.page == page {
+            // Nothing to reload.
+            self.settings_query.clear();
+            return;
+        }
         if matches!(page, Page::Search(_)) {
             self.search_all = None;
         }
@@ -2100,9 +2117,26 @@ impl App {
     }
 
     /// A phone's tab along the bottom: its page, with nothing to go back to, as in other
-    /// iPhone apps. Settings opens over the page, which keeps its way back. On the tab's
-    /// own page already and scrolled down, it goes back to the top and isn't reloaded.
+    /// iPhone apps. A desktop's Settings opens over the page, which keeps its way back.
+    /// On the tab's own page already and scrolled down, it goes back to the top and isn't
+    /// reloaded.
     fn go_tab(&mut self, page: Page) {
+        if page == Page::Settings && phone::on() {
+            if self.np_open || self.page != page {
+                self.settings_page = false;
+                self.go(page);
+                self.settings_direct = None;
+            } else if self.settings_page || !self.settings_query.is_empty() {
+                // Out of a category, or a search, to the list.
+                self.settings_page = false;
+                self.settings_query.clear();
+            } else {
+                self.to_top = true;
+            }
+            self.back.clear();
+            self.forward.clear();
+            return;
+        }
         let over = page == Page::Settings;
         let here = !self.np_open && if over {
             self.settings_open
@@ -2136,12 +2170,30 @@ impl App {
             self.np_open = false;
         } else if self.settings_open {
             self.settings_open = false;
+        } else if self.settings_step_back() {
+            // Within a phone's Settings.
         } else if self.search_all_shown().is_some() {
             self.show_search_all(None);
         } else if let Some(p) = self.back.pop() {
             self.forward.push(std::mem::replace(&mut self.page, p));
             self.page_loaded();
         }
+    }
+
+    /// Back inside a phone's Settings, out of a search or a category to the list of them.
+    /// False where Back leaves Settings instead, or this isn't it.
+    fn settings_step_back(&mut self) -> bool {
+        if !phone::on() || self.page != Page::Settings {
+            return false;
+        }
+        if !self.settings_query.is_empty() {
+            self.settings_query.clear();
+        } else if self.settings_page && (self.back.is_empty() || self.settings_direct != Some(self.back.len())) {
+            self.settings_page = false;
+        } else {
+            return false;
+        }
+        true
     }
 
     fn nav_forward(&mut self) {
@@ -3116,6 +3168,7 @@ impl eframe::App for App {
             car_mode::show(self, ui, now);
             self.draw_dialog(&ctx);
             shell::toast(self, &ctx);
+            sheet::slide_out(&ctx);
             phone::tapped(&ctx);
             return;
         }
@@ -3430,6 +3483,14 @@ impl eframe::App for App {
                     // The page is one place in either arrangement, so where it's scrolled to (and
                     // the rest of what it remembers) stays when a theme switches between them.
                     let page_id = egui::Id::unique("main-page");
+                    // A phone's Settings has its own heading and search, in place of the row.
+                    if phone::on() && self.page == Page::Settings {
+                        self.page_insets = [0.0, 0.0];
+                        self.page_scrolled = 0.0;
+                        self.search_rect = None;
+                        ui.scope_builder(egui::UiBuilder::new().scope_id(page_id), |ui| pages::page(self, ui, now));
+                        return egui::Rect::NOTHING;
+                    }
                     if pages::searching_list(self, &ctx) {
                         self.page_insets = [0.0, 0.0];
                         pages::search_list(self, ui, now);
@@ -3525,6 +3586,7 @@ impl eframe::App for App {
         shell::suggestions(self, &ctx);
         recognize::inline(self, &ctx);
         shell::toast(self, &ctx);
+        sheet::slide_out(&ctx);
 
         // Full screen may have come or gone this frame, and the buttons go with it.
         titlebar::set_fullscreen(&ctx, self.fullscreen);

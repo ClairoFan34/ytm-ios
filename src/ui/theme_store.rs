@@ -211,9 +211,9 @@ impl App {
         if self.fullscreen {
             return;
         }
-        self.go(super::Page::Settings);
         self.settings_tab = super::pages::SettingsTab::Themes;
         self.settings_page = true;
+        self.go(super::Page::Settings);
     }
 
     /// Installs the shared theme `slug` and changes to it: downloaded again if it's here

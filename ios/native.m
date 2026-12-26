@@ -272,8 +272,20 @@ void aeri_keep_screen_on(bool on) {
 void aeri_car_event(const char *event);
 
 static double keyboardHeight;
+// The last word on the keyboard came as the phone turned: squashed, and no better one follows.
+static bool keyboardTurned;
 
 double aeri_keyboard_height(void) {
+    if (!keyboardTurned) return keyboardHeight;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        UIWindow *window = ((UIWindowScene *)scene).keyWindow;
+        if (!window) continue;
+        UIView *view = window.rootViewController.view ?: window;
+        double up = CGRectGetHeight(view.bounds) - CGRectGetMinY(view.keyboardLayoutGuide.layoutFrame);
+        // Put away, it keeps to the home bar.
+        return up > view.safeAreaInsets.bottom + 1 ? up : 0;
+    }
     return keyboardHeight;
 }
 
@@ -283,7 +295,9 @@ void aeri_watch_return(void) {
     // How far up the screen the keyboard reaches: nothing else says (src/ui/pages.rs).
     [NSNotificationCenter.defaultCenter addObserverForName:UIKeyboardWillChangeFrameNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
         CGRect frame = [n.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
-        keyboardHeight = MAX(0, CGRectGetMaxY(UIScreen.mainScreen.bounds) - CGRectGetMinY(frame));
+        CGSize screen = UIScreen.mainScreen.bounds.size;
+        keyboardTurned = fabs(CGRectGetWidth(frame) - screen.width) > 1 && CGRectGetWidth(frame) > 0;
+        keyboardHeight = MAX(0, screen.height - CGRectGetMinY(frame));
     }];
     [NSNotificationCenter.defaultCenter addObserverForName:UISceneDidActivateNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
         if ([n.object isKindOfClass:UIWindowScene.class]) aeri_car_event("\"Returned\"");

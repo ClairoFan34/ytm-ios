@@ -66,6 +66,11 @@ impl Swipe {
 /// playing's sheet, which only swallows input beneath, and its row of buttons).
 pub(super) fn swipe(app: &mut App, ctx: &egui::Context, area: Rect, key: &str, passes: &[egui::Id]) {
     let id = egui::Id::unique(("swipe", key));
+    // A menu's or dialog's sheet is over it: the finger is that one's.
+    if super::sheet::any_open(ctx) {
+        ctx.data_mut(|d| d.remove::<Swipe>(id));
+        return;
+    }
     let (events, now) = ctx.input(|i| (i.events.clone(), i.time));
     let dragging = ctx.dragged_id().is_some_and(|d| !passes.contains(&d));
     if !events.iter().any(|e| matches!(e, Event::Touch { .. })) && ctx.data(|d| d.get_temp::<Swipe>(id)).is_none_or(|s| s.start.is_none()) {

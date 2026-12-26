@@ -9,7 +9,7 @@ use crate::model::{Target, Track};
 use crate::theme;
 use crate::ytm::Duplicates;
 
-use super::{Action, App, Dialog, NewCover, Page, BackupPrompt, SongCredits, notes, pages, widgets};
+use super::{Action, App, Dialog, NewCover, Page, BackupPrompt, SongCredits, pages, widgets};
 
 /// State for the manual lyrics search and local file import dialog.
 pub(super) struct ManualLyrics {
@@ -140,6 +140,9 @@ impl DownloadConfirmations {
         self.0.pop_front().map(|prompt| (prompt, accepted))
     }
 }
+
+/// The room round what a dialog's card holds.
+const DIALOG: egui::Margin = egui::Margin { left: 26, right: 26, top: 24, bottom: 22 };
 
 impl App {
     /// Whether something is open, or waiting to be answered, that a question nobody here
@@ -315,7 +318,20 @@ impl App {
             let song_changed = self.playing_id() != Some(d.video_id.as_str());
             let (mut body_done, mut closed) = (false, false);
             // Not drawn once another song plays, so nothing is searched or saved for it.
-            if !song_changed {
+            if !song_changed && super::sheet::on(ctx) {
+                let id = egui::Id::unique(("lyrics-search-window", d.video_id.as_str()));
+                let sheet = super::sheet::dialog(ctx, id, 440.0, DIALOG, |ui| {
+                    super::sheet::steady(ui);
+                    super::sheet::heading(ui, crate::tr!("dialog-lyrics-title"), 14.0);
+                    let done = self.manual_lyrics_dialog(ui, d, accent);
+                    // Once it's searched with, what was typed has done its work.
+                    if d.results.is_none() {
+                        super::sheet::unsaved(ui, (&d.title, &d.artist, &d.album, &d.duration));
+                    }
+                    done
+                });
+                (body_done, closed) = (sheet.inner, sheet.closed);
+            } else if !song_changed {
                 let id = egui::Id::unique(("lyrics-search-window", d.video_id.as_str()));
                 let mut open = true;
                 let size = egui::vec2(440.0_f32.min(ctx.content_rect().width() - 48.0), (ctx.content_rect().height() - 120.0).clamp(360.0, 620.0).min(if super::phone::sideways() { ctx.content_rect().height() - 64.0 } else { f32::INFINITY }));
@@ -393,13 +409,9 @@ impl App {
             },
         ));
         // The same modal card as "Delete playlist?" and the update dialog.
-        widgets::modal_extras(ctx, modal_id);
-        let modal = super::phone::modal(ctx, modal_id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| super::phone::dialog_fits(ui, |ui| {
-            ui.set_width(440.0_f32.min(ctx.content_rect().width() - 48.0));
-            egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
+        let modal = super::sheet::dialog(ctx, modal_id, 440.0, DIALOG, |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-                ui.label(egui::RichText::new(heading).font(theme::bold(22.0)).color(theme::text()));
-                ui.add_space(18.0);
+                super::sheet::heading(ui, &heading, 18.0);
                 match &mut dialog {
                     Dialog::PickPlaylist { tracks, query, ticks } => {
                         if dialog_row(ui, None, Some(theme::icon::LIST_PLUS), crate::tr!("ui-new-playlist"), None) {
@@ -409,7 +421,9 @@ impl App {
                         ui.add_space(6.0);
                         pages::divider(ui);
                         ui.add_space(6.0);
-                        let changed = search_field(ui, query, 38.0);
+                        super::sheet::steady(ui);
+                        let sheet = super::sheet::inside(ui);
+                        let changed = search_field(ui, query, if sheet { 44.0 } else { 38.0 });
                         let cards = self.playlists_to_add_to(query);
                         ui.add_space(6.0);
                         // A press that started before YouTube said which have the song was
@@ -422,9 +436,7 @@ impl App {
                         // dialog in a short window: the modal's last size caps the room the
                         // list gets, so without a floor it stays one row high after a search.
                         let tall = (ctx.content_rect().height() - 300.0).clamp(120.0, 340.0);
-                        let mut list = egui::ScrollArea::vertical().max_height(tall).min_scrolled_height(tall).auto_shrink([false, true]);
-                        if changed { list = list.vertical_scroll_offset(0.0); }
-                        list.show(ui, |ui| {
+                        let mut rows = |ui: &mut Ui| {
                             for card in &cards {
                                 if let Target::Playlist(id) = &card.target {
                                     // Keyed by playlist, so a row the list shifts under a press
@@ -441,8 +453,20 @@ impl App {
                                     }
                                 }
                             }
-                        });
+                        };
+                        // The whole sheet scrolls: not a second time in it.
+                        if sheet {
+                            rows(ui);
+                        } else {
+                            let mut list = egui::ScrollArea::vertical().max_height(tall).min_scrolled_height(tall).auto_shrink([false, true]);
+                            if changed { list = list.vertical_scroll_offset(0.0); }
+                            list.show(ui, rows);
+                        }
                         ticks.held &= down;
+                        let (mut added, mut removed) = ticks.diff();
+                        added.sort_unstable();
+                        removed.sort_unstable();
+                        super::sheet::unsaved(ui, (added, removed));
                         if cards.is_empty() && !query.trim().is_empty() {
                             ui.add_space(10.0);
                             ui.label(egui::RichText::new(crate::tr!("nav-no-results")).font(theme::regular(14.0)).color(theme::text_dim()));
@@ -458,6 +482,7 @@ impl App {
                     }
                     Dialog::NewPlaylist { title, tracks } => {
                         let name = text_field(ui, crate::tr!("dialog-name"), title, false, crate::tr!("dialog-my-playlist"));
+                        super::sheet::unsaved(ui, title.trim());
                         if ui.memory(|m| m.focused().is_none()) { name.request_focus(); }
                         ui.add_space(8.0);
                         ui.label(egui::RichText::new(crate::tr!("dialog-private-desc")).font(theme::regular(12.5)).color(theme::text_faint()));
@@ -480,7 +505,8 @@ impl App {
                         ui.add_space(6.0);
                         let in_now = super::folders::of(&self.folders, playlist).map(|f| f.id);
                         let tall = (ctx.content_rect().height() - 300.0).clamp(120.0, 340.0);
-                        egui::ScrollArea::vertical().max_height(tall).auto_shrink([false, true]).show(ui, |ui| {
+                        let sheet = super::sheet::inside(ui);
+                        let mut rows = |ui: &mut Ui| {
                             for f in &self.folders {
                                 let tick = if in_now == Some(f.id) { Tick::On } else { Tick::Off };
                                 // A tap on the folder it's in takes it out.
@@ -489,13 +515,23 @@ impl App {
                                     done = true;
                                 }
                             }
-                        });
+                        };
+                        if sheet {
+                            rows(ui);
+                        } else {
+                            egui::ScrollArea::vertical().max_height(tall).auto_shrink([false, true]).show(ui, rows);
+                        }
                         ui.add_space(18.0);
                         // A tap on a folder moves it at once, so there's only leaving.
-                        done |= ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::pill(ui, crate::tr!("ui-cancel"), None, false).clicked()).inner;
+                        done |= if sheet {
+                            super::sheet::buttons(ui, &[super::sheet::Button::plain(crate::tr!("ui-cancel"))]).is_some()
+                        } else {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::pill(ui, crate::tr!("ui-cancel"), None, false).clicked()).inner
+                        };
                     }
                     Dialog::NameFolder { folder, name, with } => {
                         let field = text_field(ui, crate::tr!("dialog-name"), name, false, crate::tr!("dialog-folder-hint"));
+                        super::sheet::unsaved(ui, name.trim());
                         if ui.memory(|m| m.focused().is_none()) { field.request_focus(); }
                         ui.add_space(8.0);
                         ui.label(egui::RichText::new(crate::tr!("dialog-folder-note")).font(theme::regular(12.5)).color(theme::text_faint()));
@@ -552,6 +588,11 @@ impl App {
                         field_label(ui, crate::tr!("dialog-visibility"));
                         privacy_picker(ui, privacy);
                         ui.add_space(26.0);
+                        let picture = cover.as_ref().map(|c| match c {
+                            NewCover::Picked(uri, _) => uri.clone(),
+                            NewCover::Removed => String::new(),
+                        });
+                        super::sheet::unsaved(ui, (title.as_str(), description.as_str(), &*privacy, picture));
                         let (ok, _, cancel) = dialog_buttons(ui, crate::tr!("settings-save"), None, !title.trim().is_empty(), accent);
                         if ok {
                             let cover = cover.as_ref().map(|c| match c {
@@ -588,9 +629,8 @@ impl App {
                     Dialog::Description { text, .. } => done = description_dialog(ui, text),
                     Dialog::ManualLyrics(_) | Dialog::ConfirmDelete { .. } | Dialog::ConfirmRemoveFolder { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmDeleteDownloads | Dialog::ConfirmClearHistory | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
                 }
-            });
-        }));
-        let dismissed = modal.should_close() || ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        });
+        let dismissed = modal.closed || modal.escaped;
         if !done && !dismissed {
             self.dialog = Some(dialog);
         } else if let Dialog::EditPlaylist { cover: Some(NewCover::Picked(uri, _)), .. } = &dialog {
@@ -684,7 +724,9 @@ impl App {
         // A slice of the dialog that is always there, whatever it holds: the modal is sized
         // from its content once, so a region that only appears with results makes the dialog
         // grow while it's open and egui clips the grown part away rather than resizing.
-        let tall = ui.available_height().max(120.0);
+        // A phone's sheet scrolls as a whole, results and all.
+        let sheet = super::sheet::inside(ui);
+        let tall = if sheet { 160.0 } else { ui.available_height().max(120.0) };
         let mut chosen = None;
         ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), tall), egui::Layout::top_down(egui::Align::Min), |ui| {
             if let Some(err) = &d.import_error {
@@ -706,14 +748,19 @@ impl App {
                         ui.add(egui::Label::new(egui::RichText::new(crate::tr!("dialog-lyrics-no-results")).font(theme::regular(13.5)).color(theme::text_dim())).wrap());
                     }
                     Ok(set) => {
-                        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                        let mut rows = |ui: &mut Ui| {
                             ui.spacing_mut().item_spacing.y = 6.0;
                             for (idx, l) in set.sources.iter().enumerate() {
                                 if lyrics_result_row(ui, idx, l) {
                                     chosen = Some(l.clone());
                                 }
                             }
-                        });
+                        };
+                        if sheet {
+                            rows(ui);
+                        } else {
+                            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, rows);
+                        }
                     }
                 }
             }
@@ -744,15 +791,15 @@ impl App {
 
     fn backup_stream_dialog(&mut self, ctx: &egui::Context) {
         let id = egui::Id::unique("backup-stream-dialog");
-        widgets::modal_extras(ctx, id);
-        let modal = super::phone::modal(ctx, id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| super::phone::dialog_fits(ui, |ui| {
-            ui.set_width(400.0_f32.min(ctx.content_rect().width() - 48.0));
-            egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
-                ui.label(egui::RichText::new(tr!("settings-backup-stream-prompt-title")).font(theme::bold(22.0)).color(theme::text()));
-                ui.add_space(10.0);
+        let accent = self.accent_color();
+        let modal = super::sheet::dialog(ctx, id, 400.0, DIALOG, |ui| {
+                super::sheet::heading(ui, tr!("settings-backup-stream-prompt-title"), 10.0);
                 let body = tr!("settings-backup-stream-prompt-body");
                 ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
                 ui.add_space(22.0);
+                if super::sheet::inside(ui) {
+                    return dialog_buttons_or(ui, tr!("settings-backup-stream-prompt-enable"), Some(tr!("settings-backup-stream-prompt-settings")), tr!("settings-backup-stream-prompt-dismiss"), true, accent);
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     let enable = widgets::pill(ui, tr!("settings-backup-stream-prompt-enable"), None, true).clicked();
@@ -760,15 +807,9 @@ impl App {
                     let dismiss = widgets::pill(ui, tr!("settings-backup-stream-prompt-dismiss"), None, false).clicked();
                     (enable, open, dismiss)
                 }).inner
-            }).inner
-        }));
-        let (enable, open, dismiss) = modal.inner;
-        let pressed_outside = modal.is_top_modal && ctx.input(|input| {
-            input.events.iter().any(|event| {
-                matches!(event, egui::Event::PointerButton { pos, pressed: true, .. } if !modal.response.rect.contains(*pos))
-            })
         });
-        if enable || open || dismiss || pressed_outside || modal.should_close() {
+        let (enable, open, dismiss) = modal.inner;
+        if enable || open || dismiss || modal.pressed_outside || modal.closed {
             self.backup_prompt = BackupPrompt::Dismissed;
         }
         if enable {
@@ -932,7 +973,8 @@ pub(super) fn search_field(ui: &mut Ui, query: &mut String, height: f32) -> bool
             .align(egui::Align2::LEFT_CENTER)
             .desired_width(inner.width()),
     );
-    if ui.memory(|m| m.focused().is_none()) {
+    // On a phone that would bring up the keyboard, over half the list.
+    if !super::sheet::inside(ui) && ui.memory(|m| m.focused().is_none()) {
         edit.request_focus();
     }
     edit.changed()
@@ -1012,19 +1054,24 @@ fn dialog_buttons(ui: &mut Ui, primary: &str, middle: Option<&str>, enabled: boo
 /// `dialog_buttons`, with what its Cancel says.
 pub(super) fn dialog_buttons_or(ui: &mut Ui, primary: &str, middle: Option<&str>, other: &str, enabled: bool, accent: Color32) -> (bool, bool, bool) {
     use egui::{Sense, vec2};
+    if super::sheet::inside(ui) {
+        use super::sheet::Button;
+        let main = Button::filled(primary, accent).enabled(enabled);
+        return match middle {
+            Some(middle) => {
+                let tapped = super::sheet::buttons(ui, &[Button::plain(other), Button::plain(middle), main]);
+                (tapped == Some(2), tapped == Some(1), tapped == Some(0))
+            }
+            None => {
+                let tapped = super::sheet::buttons(ui, &[Button::plain(other), main]);
+                (tapped == Some(1), false, tapped == Some(0))
+            }
+        };
+    }
     let (mut ok, mut middle_clicked, mut cancel) = (false, false, false);
     // Just the buttons' height: in a window with room below, a layout given all of it
     // would center the row in that room.
-    // Three of them are wider than a phone: there they go one under another.
-    let width = ui.painter().layout_no_wrap(primary.to_owned(), theme::semibold(14.0), Color32::PLACEHOLDER).size().x + 40.0
-        + middle.iter().chain([&other]).map(|l| 10.0 + widgets::pill_width(ui, l, None)).sum::<f32>();
-    let stack = super::phone::on() && width > ui.available_width();
-    let (layout, height) = if stack {
-        (egui::Layout::top_down(egui::Align::Max), if middle.is_some() { 3.0 * 38.0 + 20.0 } else { 2.0 * 38.0 + 10.0 })
-    } else {
-        (egui::Layout::right_to_left(egui::Align::Center), 38.0)
-    };
-    ui.allocate_ui_with_layout(vec2(ui.available_width(), height), layout, |ui| {
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), 38.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
         let fg = theme::on_fill(accent);
         let g = ui.painter().layout_no_wrap(primary.to_owned(), theme::semibold(14.0), fg);
@@ -1125,8 +1172,8 @@ fn song_info_dialog(ui: &mut Ui, track: &Track, credits: &SongCredits, audio: Op
                     }
                 }
             };
-            // On a phone's side the whole dialog scrolls: not a second time in it.
-            if super::phone::sideways() {
+            // A phone's sheet scrolls as a whole: not a second time in it.
+            if super::sheet::inside(ui) {
                 rows(ui);
             } else {
                 egui::ScrollArea::vertical().max_height(360.0).auto_shrink([false, true]).show(ui, rows);
@@ -1140,17 +1187,25 @@ fn song_info_dialog(ui: &mut Ui, track: &Track, credits: &SongCredits, audio: Op
 /// A description in full, selectable so it can be copied, scrolling when it's long.
 fn description_dialog(ui: &mut Ui, text: &str) -> bool {
     let tall = (ui.ctx().content_rect().height() - 260.0).clamp(120.0, 420.0);
-    egui::ScrollArea::vertical().max_height(tall).auto_shrink([false, true]).show(ui, |ui| {
+    let all = |ui: &mut Ui| {
         let (body, credit) = widgets::split_credit(text);
         ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
         widgets::credit_line(ui, &credit);
-    });
+    };
+    if super::sheet::inside(ui) {
+        all(ui);
+    } else {
+        egui::ScrollArea::vertical().max_height(tall).auto_shrink([false, true]).show(ui, all);
+    }
     ui.add_space(22.0);
     done_button(ui)
 }
 
 /// A lone right-aligned Done for a dialog whose changes apply as they're made.
 fn done_button(ui: &mut Ui) -> bool {
+    if super::sheet::inside(ui) {
+        return super::sheet::done(ui);
+    }
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::pill(ui, crate::tr!("ui-done"), None, true).clicked()).inner
 }
 
@@ -1358,23 +1413,18 @@ fn download_confirmation(ctx: &egui::Context, prompt: &DownloadConfirmation, acc
         crate::tr!("dialog-download-body", count = *count)
     };
     let id = egui::Id::unique("confirm-download");
-    widgets::modal_extras(ctx, id);
-    let modal = super::phone::modal(ctx, id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| super::phone::dialog_fits(ui, |ui| {
-        ui.set_width(440.0_f32.min(ctx.content_rect().width() - 48.0));
-        egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
+    let modal = super::sheet::dialog(ctx, id, 440.0, DIALOG, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-            ui.label(egui::RichText::new(crate::tr!("settings-download")).font(theme::bold(22.0)).color(theme::text()));
-            ui.add_space(18.0);
+            super::sheet::heading(ui, crate::tr!("settings-download"), 18.0);
             ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
             ui.add_space(22.0);
             let (ok, _, cancel) = dialog_buttons(ui, &crate::tr!("dialog-download-count", count = *count), None, true, accent);
             (ok, cancel)
-        }).inner
-    }));
+    });
     let (ok, cancel) = modal.inner;
     if ok {
         Some(true)
-    } else if cancel || modal.should_close() {
+    } else if cancel || modal.closed {
         Some(false)
     } else {
         None
@@ -1385,23 +1435,18 @@ fn download_confirmation(ctx: &egui::Context, prompt: &DownloadConfirmation, acc
 /// accent: Some(true) yes, Some(false) cancel, None still open.
 fn question(ctx: &egui::Context, heading: &str, body: &str, label: &str, accent: Color32) -> Option<bool> {
     let id = egui::Id::unique("confirm-question");
-    widgets::modal_extras(ctx, id);
-    let modal = super::phone::modal(ctx, id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| super::phone::dialog_fits(ui, |ui| {
-        ui.set_width(440.0_f32.min(ctx.content_rect().width() - 48.0));
-        egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
+    let modal = super::sheet::dialog(ctx, id, 440.0, DIALOG, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-            ui.label(egui::RichText::new(heading).font(theme::bold(22.0)).color(theme::text()));
-            ui.add_space(18.0);
+            super::sheet::heading(ui, heading, 18.0);
             ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
             ui.add_space(22.0);
             let (ok, _, cancel) = dialog_buttons(ui, label, None, true, accent);
             (ok, cancel)
-        }).inner
-    }));
+    });
     let (ok, cancel) = modal.inner;
     if ok {
         Some(true)
-    } else if cancel || modal.should_close() {
+    } else if cancel || modal.closed {
         Some(false)
     } else {
         None
@@ -1412,15 +1457,17 @@ fn question(ctx: &egui::Context, heading: &str, body: &str, label: &str, accent:
 /// yes, Some(false) cancel, None still open. `name` is the button's, for screen readers.
 fn confirm(ctx: &egui::Context, heading: &str, body: &str, label: &str, name: &str) -> Option<bool> {
     let mut answer = None;
-    widgets::modal_extras(ctx, egui::Id::unique("confirm-delete"));
-    let modal = super::phone::modal(ctx, egui::Id::unique("confirm-delete")).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| super::phone::dialog_fits(ui, |ui| {
-        ui.set_width(400.0_f32.min(ctx.content_rect().width() - 48.0));
-        egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
+    let modal = super::sheet::dialog(ctx, egui::Id::unique("confirm-delete"), 400.0, DIALOG, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-            ui.label(egui::RichText::new(heading).font(theme::bold(22.0)).color(theme::text()));
-            ui.add_space(10.0);
+            super::sheet::heading(ui, heading, 10.0);
             ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
             ui.add_space(22.0);
+            if super::sheet::inside(ui) {
+                use super::sheet::Button;
+                let red = Button::filled(label, Color32::from_rgb(214, 40, 57)).named(name);
+                answer = super::sheet::buttons(ui, &[Button::plain(crate::tr!("ui-cancel")), red]).map(|i| i == 1);
+                return;
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 // Destructive action in red, white text.
@@ -1437,9 +1484,8 @@ fn confirm(ctx: &egui::Context, heading: &str, body: &str, label: &str, name: &s
                     answer = Some(false);
                 }
             });
-        });
-    }));
-    if answer.is_none() && (modal.should_close() || ctx.input(|i| i.key_pressed(egui::Key::Escape))) {
+    });
+    if answer.is_none() && (modal.closed || modal.escaped) {
         answer = Some(false);
     }
     answer

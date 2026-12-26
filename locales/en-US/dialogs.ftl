@@ -4,6 +4,7 @@ dialog-clear-cache-title = Clear cache?
 dialog-cache-freed-size = This frees up { $size }.
 dialog-clear-history-title = Clear listening history?
 dialog-clear-history-body = Every play noted on this computer is deleted, for every account. This can't be undone.
+dialog-clear-history-body-iphone = Every play noted on this iPhone is deleted, for every account. This can't be undone.
 dialog-cache-frees-space = This frees up space.
 dialog-delete-playlist-title = Delete playlist?
 dialog-delete-playlist = Delete playlist
@@ -115,3 +116,8 @@ dialog-remove-folder-title = Remove folder?
 dialog-remove-folder-body = “{ $name }” will be removed. Its playlists stay in your library.
 dialog-folder-hint = My folder
 dialog-folder-note = Folders are kept on this phone only.
+# Asked when a sheet with something typed or picked in it is swiped away.
+sheet-discard-title = Discard changes?
+sheet-discard-body = What you changed here hasn’t been saved.
+sheet-discard = Discard
+sheet-keep-editing = Keep editing

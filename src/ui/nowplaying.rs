@@ -2902,6 +2902,7 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
     }
     widgets::menu_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         // Kept short: the song's first actions as icons, the lyrics sources behind one row.
+        super::sheet::song(ui, track);
         widgets::menu_body(ui, 256.0);
         heard_action_icons(app, ui, track);
         menu_divider(ui);
@@ -2980,14 +2981,14 @@ fn text_size_row(app: &mut App, ui: &mut Ui) {
     let (min, max, step) = super::lyric_prefs::TEXT_SCALE;
     let scale = app.lyric_prefs.text_scale;
     let to = |v: f32| ((v * 100.0).round() / 100.0).clamp(min, max);
-    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
-    ui.painter().text(pos2(row.left() + 12.0, row.center().y), egui::Align2::LEFT_CENTER, crate::tr!("settings-text-size"), theme::regular(14.0), theme::text());
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h(ui)), Sense::hover());
+    ui.painter().text(pos2(row.left() + 12.0, row.center().y), egui::Align2::LEFT_CENTER, crate::tr!("settings-text-size"), theme::regular(row_px(ui, 14.0)), theme::text());
     let mut sub = ui.new_child(egui::UiBuilder::new().max_rect(row.shrink2(vec2(8.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
     sub.spacing_mut().item_spacing.x = 2.0;
     if mini_icon(&mut sub, icon::CHEVRON_RIGHT, crate::tr!("settings-larger"), scale < max - 0.001).clicked() {
         app.lyric_prefs.text_scale = to(scale + step);
     }
-    sub.label(egui::RichText::new(format!("{:.0}%", scale * 100.0)).font(theme::regular(13.0)).color(theme::text()));
+    sub.label(egui::RichText::new(format!("{:.0}%", scale * 100.0)).font(theme::regular(row_px(ui, 13.0))).color(theme::text()));
     if mini_icon(&mut sub, icon::CHEVRON_LEFT, crate::tr!("settings-smaller"), scale > min + 0.001).clicked() {
         app.lyric_prefs.text_scale = to(scale - step);
     }
@@ -3025,8 +3026,8 @@ fn lyric_options(app: &mut App, ui: &mut Ui) {
             switch_row(ui, crate::tr!("settings-romanization"), &mut app.show_roman);
             // This song's timing for the shown source: ‹ +0.0s ›
             let off = app.lyric_prefs.song_offset(&id, shown);
-            let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
-            ui.painter().text(pos2(row.left() + 12.0, row.center().y), egui::Align2::LEFT_CENTER, crate::tr!("player-timing"), theme::regular(14.0), theme::text());
+            let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h(ui)), Sense::hover());
+            ui.painter().text(pos2(row.left() + 12.0, row.center().y), egui::Align2::LEFT_CENTER, crate::tr!("player-timing"), theme::regular(row_px(ui, 14.0)), theme::text());
             let mut sub = ui.new_child(egui::UiBuilder::new().max_rect(row.shrink2(vec2(8.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
             sub.spacing_mut().item_spacing.x = 2.0;
             if mini_icon(&mut sub, icon::CHEVRON_RIGHT, crate::tr!("player-lyrics-later"), true).clicked() {
@@ -3070,7 +3071,7 @@ fn lyric_options(app: &mut App, ui: &mut Ui) {
 /// `opens`, an arrow, and `contents` beside the menu on hover or click. The value keeps up
 /// to half the row and the label what's left, each cut short (full text on hover) to fit.
 fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, tip: Option<&str>, opens: bool, contents: impl FnOnce(&mut Ui)) {
-    let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), if opens { Sense::click() } else { Sense::hover() });
+    let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h(ui)), if opens { Sense::click() } else { Sense::hover() });
     let resp = named(resp, label);
     let resp = if opens { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
     let open = opens && widgets::submenu_open(ui, &resp);
@@ -3079,10 +3080,10 @@ fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, tip:
         ui.painter().rect_filled(row, theme::menu_row_radius(), theme::glass(0.08 * h));
     }
     let arrow = if opens { 22.0 } else { 0.0 };
-    let value_g = widgets::galley(ui, value, theme::regular(13.0), theme::text_dim(), row.width() * 0.5);
+    let value_g = widgets::galley(ui, value, theme::regular(row_px(ui, 13.0)), theme::text_dim(), row.width() * 0.5);
     let value_x = row.right() - 12.0 - arrow - value_g.size().x;
     let label_end = value_x - if dot.is_some() { 15.0 } else { 0.0 } - 8.0;
-    let label_g = widgets::galley(ui, label, theme::regular(14.0), theme::text(), label_end - (row.left() + 12.0));
+    let label_g = widgets::galley(ui, label, theme::regular(row_px(ui, 14.0)), theme::text(), label_end - (row.left() + 12.0));
     let label_pos = pos2(row.left() + 12.0, row.center().y - label_g.size().y / 2.0);
     match tip {
         // Over the label only, so the value keeps its own tip; laid out like the app's text,
@@ -3091,7 +3092,7 @@ fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, tip:
             ui.painter().galley(label_pos, label_g, theme::text());
             let area = Rect::from_x_y_ranges(row.left()..=label_end, row.y_range());
             ui.interact(area, resp.id.with("tip"), Sense::hover()).on_hover_ui(|ui| {
-                ui.label(widgets::galley_based(ui, t, theme::regular(13.0), ui.visuals().text_color(), 600.0, widgets::ui_base()));
+                ui.label(widgets::galley_based(ui, t, theme::regular(row_px(ui, 13.0)), ui.visuals().text_color(), 600.0, widgets::ui_base()));
             });
         }
         None => widgets::galley_tipped(ui, label_pos, label_g, theme::text(), label),
@@ -3103,7 +3104,7 @@ fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, tip:
     widgets::galley_tipped(ui, value_pos, value_g, theme::text_dim(), value);
     if opens {
         widgets::icon_at(ui, pos2(row.right() - 18.0, row.center().y), icon::CHEVRON_RIGHT, 14.0, theme::text_dim());
-        widgets::show_submenu(ui, &resp, contents);
+        widgets::show_submenu(ui, &resp, label, contents);
     }
 }
 
@@ -3115,18 +3116,18 @@ pub(super) fn menu_caption(ui: &mut Ui, text: &str) {
 /// A lyrics source on one line: its sync type's dot, name and sync type, with a check
 /// on the one shown.
 fn source_row(ui: &mut Ui, name: &str, sync: SyncKind, current: bool) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h(ui)), Sense::click());
     let resp = named(resp, &crate::tr!("player-lyrics-source-name", name = name)).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     if h > 0.0 || current {
         ui.painter().rect_filled(rect, theme::menu_item_radius(), theme::glass(0.05 * current as u8 as f32 + 0.08 * h));
     }
     ui.painter().circle_filled(pos2(rect.left() + 16.0, rect.center().y), 3.0, sync_color(sync));
-    let kind = widgets::galley(ui, sync_label(sync), theme::regular(12.0), theme::text_faint(), 90.0);
+    let kind = widgets::galley(ui, sync_label(sync), theme::regular(row_px(ui, 12.0)), theme::text_faint(), 90.0);
     let kind_x = rect.right() - 34.0 - kind.size().x;
     ui.painter().galley(pos2(kind_x, rect.center().y - kind.size().y / 2.0), kind, theme::text_faint());
     let x = rect.left() + 30.0;
-    text_at(ui, pos2(x, rect.center().y - 9.0), name, theme::regular(13.5), theme::text(), kind_x - x - 8.0);
+    text_at(ui, pos2(x, rect.center().y - row_px(ui, 9.0)), name, theme::regular(row_px(ui, 13.5)), theme::text(), kind_x - x - 8.0);
     if current {
         widgets::icon_at(ui, pos2(rect.right() - 16.0, rect.center().y), icon::CHECK, 14.0, theme::text());
     }
@@ -3134,11 +3135,18 @@ fn source_row(ui: &mut Ui, name: &str, sync: SyncKind, current: bool) -> bool {
 }
 
 /// The height of the menu's lyrics rows.
-const ROW: f32 = 32.0;
+fn row_h(ui: &Ui) -> f32 {
+    if super::sheet::inside(ui) { super::sheet::ROW } else { 32.0 }
+}
+
+/// The size of their text, `px` in a desktop's menu.
+fn row_px(ui: &Ui, px: f32) -> f32 {
+    if super::sheet::inside(ui) { px + 2.0 } else { px }
+}
 
 /// A label with an on/off switch; the whole row toggles.
 fn switch_row(ui: &mut Ui, label: &str, on: &mut bool) {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h(ui)), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     if resp.clicked() {
         *on = !*on;
@@ -3147,7 +3155,7 @@ fn switch_row(ui: &mut Ui, label: &str, on: &mut bool) {
     if h > 0.0 {
         ui.painter().rect_filled(rect, theme::menu_item_radius(), theme::glass(0.08 * h));
     }
-    ui.painter().text(pos2(rect.left() + 12.0, rect.center().y), egui::Align2::LEFT_CENTER, label, theme::regular(14.0), theme::text());
+    ui.painter().text(pos2(rect.left() + 12.0, rect.center().y), egui::Align2::LEFT_CENTER, label, theme::regular(row_px(ui, 14.0)), theme::text());
     let t = theme::anim_bool(ui.ctx(), resp.id.with("t"), *on, 0.16);
     let track = Rect::from_center_size(pos2(rect.right() - 27.0, rect.center().y), vec2(32.0, 18.0));
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
@@ -3161,7 +3169,7 @@ fn switch_row(ui: &mut Ui, label: &str, on: &mut bool) {
 /// A small icon button (24 × 24).
 fn mini_icon(ui: &mut Ui, glyph: char, tip: &str, enabled: bool) -> egui::Response {
     // Room for a finger on a phone.
-    let size = if super::phone::on() { vec2(40.0, 32.0) } else { vec2(22.0, 24.0) };
+    let size = if super::sheet::inside(ui) { vec2(48.0, 44.0) } else if super::phone::on() { vec2(40.0, 32.0) } else { vec2(22.0, 24.0) };
     let (rect, resp) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
     let resp = named(resp, tip).on_hover_text(tip);
     let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
@@ -3170,7 +3178,7 @@ fn mini_icon(ui: &mut Ui, glyph: char, tip: &str, enabled: bool) -> egui::Respon
         ui.painter().rect_filled(rect, theme::corner(7.0), theme::glass(0.12 * h));
     }
     let a = if enabled { 0.6 + 0.35 * h } else { 0.25 };
-    widgets::icon_at(ui, rect.center(), glyph, 14.0, theme::with_alpha(Color32::WHITE, a));
+    widgets::icon_at(ui, rect.center(), glyph, if super::sheet::inside(ui) { 18.0 } else { 14.0 }, theme::with_alpha(Color32::WHITE, a));
     resp
 }
 
