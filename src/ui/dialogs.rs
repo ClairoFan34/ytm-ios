@@ -1386,6 +1386,13 @@ fn dialog_row(ui: &mut Ui, thumbs: Option<&[crate::model::Thumb]>, glyph: Option
     }
     let x = art.right() + 14.0;
     let right = match tick {
+        // A phone's playlists have a plus, and a check in a circle on those with the song.
+        Some(tick) if thumbs.is_some() && super::phone::on() => {
+            let on = theme::anim_bool(ui.ctx(), resp.id.with("on"), tick == Tick::On, 0.2);
+            let c = pos2(rect.right() - 22.0, rect.center().y);
+            add_mark(ui, c, on, tick == Tick::Unknown);
+            c.x - 22.0
+        }
         Some(tick) => {
             let on = theme::anim_bool(ui.ctx(), resp.id.with("on"), tick == Tick::On, 0.15);
             let b = egui::Rect::from_center_size(pos2(rect.right() - 22.0, rect.center().y), vec2(20.0, 20.0));
@@ -1403,6 +1410,24 @@ fn dialog_row(ui: &mut Ui, thumbs: Option<&[crate::model::Thumb]>, glyph: Option
     };
     widgets::text_at(ui, pos2(x, rect.center().y - 9.0), label, theme::semibold(14.0), theme::text(), right - x);
     resp.clicked()
+}
+
+/// A plus that turns into a filled circle with a check, `on` going from 0 to 1: white on
+/// a dark theme, and the text's near-black on a light one.
+fn add_mark(ui: &Ui, c: egui::Pos2, on: f32, unknown: bool) {
+    // Faint while YouTube Music is asked which have the song.
+    let a = if unknown { 0.4 } else { 1.0 };
+    if on < 1.0 {
+        let stroke = egui::Stroke::new(1.8, theme::with_alpha(theme::text_dim(), a * (1.0 - on)));
+        let arm = egui::Vec2::angled(on * std::f32::consts::FRAC_PI_2) * 8.0;
+        for arm in [arm, arm.rot90()] {
+            ui.painter().line_segment([c - arm, c + arm], stroke);
+        }
+    }
+    if on > 0.0 {
+        ui.painter().circle_filled(c, 12.0 * (0.5 + 0.5 * on), theme::with_alpha(theme::text(), on));
+        widgets::icon_at(ui, c, theme::icon::CHECK, 14.0, theme::with_alpha(theme::on_text(), on));
+    }
 }
 
 fn download_confirmation(ctx: &egui::Context, prompt: &DownloadConfirmation, accent: Color32) -> Option<bool> {
