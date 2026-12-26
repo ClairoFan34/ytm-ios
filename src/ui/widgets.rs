@@ -691,7 +691,12 @@ pub fn contrast(bg: Color32) -> Color32 {
 
 /// Rounded pill button. `primary` = white with dark text (YouTube Music's Play button).
 pub fn pill(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool) -> Response {
-    pill_button(ui, label, glyph, primary, true, None).0
+    pill_button(ui, label, glyph, primary, true, None, None).0
+}
+
+/// A [`pill`] `width` wide, what's on it in the middle: a phone's Play and Shuffle.
+pub fn wide_pill(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, width: f32) -> Response {
+    pill_button(ui, label, glyph, primary, true, None, Some(width)).0
 }
 
 /// How wide `pill` draws this label, for centering a row of them.
@@ -701,14 +706,15 @@ pub fn pill_width(ui: &Ui, label: &str, glyph: Option<char>) -> f32 {
 }
 
 pub(super) fn unlike_pill(ui: &mut Ui, label: &str, wide: bool, target: egui::Id) -> bool {
-    pill_button(ui, label, Some(icon::HEART), false, wide, Some(target)).1
+    pill_button(ui, label, Some(icon::HEART), false, wide, Some(target), None).1
 }
 
-fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, labelled: bool, unlike: Option<egui::Id>) -> (Response, bool) {
+fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, labelled: bool, unlike: Option<egui::Id>, wide: Option<f32>) -> (Response, bool) {
     // Laid out once; the colour is given when it's painted.
     let text = galley(ui, label, theme::semibold(14.0), Color32::PLACEHOLDER, f32::INFINITY);
     let icon_w = if glyph.is_some() { 24.0 } else { 0.0 };
-    let width = if labelled { pill_width(ui, label, glyph) } else { 38.0 };
+    let natural = if labelled { pill_width(ui, label, glyph) } else { 38.0 };
+    let width = wide.unwrap_or(natural);
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 38.0), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let gesture = unlike.map(|target| super::ratings::like_gesture(ui, &resp, target, true, None));
@@ -735,7 +741,7 @@ fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, lab
         ui.painter().rect_stroke(r, 19.0, egui::Stroke::new(1.0, theme::glass(edge)), egui::StrokeKind::Inside);
     }
     focus_ring(ui, &resp, r, 19.0);
-    let mut x = r.left() + 18.0;
+    let mut x = r.left() + 18.0 + (width - natural) / 2.0;
     if let Some(gesture) = &gesture {
         let center = if labelled { pos2(x + 8.0, r.center().y) } else { r.center() };
         super::ratings::unlike_heart(ui, center, 17.0, 1.0, fg, fg, gesture.progress);
@@ -762,6 +768,30 @@ pub fn more_pill(ui: &mut Ui, name: &str) -> Response {
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || open, 0.15);
     ui.painter().circle_filled(rect.center(), 19.0, theme::glass(0.10 + 0.08 * h));
     icon_at(ui, rect.center(), icon::ELLIPSIS_VERTICAL, 18.0, theme::text());
+    resp
+}
+
+/// A phone's Download, a round button beside Play and Shuffle. `progress`: how far a
+/// download under way has got, drawn round the X that cancels it.
+pub fn round_download(ui: &mut Ui, name: &str, glyph: char, progress: Option<f32>, enabled: bool) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(38.0), if enabled { Sense::click() } else { Sense::hover() });
+    let resp = named(resp, name);
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), enabled && resp.hovered(), 0.15);
+    ui.painter().circle_filled(rect.center(), 19.0, theme::glass(0.10 + 0.08 * h));
+    if let Some(f) = progress {
+        let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+        let f = theme::anim(ui.ctx(), resp.id.with("ring"), f, 0.4).clamp(0.0, 1.0);
+        let steps = (f * 48.0).ceil() as usize;
+        let arc: Vec<egui::Pos2> = (0..=steps)
+            .map(|i| {
+                let a = std::f32::consts::TAU * (f * i as f32 / steps.max(1) as f32 - 0.25);
+                rect.center() + 17.5 * vec2(a.cos(), a.sin())
+            })
+            .collect();
+        ui.painter().add(egui::Shape::line(arc, egui::Stroke::new(2.5, accent)));
+    }
+    let size = if progress.is_some() { 15.0 } else { 18.0 };
+    icon_at(ui, rect.center(), glyph, size, if enabled { theme::text() } else { theme::text_dim() });
     resp
 }
 
@@ -3248,7 +3278,7 @@ pub fn shelf_header_buttons(ui: &mut Ui, title: &str, strap: Option<&str>, strap
                 // Left of the arrows, so they and the menu line up with every other shelf's.
                 for (i, b) in buttons.iter().enumerate().rev() {
                     let labelled = b.glyph.is_none() || !icon_only;
-                    let mut resp = ui.add_enabled_ui(b.enabled, |ui| pill_button(ui, b.label, b.glyph, false, labelled, None).0).inner;
+                    let mut resp = ui.add_enabled_ui(b.enabled, |ui| pill_button(ui, b.label, b.glyph, false, labelled, None, None).0).inner;
                     if let Some(hint) = b.hint.or((!labelled).then_some(b.label)) {
                         resp = resp.on_hover_text(hint);
                     }

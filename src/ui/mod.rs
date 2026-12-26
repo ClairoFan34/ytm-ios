@@ -52,6 +52,7 @@ mod palette;
 mod phone;
 mod playback;
 mod pointer_hide;
+mod pull_tools;
 mod queue;
 mod ratings;
 mod responses;
