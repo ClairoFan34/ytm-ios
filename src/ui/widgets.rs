@@ -699,6 +699,27 @@ pub fn wide_pill(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, w
     pill_button(ui, label, glyph, primary, true, None, Some(width)).0
 }
 
+/// Continue on a list that was left partway: the word, then the song it goes back to,
+/// on one `width` wide pill.
+pub fn continue_pill(ui: &mut Ui, song: &str, width: f32) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 38.0), Sense::click());
+    let label = crate::tr!("ui-continue");
+    let resp = named(resp, &format!("{label}: {song}")).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let c = &crate::preset::active().app.controls;
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
+    let r = rect.shrink(if resp.is_pointer_button_down_on() { (1.0 - c.press_scale) * 10.0 } else { 0.0 });
+    ui.painter().rect_filled(r, 19.0, theme::glass(c.button_fill + c.button_hover * h));
+    focus_ring(ui, &resp, r, 19.0);
+    icon_at(ui, pos2(r.left() + 24.0, r.center().y), icon::HISTORY, 16.0, theme::text());
+    let word = galley(ui, label, theme::semibold(14.0), theme::text(), f32::INFINITY);
+    let x = r.left() + 42.0;
+    let after = x + word.size().x + 10.0;
+    ui.painter().galley(pos2(x, r.center().y - word.size().y / 2.0), word, theme::text());
+    let title = galley(ui, song, theme::regular(14.0), theme::text_dim(), (r.right() - 18.0 - after).max(0.0));
+    ui.painter().galley(pos2(after, r.center().y - title.size().y / 2.0), title, theme::text_dim());
+    resp.clicked()
+}
+
 /// How wide `pill` draws this label, for centering a row of them.
 pub fn pill_width(ui: &Ui, label: &str, glyph: Option<char>) -> f32 {
     let text = galley(ui, label, theme::semibold(14.0), Color32::PLACEHOLDER, f32::INFINITY);

@@ -1908,6 +1908,9 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let run = app.download_runs.iter().find(|r| r.key == id).map(|r| (r.done, r.total, r.cancelled));
     // A playlist can be kept downloaded, signed in; an album doesn't change, so its Download is enough.
     let kept = app.lists.get(id).filter(|o| app.logged_in && !o.c.is_album && !crate::ytm::library_artist(id)).map(|_| app.wants_downloaded(id));
+    let place_list = if app.lists.get(id).is_some_and(|o| o.c.is_album) { super::queue::QueueList::Album(id.to_owned()) } else { super::queue::QueueList::Playlist(id.to_owned()) };
+    // The song Continue names, when this list was left partway.
+    let place = app.place_in(&place_list).and_then(|p| p.current()).map(|t| t.title.clone());
     let Some(o) = app.lists.get(id) else { return };
     // Sorted once all of it is here: until then it plays as it arrives.
     app.find.hold(&app.page, !o.complete);
@@ -2168,7 +2171,8 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                         super::sheet::about(ui, &c.title, false, &c.subtitle, |ui, art| widgets::paint_cover(ui, art, &c.thumbs, theme::corner(8.0), 1.0));
                         widgets::menu_body(ui, 190.0);
                         if compact {
-                            if let Some(i) = resume
+                            if place.is_none()
+                                && let Some(i) = resume
                                 && widgets::menu_action(ui, Some(icon::HISTORY), crate::tr!("ui-resume"))
                             {
                                 acts.push(Action::Play(tracks.clone(), i));
@@ -2236,6 +2240,17 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     find_tools(ui, find, selection, page, tracks, &c.sorts, busy, sorting, acts, true);
                 }
             });
+            // A line of its own under Play and Shuffle: back to where this list was.
+            if let Some(title) = &place {
+                ui.add_space(8.0);
+                let w = wide.map_or(full.min(420.0), |w| (2.0 * w + 106.0).min(full));
+                ui.horizontal(|ui| {
+                    ui.add_space(wide.filter(|_| phone).map_or(0.0, |_| ((full - w) / 2.0).max(0.0)));
+                    if widgets::continue_pill(ui, title, w) {
+                        acts.push(Action::ContinueList(place_list.clone()));
+                    }
+                });
+            }
             if compact {
                 if let Some((done, total, false)) = run {
                     ui.add_space(6.0);

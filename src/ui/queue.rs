@@ -202,7 +202,20 @@ pub struct Filled {
     pub was_at_end: bool,
 }
 
+/// What the queue was, as it was replaced: for `places` to remember.
+pub struct Left {
+    pub entries: Vec<Entry>,
+    pub index: usize,
+    pub unshuffled: Option<Vec<String>>,
+    pub elsewhere: HashSet<String>,
+    pub mixed: HashSet<String>,
+    /// Songs of the list were still coming in.
+    pub filling: bool,
+}
+
 pub struct Queue {
+    /// Set by a replacement, until `take_left`.
+    left_behind: Option<Left>,
     pub entries: Vec<Entry>,
     /// Songs that joined after it started (autoplay's, Play next, Add to queue): while one
     /// plays, it isn't the album or playlist it was started from that's playing.
@@ -260,7 +273,7 @@ const SAVED_AFTER: usize = 150;
 
 impl Queue {
     pub fn new(repeat: Repeat) -> Self {
-        Self { entries: Vec::new(), elsewhere: Default::default(), index: None, repeat, unshuffled: None, next_shuffle: None, fill: None, hide_explicit: false, mixed: Default::default(), sel: Default::default(), pending_plays: Default::default(), played: Default::default() }
+        Self { left_behind: None, entries: Vec::new(), elsewhere: Default::default(), index: None, repeat, unshuffled: None, next_shuffle: None, fill: None, hide_explicit: false, mixed: Default::default(), sel: Default::default(), pending_plays: Default::default(), played: Default::default() }
     }
 
     /// The picks from row `from` on move down one: a song joining at or above them.
@@ -359,6 +372,7 @@ impl Queue {
         if entries.is_empty() {
             return false;
         }
+        self.leave();
         self.fill = fill;
         self.index = Some(start.min(entries.len() - 1));
         self.entries = entries;
@@ -413,6 +427,7 @@ impl Queue {
     pub fn keep_current(&mut self) -> Option<Track> {
         let cur = self.current_entry()?.clone();
         let track = cur.track.clone();
+        self.leave();
         self.entries = vec![cur];
         self.reset_play_history();
         self.index = Some(0);
@@ -442,6 +457,7 @@ impl Queue {
     /// the caller has checked is one of `tracks`.
     /// `unshuffled`: shuffled, the order to go back to (see `saved_order`).
     pub fn adopt(&mut self, tracks: Vec<Track>, index: usize, unshuffled: Option<Vec<String>>) {
+        self.leave();
         self.entries = tracks.into_iter().map(Entry::from).collect();
         self.reset_play_history();
         self.elsewhere.clear();
@@ -452,6 +468,60 @@ impl Queue {
         self.mixed.clear();
         self.sel.clear();
         self.drop_explicit();
+    }
+
+    /// The queue is about to be replaced: keep what it was.
+    fn leave(&mut self) {
+        let Some(index) = self.index else { return };
+        self.left_behind = Some(Left {
+            entries: std::mem::take(&mut self.entries),
+            index,
+            unshuffled: self.unshuffled.take(),
+            elsewhere: std::mem::take(&mut self.elsewhere),
+            mixed: std::mem::take(&mut self.mixed),
+            filling: self.fill.is_some(),
+        });
+    }
+
+    pub fn take_left(&mut self) -> Option<Left> {
+        self.left_behind.take()
+    }
+
+    /// A list's queue as it was left (`places`), at `index`, which the caller has checked
+    /// is one of `entries` unless `more` follow. `more`: songs of the list that hadn't
+    /// come in yet; they join the end, mixed in when shuffled.
+    pub fn take_up(&mut self, entries: Vec<Entry>, index: usize, unshuffled: Option<Vec<String>>, elsewhere: HashSet<String>, mixed: HashSet<String>, more: Vec<Track>) {
+        self.leave();
+        self.entries = entries;
+        self.reset_play_history();
+        self.elsewhere = elsewhere;
+        self.fill = None;
+        self.unshuffled = unshuffled;
+        self.mixed = mixed;
+        self.next_shuffle = None;
+        self.sel.clear();
+        let from = (index + 1).min(self.entries.len());
+        if let Some(order) = &mut self.unshuffled {
+            order.extend(more.iter().map(|t| t.id.clone()));
+        }
+        let more_came = !more.is_empty();
+        self.entries.extend(more.into_iter().map(Entry::from));
+        if more_came && self.unshuffled.is_some() {
+            let (done, rest) = self.entries.split_at_mut(from);
+            super::shuffle(rest, done, |e| &e.track);
+        }
+        self.index = Some(index.min(self.entries.len().saturating_sub(1)));
+        self.drop_explicit();
+    }
+
+    /// Of the songs that joined after the queue started, what a saved session keeps.
+    pub fn saved_added(&self) -> Vec<String> {
+        let Some((entries, _)) = self.saved_entries() else { return Vec::new() };
+        entries.iter().filter(|e| self.elsewhere.contains(&e.track.id)).map(|e| e.track.id.clone()).collect()
+    }
+
+    pub fn restore_added(&mut self, added: Vec<String>) {
+        self.elsewhere = added.into_iter().collect();
     }
 
     /// With explicit songs hidden, take them out, all but the one playing.

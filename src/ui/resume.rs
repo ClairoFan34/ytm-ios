@@ -60,6 +60,11 @@ impl Lists {
         }
     }
 
+    /// Playlist `list` was played through.
+    pub fn forget(&mut self, list: &str) {
+        self.0.retain(|(l, _)| l != list);
+    }
+
     /// The song playlist `list` was played up to.
     pub fn at(&self, list: &str) -> Option<&str> {
         self.0.iter().find(|(l, _)| l == list).map(|(_, id)| id.as_str())

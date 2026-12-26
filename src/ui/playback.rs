@@ -34,7 +34,7 @@ impl From<bool> for Order {
     }
 }
 
-enum Start {
+pub(super) enum Start {
     Usual,
     Swap,
     Kept,
@@ -497,6 +497,7 @@ impl App {
             super::jam::queue_replaced(self);
             self.queue_source = None;
             self.queue_list = None;
+            self.keep_place();
             cur
         } else {
             self.queue_source = None;
@@ -554,6 +555,7 @@ impl App {
         }
         super::jam::queue_replaced(self);
         self.drop_pending_play();
+        self.keep_place();
         self.picked = true;
         self.recoveries = 0;
         // Its first song starts from the setting, not the switch's choice of before.
@@ -582,6 +584,10 @@ impl App {
         self.queue_source = self.queue_list.as_ref().and_then(super::queue::QueueList::target);
         self.played_title = self.queue_source.clone().zip(s.source_title);
         self.queue.restore_mixed(s.mixed);
+        if cfg!(target_os = "ios") {
+            self.queue.restore_added(s.added);
+        }
+        self.live_list = self.queue_list.clone().map(|l| (l, self.played_title.as_ref().map(|(_, n)| n.clone()).unwrap_or_default()));
         let shown = s.playing_as.clone().unwrap_or_else(|| track.clone());
         self.playing_as = s.playing_as.map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
         let dur = shown.duration.map_or(s.duration_ms, |d| d as u64 * 1000);
@@ -665,6 +671,7 @@ impl App {
             }
             self.queue_source = None;
             self.queue_list = None;
+            self.keep_place();
         }
         self.ended = false;
         // Not a new play: an old song version mustn't come back with its video.
@@ -760,6 +767,7 @@ impl App {
             unshuffled: self.queue.saved_order(),
             next_shuffle: self.queue.next_shuffle(),
             mixed: self.queue.saved_mixed(),
+            added: if cfg!(target_os = "ios") { self.queue.saved_added() } else { Vec::new() },
             position_ms: self.audio.status.position().as_millis() as u64,
             duration_ms: self.audio.status.duration_ms.load(Ordering::Relaxed),
             listened_at: if self.playing() { crate::unix_secs() } else { self.listened_at },
@@ -867,7 +875,7 @@ impl App {
 
     /// Where the current track is: where it's to start from when it's waiting to (a
     /// switch made while paused), or the player's position.
-    fn current_at(&self) -> Duration {
+    pub(super) fn current_at(&self) -> Duration {
         self.resume_at.unwrap_or_else(|| self.audio.status.position())
     }
 
@@ -926,7 +934,7 @@ impl App {
     }
 
     /// `Swap`: the same play going on as its song version or its music video, from `at`.
-    fn start_current(&mut self, at: Duration, report: bool, start: Start) {
+    pub(super) fn start_current(&mut self, at: Duration, report: bool, start: Start) {
         let kept = matches!(start, Start::Kept);
         let swap = (std::mem::take(&mut self.resume_as_song) && !kept) || matches!(start, Start::Swap);
         let picked = std::mem::take(&mut self.picked) && std::env::var_os("YTM_SMOKE").is_none();
