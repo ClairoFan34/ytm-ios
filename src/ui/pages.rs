@@ -2018,7 +2018,20 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                         ui.label(RichText::new(kind.to_uppercase()).font(theme::semibold(12.0)).color(theme::text_dim()));
                     }
                 }
-                ui.label(RichText::new(&c.title).font(theme::weighted(look.app.header_title_weight, look.app.header_title_px)).color(theme::text()));
+                let title_font = |px: f32| theme::weighted(look.app.header_title_weight, px);
+                if compact {
+                    // A long name gets smaller letters, then three lines of it: the songs stay
+                    // in sight.
+                    let big = look.app.header_title_px;
+                    let wrap = |px: f32, rows| widgets::galley_wrapped(ui, &c.title, title_font(px), theme::text(), ui.available_width(), rows);
+                    let mut g = wrap(big, usize::MAX);
+                    if g.rows.len() > 2 {
+                        g = wrap(big.min(26.0), 3);
+                    }
+                    ui.label(g);
+                } else {
+                    ui.label(RichText::new(&c.title).font(title_font(look.app.header_title_px)).color(theme::text()));
+                }
                 ui.add_space(2.0);
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
                 let total_seconds: u64 = tracks.iter().filter_map(|t| t.duration).map(u64::from).sum();
