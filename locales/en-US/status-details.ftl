@@ -81,6 +81,8 @@ status-kept-cleaned-up = { $count ->
    *[other] Deleted { $count } songs that left kept playlists
 }
 status-resumed-at = Picking up where you left off, at { $time }
+status-left-list = Left { $name }
+status-nothing-to-continue = Nothing left to continue
 status-settings-exported = Settings exported
 status-settings-export-failed = Couldn't export the settings: { $error }
 status-settings-imported = Settings imported. Restarting…

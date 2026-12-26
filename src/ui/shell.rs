@@ -3442,6 +3442,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
     let hold = app.toast_hold();
     let undo = app.undo.is_some();
     let folder = app.shown_folder().cloned();
+    let go_back = app.shown_continue().cloned();
     let offer = app.shown_offer().map(|o| o.can_remove());
     // With animations off it's there from its first frame, not a frame later.
     let shown = if theme::anim_off() { 1.0 } else { theme::ease_out(age / theme::secs(0.25) as f32) };
@@ -3459,7 +3460,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
     } else {
         screen.bottom() - 104.0
     };
-    let (mut clicked, mut open) = (false, false);
+    let (mut clicked, mut open, mut on) = (false, false, false);
     let (mut add, mut remove) = (false, false);
     egui::Area::new(egui::Id::unique("toast"))
         .order(egui::Order::Tooltip)
@@ -3529,6 +3530,8 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
                             clicked = button(ui, crate::tr!("ui-undo"), Some(crate::tr!("ui-undo-shortcut")));
                         } else if folder.is_some() {
                             open = button(ui, crate::tr!("nav-open-folder"), None);
+                        } else if go_back.is_some() {
+                            on = button(ui, crate::tr!("ui-continue"), None);
                         }
                     });
                 });
@@ -3538,6 +3541,10 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
     }
     if add || remove {
         app.take_offer(add);
+    }
+    if on && let Some(list) = go_back {
+        app.toast = None;
+        app.actions.push(Action::ContinueList(list));
     }
     if open && let Some(dir) = folder {
         crate::downloads::open_dir(&dir);

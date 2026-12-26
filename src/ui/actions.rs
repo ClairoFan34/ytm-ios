@@ -121,6 +121,7 @@ impl App {
                 self.play_shuffled(self.listed(tracks), fill);
             }
             Action::TogglePlay => self.toggle(),
+            Action::ContinueList(list) => self.continue_list(&list),
             Action::TransferPick(t) => transfer::use_pick(self, t),
             Action::PlayCollection(target, shuffle) => self.play_collection(target, shuffle.into()),
             // All of it here already: at once. Otherwise its songs are fetched in full first.
