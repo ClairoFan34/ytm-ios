@@ -113,8 +113,9 @@ pub fn panel(app: &mut App, ui: &mut Ui, now: f64) {
                             if cards.is_empty() {
                                 continue;
                             }
-                            widgets::shelf_header(ui, title, s.strapline.as_deref(), None, None);
-                            egui::ScrollArea::horizontal().id_salt(("np-related-cards", &video, i, &s.title)).auto_shrink([false, true]).show(ui, |ui| {
+                            // A phone swipes these, so its heading gets their line; arrows would do nothing.
+                            widgets::shelf_header(ui, title, s.strapline.as_deref(), None, super::phone::on().then_some((false, false)));
+                            let row = egui::ScrollArea::horizontal().id_salt(("np-related-cards", &video, i, &s.title)).auto_shrink([false, true]).show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 14.0;
                                     for c in cards {
@@ -124,6 +125,7 @@ pub fn panel(app: &mut App, ui: &mut Ui, now: f64) {
                                 });
                                 ui.add_space(4.0);
                             });
+                            widgets::paint_line(ui, row.state.clamped_offset().x, row.inner_rect.width(), row.content_size.x);
                             ui.add_space(16.0);
                         }
                     }

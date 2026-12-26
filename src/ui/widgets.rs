@@ -3102,6 +3102,69 @@ pub fn shelf_header_action(ui: &mut Ui, title: &str, strap: Option<&str>, strap_
     (res, clicked.is_some())
 }
 
+/// The line's room to what's beside it, its thickness, and the shortest it and its moving
+/// piece get, points.
+pub(super) const LINE_GAP: f32 = 14.0;
+const LINE_THICK: f32 = 3.0;
+const LINE_MIN: f32 = 32.0;
+const PIECE_MIN: f32 = 12.0;
+
+/// Where a phone's heading has left room for the line of the row under it.
+#[derive(Clone, Copy)]
+struct LineSlot {
+    shape: egui::layers::ShapeIdx,
+    rect: Rect,
+    opacity: f32,
+}
+
+fn line_slot_id() -> egui::Id {
+    egui::Id::unique("row-line")
+}
+
+/// Called after each heading: keeps room for the line of the row laid out next, if the
+/// heading is for one (`beside` is where it has room, level with `y`). In the space beside
+/// the title; where a long title leaves none, in the space under the heading.
+pub(super) fn leave_line(ui: &Ui, beside: Option<egui::Rangef>, y: f32) {
+    let slot = beside.map(|beside| {
+        let (x, y) = if beside.span() >= LINE_MIN { (beside, y) } else { (ui.max_rect().x_range(), ui.cursor().top() + 4.0) };
+        let rect = Rect::from_x_y_ranges(x, egui::Rangef::point(y).expand(LINE_THICK / 2.0));
+        LineSlot { shape: ui.painter().add(egui::Shape::Noop), rect, opacity: ui.opacity() }
+    });
+    ui.ctx().data_mut(|d| match slot {
+        Some(slot) => {
+            d.insert_temp(line_slot_id(), slot);
+        }
+        None => d.remove::<LineSlot>(line_slot_id()),
+    });
+}
+
+/// The moving piece of a line `track` long, as `(start, length)`: as much of the line as
+/// the row shows of its `content`, as far along as the row is. None when it all shows.
+fn line_piece(track: f32, at: f32, viewport: f32, content: f32) -> Option<(f32, f32)> {
+    let max = content - viewport;
+    if max <= 0.5 {
+        return None;
+    }
+    let len = (track * viewport / content).max(PIECE_MIN).min(track);
+    Some(((track - len) * (at / max).clamp(0.0, 1.0), len))
+}
+
+/// Draws the line its heading left room for: the row just laid out is scrolled `at`, and
+/// shows `viewport` of its `content`. Nothing when it shows it all.
+pub(super) fn paint_line(ui: &Ui, at: f32, viewport: f32, content: f32) {
+    let taken = ui.ctx().data_mut(|d| {
+        let slot = d.get_temp::<LineSlot>(line_slot_id());
+        d.remove::<LineSlot>(line_slot_id());
+        slot
+    });
+    let Some(slot) = taken else { return };
+    let track = slot.rect;
+    let Some((start, len)) = line_piece(track.width(), at, viewport, content) else { return };
+    let piece = Rect::from_min_size(pos2(track.left() + start, track.top()), vec2(len, track.height()));
+    let bar = |r, color: Color32| egui::Shape::rect_filled(r, LINE_THICK / 2.0, color.gamma_multiply(slot.opacity));
+    ui.painter().set(slot.shape, egui::Shape::Vec(vec![bar(track, theme::glass(0.12)), bar(piece, theme::with_alpha(theme::text(), 0.75))]));
+}
+
 /// A button in a shelf's heading.
 pub struct HeaderButton<'a> {
     pub label: &'a str,
@@ -3120,10 +3183,12 @@ impl<'a> HeaderButton<'a> {
 /// given. Where the title wouldn't fit on one line beside them, those with an icon show only
 /// that. Returns the arrow clicks and which button was clicked.
 pub fn shelf_header_buttons(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: Option<&str>, arrows: Option<(bool, bool)>, buttons: &[HeaderButton], hide: Option<&mut bool>) -> ((bool, bool), Option<usize>) {
-    // A finger swipes the shelf itself.
+    // A finger swipes the shelf itself; a phone shows where it has got to instead.
+    let line = arrows.is_some() && super::phone::on();
     let arrows = arrows.filter(|_| !super::phone::on());
     let mut res = (false, false);
     let mut clicked = None;
+    let (mut title_y, mut right, mut beside) = (0.0, f32::INFINITY, None);
     let look = &crate::preset::active().app;
     ui.add_space(if super::phone::sideways() { 10.0 } else { 26.0 });
     ui.horizontal(|ui| {
@@ -3144,13 +3209,14 @@ pub fn shelf_header_buttons(ui: &mut Ui, title: &str, strap: Option<&str>, strap
         if icon_only {
             room -= buttons.iter().filter(|b| b.glyph.is_some()).map(|b| pill_width(ui, b.label, b.glyph) - 38.0).sum::<f32>();
         }
-        ui.vertical(|ui| {
+        let edge = ui.max_rect().right() + LINE_GAP;
+        let words = ui.vertical(|ui| {
             ui.set_max_width((ui.available_width() - room).max(40.0));
             if let Some(s) = strap {
                 ui.label(egui::RichText::new(s.to_uppercase()).font(theme::semibold(12.0)).color(theme::with_alpha(theme::text_dim(), look.strap_alpha)));
             }
-            ui.label(heading);
-        });
+            title_y = ui.label(heading).rect.center().y;
+        }).response.rect;
         if arrows.is_some() || !buttons.is_empty() || hide.is_some() {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(hide) = hide {
@@ -3190,9 +3256,14 @@ pub fn shelf_header_buttons(ui: &mut Ui, title: &str, strap: Option<&str>, strap
                         clicked = Some(i);
                     }
                 }
+                right = ui.min_rect().left();
             });
         }
+        if line {
+            beside = Some(egui::Rangef::new(words.right() + LINE_GAP, right.min(edge) - LINE_GAP));
+        }
     });
+    leave_line(ui, beside, title_y);
     ui.add_space(12.0);
     (res, clicked)
 }
@@ -3549,6 +3620,7 @@ fn scroll_strip<R>(
         // Not `inner_rect`'s height: that's all the room left below, over the next shelves.
         d.insert_temp(size_id, vec2(out.inner_rect.width(), out.content_size.y));
     });
+    paint_line(ui, out.state.clamped_offset().x, viewport, content_width);
     // For the header's next frame: it's drawn before the shelf.
     let at = target.unwrap_or(out.state.clamped_offset().x);
     let goes = |nudge| shelf_offset_target(stops, at, nudge);
@@ -3900,7 +3972,17 @@ mod file_cover_tests {
 
 #[cfg(test)]
 mod shelf_scroll_tests {
-    use super::{mixed_page_layout, page_width_for, shelf_offset_target, shelf_page_starts, shelf_page_target};
+    use super::{PIECE_MIN, line_piece, mixed_page_layout, page_width_for, shelf_offset_target, shelf_page_starts, shelf_page_target};
+
+    #[test]
+    fn a_rows_line_shows_how_much_is_in_view_and_how_far_along() {
+        assert_eq!(line_piece(100.0, 0.0, 300.0, 300.0), None);
+        assert_eq!(line_piece(100.0, 0.0, 300.0, 600.0), Some((0.0, 50.0)));
+        assert_eq!(line_piece(100.0, 300.0, 300.0, 600.0), Some((50.0, 50.0)));
+        // Stretched past an end, it stays on the line; on a long row it stays big enough to see.
+        assert_eq!(line_piece(100.0, -40.0, 300.0, 600.0), Some((0.0, 50.0)));
+        assert_eq!(line_piece(100.0, 9700.0, 300.0, 10000.0), Some((88.0, PIECE_MIN)));
+    }
 
     #[test]
     fn mixed_width_shelves_stop_on_whole_cards_without_cutting_any() {
@@ -5485,6 +5567,17 @@ mod held_cover_tests {
         s.wait(3);
         assert!(s.menu_open(), "letting go closed the menu");
         assert_eq!(s.acts, 0, "letting go also opened or played the cover");
+    }
+
+    #[test]
+    fn an_iphones_hold_opens_the_menu_sooner() {
+        let mut s = Screen::new();
+        crate::theme::set_ios_hold(&s.ctx);
+        s.finger(TouchPhase::Start, COVER);
+        s.wait(4);
+        assert!(!s.menu_open(), "the menu opened before the hold was up");
+        s.wait(3);
+        assert!(s.menu_open(), "0.7 seconds is long enough");
     }
 
     #[test]
