@@ -63,6 +63,7 @@ mod settings_file;
 mod scroll_back;
 mod to_top;
 mod seek_wheel;
+mod sheet;
 mod shell;
 mod shuffle;
 mod sing;
@@ -3116,6 +3117,7 @@ impl eframe::App for App {
             car_mode::show(self, ui, now);
             self.draw_dialog(&ctx);
             shell::toast(self, &ctx);
+            sheet::slide_out(&ctx);
             phone::tapped(&ctx);
             return;
         }
@@ -3525,6 +3527,7 @@ impl eframe::App for App {
         shell::suggestions(self, &ctx);
         recognize::inline(self, &ctx);
         shell::toast(self, &ctx);
+        sheet::slide_out(&ctx);
 
         // Full screen may have come or gone this frame, and the buttons go with it.
         titlebar::set_fullscreen(&ctx, self.fullscreen);

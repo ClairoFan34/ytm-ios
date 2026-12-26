@@ -183,7 +183,7 @@ fn swiped(ui: &mut Ui, rect: Rect, t: &Track, o: &RowOpts, acts: &mut Vec<Action
     let (now, touches) = ctx.input(|i| (i.time, i.events.iter().filter(|e| matches!(e, Event::Touch { .. })).cloned().collect::<Vec<_>>()));
     // The handle in the queue is for moving it.
     let starts = |p: Pos2| {
-        rect.intersect(ui.clip_rect()).contains(p) && ctx.layer_id_at(p).is_none_or(|l| l == ui.layer_id()) && !(o.grip && widgets::grip_rect(rect).contains(p)) && !egui::Popup::is_any_open(ctx)
+        rect.intersect(ui.clip_rect()).contains(p) && ctx.layer_id_at(p).is_none_or(|l| l == ui.layer_id()) && !(o.grip && widgets::grip_rect(rect).contains(p)) && !egui::Popup::is_any_open(ctx) && !super::sheet::any_open(ctx)
     };
     if !s.row.as_ref().is_some_and(|row| row.is(ui, rect, t, o)) {
         // Another row's finger, or one on its way out: that comes first, if it's still there.

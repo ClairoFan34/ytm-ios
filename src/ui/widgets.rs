@@ -1605,8 +1605,9 @@ pub struct Side {
 
 /// A card's menu. `pin`: the playlist's place in the sidebar, where pinning or hiding it is offered.
 pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<Side>, acts: &mut Vec<Action>) {
+    super::sheet::card(ui, c);
     match &c.target {
-        Target::Song(t) => song_menu(ui, t, c.album.as_deref(), liked, None, None, acts),
+        Target::Song(t) => song_menu_rows(ui, t, c.album.as_deref(), liked, None, None, acts),
         t => {
             menu_body(ui, crate::preset::active().app.menu_look.min_px);
             if menu_action(ui, Some(icon::PLAY), crate::tr!("ui-play")) {
@@ -1696,6 +1697,11 @@ fn popup_extras(ctx: &egui::Context, id: egui::Id, open: bool) {
         ctx.data_mut(|d| d.remove::<f64>(opened));
         return;
     }
+    // A phone's sheet has its own frost and its own way in.
+    if super::sheet::on(ctx) {
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("menu-opened"), f64::NEG_INFINITY));
+        return;
+    }
     let look = &crate::preset::active().app;
     let now = ctx.input(|i| i.time);
     let since = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(opened, || now));
@@ -1747,24 +1753,68 @@ pub fn modal_extras(ctx: &egui::Context, id: egui::Id) {
     }
 }
 
-/// A menu or dropdown: egui's popup, whose rows scroll on a phone too short for them all.
-pub struct Menu<'a>(egui::Popup<'a>);
+/// A menu or dropdown: egui's popup, or on a phone a sheet from the bottom, whichever
+/// button or cover it is of.
+pub struct Menu<'a> {
+    popup: egui::Popup<'a>,
+    /// Closes with any click in it, not only on what closes it itself.
+    by_click: bool,
+    /// What the button or cover asks of it this frame.
+    set: Option<egui::SetOpenCommand>,
+    /// Kept open by this rather than by egui.
+    open: Option<&'a mut bool>,
+}
 
 impl<'a> Menu<'a> {
+    fn new(resp: &Response, popup: egui::Popup<'a>, set: Option<egui::SetOpenCommand>) -> Self {
+        Self { popup: popup.open_memory(set).frame(theme::menu_frame(&resp.ctx.global_style())), by_click: true, set, open: None }
+    }
+
     pub fn ctx(&self) -> &egui::Context {
-        self.0.ctx()
+        self.popup.ctx()
     }
 
     pub fn close_behavior(self, behavior: egui::PopupCloseBehavior) -> Self {
-        Self(self.0.close_behavior(behavior))
+        Self { popup: self.popup.close_behavior(behavior), by_click: behavior == egui::PopupCloseBehavior::CloseOnClick, ..self }
     }
 
     pub fn align(self, align: egui::RectAlign) -> Self {
-        Self(self.0.align(align))
+        Self { popup: self.popup.align(align), ..self }
     }
 
     pub fn align_alternatives(self, others: &'a [egui::RectAlign]) -> Self {
-        Self(self.0.align_alternatives(others))
+        Self { popup: self.popup.align_alternatives(others), ..self }
+    }
+
+    /// The menu as a phone's sheet. egui still keeps which menu is open, so all that asks
+    /// it whether one is goes on working.
+    fn show_sheet<R>(self, contents: impl FnOnce(&mut Ui) -> R) -> Option<egui::InnerResponse<R>> {
+        let (ctx, id) = (self.popup.ctx().clone(), self.popup.get_id());
+        match (&self.open, self.set) {
+            (Some(open), _) if !**open => return None,
+            (None, Some(egui::SetOpenCommand::Toggle)) => egui::Popup::toggle_id(&ctx, id),
+            (None, Some(egui::SetOpenCommand::Bool(true))) => egui::Popup::open_id(&ctx, id),
+            (None, Some(egui::SetOpenCommand::Bool(false))) => egui::Popup::close_id(&ctx, id),
+            _ => {}
+        }
+        if self.open.is_none() {
+            if !egui::Popup::is_id_open(&ctx, id) {
+                return None;
+            }
+            // egui forgets a menu that isn't asked for every frame.
+            egui::Popup::open_id(&ctx, id);
+        }
+        let title = ctx.data(|d| d.get_temp::<String>(id.with("sheet-title")));
+        let (shown, close) = super::sheet::menu(&ctx, id, self.by_click, title.as_deref(), contents);
+        if close {
+            match self.open {
+                Some(open) => *open = false,
+                // Not one that a pick in this one has opened since.
+                None if egui::Popup::is_id_open(&ctx, id) => egui::Popup::close_id(&ctx, id),
+                None => {}
+            }
+        }
+        Some(shown)
     }
 
     pub fn show<R>(self, contents: impl FnOnce(&mut Ui) -> R) -> Option<egui::InnerResponse<R>> {
@@ -1773,10 +1823,13 @@ impl<'a> Menu<'a> {
     }
 
     fn show_shielded<R>(self, shield: bool, contents: impl FnOnce(&mut Ui) -> R) -> Option<egui::InnerResponse<R>> {
-        let ctx = self.0.ctx().clone();
+        let ctx = self.popup.ctx().clone();
+        if super::sheet::on(&ctx) {
+            return self.show_sheet(contents);
+        }
         // Before the menu, which closes on this frame's tap: the shield has to be there for it.
-        let under = (shield && self.0.is_open()).then(|| menu_shield(&ctx));
-        let shown = self.0.show(|ui| super::phone::fits(ui, contents));
+        let under = (shield && self.popup.is_open()).then(|| menu_shield(&ctx));
+        let shown = self.popup.show(contents);
         if let (Some(under), Some(menu)) = (under, &shown) {
             // A press on the shield would otherwise raise it over the menu.
             ctx.set_sublayer(under, menu.response.layer_id);
@@ -1802,19 +1855,33 @@ fn menu_shield(ctx: &egui::Context) -> egui::LayerId {
 pub fn menu_popup<'a>(resp: &Response) -> Menu<'a> {
     let id = egui::Popup::default_response_id(resp);
     popup_extras(&resp.ctx, id, egui::Popup::is_id_open(&resp.ctx, id));
-    Menu(egui::Popup::menu(resp).frame(theme::menu_frame(&resp.ctx.global_style())))
+    Menu::new(resp, egui::Popup::menu(resp), resp.clicked().then_some(egui::SetOpenCommand::Toggle))
+}
+
+/// Names the menu that `resp` opens, for the top of a phone's sheet: there it's away from
+/// the button that says what it is.
+pub fn menu_title(resp: &Response, title: &str) {
+    if super::sheet::on(&resp.ctx) {
+        let id = egui::Popup::default_response_id(resp).with("sheet-title");
+        resp.ctx.data_mut(|d| d.insert_temp(id, title.to_owned()));
+    }
 }
 
 /// [`menu_popup`] in egui's own look, for the colour picker.
 pub fn plain_popup<'a>(resp: &Response) -> Menu<'a> {
-    Menu(egui::Popup::menu(resp))
+    let set = resp.clicked().then_some(egui::SetOpenCommand::Toggle);
+    Menu { popup: egui::Popup::menu(resp), by_click: true, set, open: None }
 }
 
 /// [`menu_popup`] open while `open` is, for a dropdown inside another menu: egui keeps
 /// one menu open at a time, so opening this one the usual way would close that menu.
 pub fn menu_popup_bool<'a>(resp: &Response, open: &'a mut bool) -> Menu<'a> {
     popup_extras(&resp.ctx, egui::Popup::default_response_id(resp), *open);
-    Menu(egui::Popup::menu(resp).open_bool(open).frame(theme::menu_frame(&resp.ctx.global_style())))
+    let menu = Menu::new(resp, egui::Popup::menu(resp), None);
+    if super::sheet::on(&resp.ctx) {
+        return Menu { open: Some(open), ..menu };
+    }
+    Menu { popup: menu.popup.open_bool(open), ..menu }
 }
 
 /// A menu that a right-click anywhere on `resp` opens at the pointer, even over the
@@ -1840,16 +1907,15 @@ pub fn cover_menu<'a>(resp: &Response, held: bool) -> Menu<'a> {
     if held {
         super::phone::tap(super::phone::Tap::Firm);
     }
-    let popup = menu_popup(resp).0
-        .open_memory(if held || resp.container_secondary_clicked() {
-            Some(egui::SetOpenCommand::Bool(true))
-        } else if resp.container_clicked() {
-            Some(egui::SetOpenCommand::Bool(false))
-        } else {
-            None
-        })
-        .at_pointer_fixed();
-    Menu(popup)
+    let menu = menu_popup(resp);
+    let set = if held || resp.container_secondary_clicked() {
+        Some(egui::SetOpenCommand::Bool(true))
+    } else if resp.container_clicked() {
+        Some(egui::SetOpenCommand::Bool(false))
+    } else {
+        None
+    };
+    Menu { popup: menu.popup.open_memory(set).at_pointer_fixed(), set, ..menu }
 }
 
 /// A right-click menu, in the theme's look.
@@ -1859,7 +1925,13 @@ pub fn context_popup<'a>(resp: &Response) -> Menu<'a> {
     if resp.long_touched() {
         super::phone::tap(super::phone::Tap::Firm);
     }
-    Menu(egui::Popup::context_menu(resp).frame(theme::menu_frame(&resp.ctx.global_style())))
+    // As egui's own: a click on what it's of closes it.
+    let set = if resp.secondary_clicked() {
+        Some(egui::SetOpenCommand::Bool(true))
+    } else {
+        resp.clicked().then_some(egui::SetOpenCommand::Bool(false))
+    };
+    Menu::new(resp, egui::Popup::context_menu(resp), set)
 }
 
 /// Sets up a menu or dropdown: `width` wide, or as wide as its widest [`menu_action`] or
@@ -1867,6 +1939,11 @@ pub fn context_popup<'a>(resp: &Response) -> Menu<'a> {
 /// picked for), with a small gap between rows so two highlights (picked and hovered)
 /// never run together.
 pub fn menu_body(ui: &mut Ui, width: f32) {
+    if super::sheet::inside(ui) {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        return;
+    }
     // A menu's first frame is egui's invisible sizing pass: there the rows widen the menu
     // themselves, so it is placed at its full width before it shows. After that, it takes
     // the widest the rows asked for in the frame before.
@@ -1908,18 +1985,18 @@ pub fn menu_plain(ui: &mut Ui, label: &str) -> bool {
 /// end says so. Looks like [`menu_action`]'s rows, and what it opens like [`menu_popup`].
 pub fn menu_submenu(ui: &mut Ui, glyph: Option<char>, label: &str, contents: impl FnOnce(&mut Ui)) {
     let (response, _) = menu_row_at(ui, glyph, label, true, None, true);
-    show_submenu(ui, &response, contents);
+    show_submenu(ui, &response, label, contents);
 }
 
 /// Opens `contents` beside the menu from the row `response`, on hover or click, framed
-/// and animated like [`menu_popup`]. Every submenu in the app goes through here.
-pub(super) fn show_submenu(ui: &mut Ui, response: &Response, contents: impl FnOnce(&mut Ui)) {
+/// and animated like [`menu_popup`]. In a phone's sheet, a tap opens it as a second sheet
+/// over the first, with `label` along its top. Every submenu in the app goes through here.
+pub(super) fn show_submenu(ui: &mut Ui, response: &Response, label: &str, contents: impl FnOnce(&mut Ui)) {
     use egui::containers::menu::{MenuConfig, SubMenu};
-    let id = SubMenu::id_from_widget_id(response.id);
-    // A finger scrolling the menu passes over the row: only a tap on it opens it.
-    if super::phone::on() && !submenu_open_id(ui, id) && ui.input(|i| i.pointer.any_down()) {
-        return;
+    if super::sheet::inside(ui) {
+        return super::sheet::submenu(ui, response, label, contents);
     }
+    let id = SubMenu::id_from_widget_id(response.id);
     // The menu's own rows below this one keep the time it opened, so they don't slide in
     // again with the submenu's.
     let menu_opened = ui.ctx().data(|d| d.get_temp::<f64>(egui::Id::unique("menu-opened")));
@@ -1929,7 +2006,7 @@ pub(super) fn show_submenu(ui: &mut Ui, response: &Response, contents: impl FnOn
         egui::containers::menu::menu_style(s);
         s.visuals.window_fill = theme::menu_fill();
     });
-    SubMenu::new().config(config).show(ui, response, |ui| super::phone::fits(ui, contents));
+    SubMenu::new().config(config).show(ui, response, contents);
     if let Some(since) = menu_opened {
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("menu-opened"), since));
     }
@@ -1937,6 +2014,9 @@ pub(super) fn show_submenu(ui: &mut Ui, response: &Response, contents: impl FnOn
 
 /// Whether the submenu that the row `response` opens is open.
 pub(super) fn submenu_open(ui: &Ui, response: &Response) -> bool {
+    if super::sheet::inside(ui) {
+        return super::sheet::submenu_open(ui, response);
+    }
     submenu_open_id(ui, egui::containers::menu::SubMenu::id_from_widget_id(response.id))
 }
 
@@ -1954,7 +2034,14 @@ fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: 
 /// that's open, has a chevron at its end, and isn't picked itself.
 fn menu_row_at(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: Option<&Track>, opens: bool) -> (Response, bool) {
     let m = crate::preset::active().app.menu_look;
-    let text = ui.painter().layout_no_wrap(label.to_owned(), theme::regular(14.0), theme::text());
+    let sheet = super::sheet::inside(ui);
+    // A sheet is as wide as the phone, so there a long label is cut short instead.
+    let text = if sheet {
+        let room = ui.available_width() - 62.0 - if opens { 24.0 } else { 0.0 };
+        galley(ui, label, theme::regular(16.0), theme::text(), room)
+    } else {
+        ui.painter().layout_no_wrap(label.to_owned(), theme::regular(14.0), theme::text())
+    };
     // The label after its icon (or before it, on the right), with room at the end, and as
     // far as the slides below move it: what the menu must be wide enough for.
     let need = text.size().x + if m.icon_right { 52.0 } else { 56.0 } + if opens { 22.0 } else { 0.0 } + m.item_slide.max(0.0) + m.row_slide.max(0.0);
@@ -1963,7 +2050,8 @@ fn menu_row_at(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlik
         let widest = d.get_temp_mut_or_default::<(u64, f32)>(id);
         *widest = (pass, if widest.0 == pass { widest.1.max(need) } else { need });
     });
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width().max(need), m.row_px.max(26.0)), Sense::click());
+    let size = if sheet { vec2(ui.available_width(), super::sheet::ROW) } else { vec2(ui.available_width().max(need), m.row_px.max(26.0)) };
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let response = named(response, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let lit = response.hovered() || (opens && submenu_open(ui, &response));
     if lit {
@@ -1973,6 +2061,7 @@ fn menu_row_at(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlik
         ui.painter().hline(rect.x_range(), rect.bottom() + ui.spacing().item_spacing.y / 2.0, egui::Stroke::new(1.0, theme::glass(m.separator)));
     }
     let color = if lit { theme::text() } else { theme::text_dim() };
+    let glyph_px = super::sheet::icon_px(ui, 16.0);
     // Rows slide in as the menu opens.
     let slide = if m.item_slide > 0.0 && !theme::anim_off() {
         let since = ui.ctx().input(|i| i.time) - ui.ctx().data(|d| d.get_temp::<f64>(egui::Id::unique("menu-opened"))).unwrap_or(0.0);
@@ -1981,15 +2070,15 @@ fn menu_row_at(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlik
         0.0
     };
     let slide = slide + if m.row_slide > 0.0 { m.row_slide * theme::anim_bool(ui.ctx(), response.id.with("slide"), response.hovered(), 0.12) } else { 0.0 };
-    let (icon_x, text_x) = if m.icon_right { (rect.right() - 19.0 + slide, rect.left() + 12.0 + slide) } else { (rect.left() + 19.0 + slide, rect.left() + 40.0 + slide) };
+    let (icon_x, text_x) = if m.icon_right { (rect.right() - 19.0 + slide, rect.left() + 12.0 + slide) } else if sheet { (rect.left() + 24.0 + slide, rect.left() + 52.0 + slide) } else { (rect.left() + 19.0 + slide, rect.left() + 40.0 + slide) };
     let gesture = unlike.map(|track| super::ratings::like_gesture(ui, &response, super::ratings::rating_id(track), true, None));
     if let Some(gesture) = &gesture {
-        super::ratings::unlike_heart(ui, pos2(icon_x, rect.center().y), 16.0, 1.0, color, color, gesture.progress);
+        super::ratings::unlike_heart(ui, pos2(icon_x, rect.center().y), glyph_px, 1.0, color, color, gesture.progress);
         if gesture.hint {
             super::ratings::unlike_hint(ui, &response);
         }
     } else if let Some(glyph) = glyph {
-        icon_at(ui, pos2(icon_x, rect.center().y), glyph, 16.0, color);
+        icon_at(ui, pos2(icon_x, rect.center().y), glyph, glyph_px, color);
     } else if arrow && !(opens && m.icon_right) {
         ui.painter().text(pos2(icon_x, rect.center().y), Align2::CENTER_CENTER, "↗", theme::semibold(17.0), color);
     }
@@ -2020,6 +2109,12 @@ pub fn song_hidden(ctx: &egui::Context, id: &str) -> bool {
 /// `remove`: the song's row in your own playlist, when the song can come out. `queued`:
 /// where it is in the queue, for a row of the queue's own.
 pub fn song_menu(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, queued: Option<usize>, acts: &mut Vec<Action>) {
+    super::sheet::song(ui, t);
+    song_menu_rows(ui, t, album, liked, remove, queued, acts);
+}
+
+/// [`song_menu`] without the song along its top.
+fn song_menu_rows(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, queued: Option<usize>, acts: &mut Vec<Action>) {
     menu_body(ui, crate::preset::active().app.menu_look.min_px);
     song_actions(ui, t, album, liked, remove, queued, acts);
 }
@@ -2090,10 +2185,11 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
 pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Action>) {
     let gap = 2.0;
     let w = ((ui.available_width() - 4.0 * gap) / 5.0).floor();
+    let (h, px) = (if super::sheet::inside(ui) { 54.0 } else { 36.0 }, super::sheet::icon_px(ui, 16.0));
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         let cell = |ui: &mut Ui, label: &str| {
-            let (r, resp) = ui.allocate_exact_size(vec2(w, 36.0), Sense::click());
+            let (r, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
             let resp = named(resp, label).on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
             let m = crate::preset::active().app.menu_look;
             if resp.hovered() {
@@ -2106,13 +2202,13 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
         let (r, resp, color) = cell(ui, label);
         let like = if liked {
             let gesture = super::ratings::like_gesture(ui, &resp, super::ratings::rating_id(t), true, None);
-            super::ratings::unlike_heart(ui, r.center(), 16.0, 1.0, color, color, gesture.progress);
+            super::ratings::unlike_heart(ui, r.center(), px, 1.0, color, color, gesture.progress);
             if gesture.hint {
                 super::ratings::unlike_hint(ui, &resp);
             }
             gesture.activate
         } else {
-            icon_at(ui, r.center(), icon::HEART, 16.0, color);
+            icon_at(ui, r.center(), icon::HEART, px, color);
             resp.clicked()
         };
         if like {
@@ -2122,7 +2218,7 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
         // Each closes the menu, as its row does.
         let icon = |ui: &mut Ui, glyph: char, label: &str| {
             let (r, resp, color) = cell(ui, label);
-            icon_at(ui, r.center(), glyph, 16.0, color);
+            icon_at(ui, r.center(), glyph, px, color);
             if resp.clicked() {
                 ui.close();
             }
@@ -2137,7 +2233,7 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
         // A phone's Share opens its share sheet: the arrow says so, where a link says copy.
         let share = if super::phone::on() {
             let (r, resp, color) = cell(ui, crate::tr!("ui-share"));
-            super::vector::share(ui, r.center(), 16.0, color);
+            super::vector::share(ui, r.center(), px, color);
             if resp.clicked() {
                 ui.close();
             }
