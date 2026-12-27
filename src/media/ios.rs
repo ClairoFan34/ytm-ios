@@ -13,6 +13,8 @@ unsafe extern "C" {
     fn aeri_background_time();
     fn aeri_on_airplay() -> bool;
     fn aeri_output_latency_ms() -> c_int;
+    fn aeri_volume() -> f32;
+    fn aeri_set_volume(v: f32);
 }
 
 type Tell = Box<dyn Fn(Interruption) + Send + Sync>;
@@ -75,4 +77,27 @@ pub fn output_latency() -> std::time::Duration {
 pub fn background_time() {
     // SAFETY: no arguments; it goes to the main thread itself.
     unsafe { aeri_background_time() }
+}
+
+/// The iPhone's own volume as it was last set from a computer, and when: it's a moment until
+/// the system says the same.
+static VOLUME_SET: std::sync::Mutex<Option<(f32, std::time::Instant)>> = std::sync::Mutex::new(None);
+
+/// How loud the iPhone is, 0 to 1, as its buttons set it.
+pub fn volume() -> f32 {
+    if let Some((v, at)) = *VOLUME_SET.lock().unwrap_or_else(|e| e.into_inner())
+        && at.elapsed() < std::time::Duration::from_secs(1)
+    {
+        return v;
+    }
+    // SAFETY: no arguments; it reads one property of the audio session.
+    unsafe { aeri_volume() }.clamp(0.0, 1.0)
+}
+
+/// Turns the iPhone up or down, as its buttons do.
+pub fn set_volume(v: f32) {
+    let v = v.clamp(0.0, 1.0);
+    *VOLUME_SET.lock().unwrap_or_else(|e| e.into_inner()) = Some((v, std::time::Instant::now()));
+    // SAFETY: a plain value; it goes to the main thread itself.
+    unsafe { aeri_set_volume(v) }
 }

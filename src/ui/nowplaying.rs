@@ -485,6 +485,7 @@ fn classic_header(app: &mut App, ui: &mut Ui, header: Rect, heard: &crate::model
         if super::phone::on() {
             // Its pages' tabs are under the transport.
             super::phone::airplay_button(app, ui);
+            super::aerilink::computers::place_button(app, ui);
             return Rect::NOTHING;
         }
         // Just the ⋯ menu until the pointer comes near it; then Lyrics, Up next and full

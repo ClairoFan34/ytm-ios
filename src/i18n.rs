@@ -55,13 +55,13 @@ fn bundle(lang: &str) -> Option<&'static FluentBundle<FluentResource>> {
 }
 
 /// A file's text with `app` for Aeri's name. A jam's introduction keeps it: the friends
-/// it talks about may well be on Aeri. So does the word that a release is out: it's Aeri's,
+/// it talks about may well be on Aeri. What's about the computer keeps it, which has Aeri itself. So does the word that a release is out: it's Aeri's,
 /// which the iPhone app is made from.
 fn own_name(src: &str, app: &str) -> String {
     if app == "Aeri" {
         return src.to_owned();
     }
-    src.split_inclusive('\n').map(|l| if ["jam-intro", "window-release-available"].iter().any(|id| l.starts_with(id)) { l.to_owned() } else { l.replace("Aeri", app) }).collect()
+    src.split_inclusive('\n').map(|l| if ["jam-intro", "window-release-available", "computer-", "settings-link-open-there"].iter().any(|id| l.starts_with(id)) { l.to_owned() } else { l.replace("Aeri", app) }).collect()
 }
 
 /// Ends the id of a message's own wording on an iPhone, where the usual one talks of a

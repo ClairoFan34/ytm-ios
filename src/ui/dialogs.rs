@@ -142,7 +142,7 @@ impl DownloadConfirmations {
 }
 
 /// The room round what a dialog's card holds.
-const DIALOG: egui::Margin = egui::Margin { left: 26, right: 26, top: 24, bottom: 22 };
+pub(super) const DIALOG: egui::Margin = egui::Margin { left: 26, right: 26, top: 24, bottom: 22 };
 
 impl App {
     /// Whether something is open, or waiting to be answered, that a question nobody here
@@ -306,6 +306,10 @@ impl App {
             }
             return;
         }
+        if matches!(self.dialog, Some(Dialog::PairComputer(_))) {
+            self.pair_computer_dialog(ctx);
+            return;
+        }
         if let Some(Dialog::ConfirmSource(source)) = &self.dialog {
             let body = crate::tr!("dialog-add-source-body", name = source.name.as_str(), host = source.host());
             match question(ctx, crate::tr!("dialog-add-source-title"), &body, crate::tr!("dialog-add-source"), self.accent_color()) {
@@ -440,6 +444,7 @@ impl App {
             Dialog::ConfirmDeleteDownloads => crate::tr!("storage-delete-downloads"),
             Dialog::ConfirmClearHistory => crate::tr!("settings-clear-history"),
             Dialog::PairPhone => crate::tr!("dialog-pair-phone-title"),
+            Dialog::PairComputer(_) => crate::tr!("computer-pair"),
             Dialog::ConfirmSource(_) => crate::tr!("dialog-add-source"),
             Dialog::ConfirmTheme(_) => crate::tr!("dialog-theme-link-title"),
             Dialog::ConfirmAddDuplicates { .. } => crate::tr!("dialog-add-duplicates-title"),
@@ -478,7 +483,7 @@ impl App {
                 Dialog::PickFolder { .. } => 10,
                 Dialog::NameFolder { .. } => 11,
                 Dialog::ThemeUpdates(_) => 12,
-                Dialog::ConfirmDelete { .. } | Dialog::ConfirmRemoveFolder { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmDeleteDownloads | Dialog::ConfirmClearHistory | Dialog::PairPhone | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => 6,
+                Dialog::ConfirmDelete { .. } | Dialog::ConfirmRemoveFolder { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmDeleteDownloads | Dialog::ConfirmClearHistory | Dialog::PairPhone | Dialog::PairComputer(_) | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => 6,
             },
         ));
         // The same modal card as "Delete playlist?" and the update dialog.
@@ -701,7 +706,7 @@ impl App {
                     }
                     Dialog::Description { text, .. } => done = description_dialog(ui, text),
                     Dialog::ThemeUpdates(asked) => done = self.theme_updates_dialog(ui, asked, accent),
-                    Dialog::ManualLyrics(_) | Dialog::ConfirmDelete { .. } | Dialog::ConfirmRemoveFolder { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmDeleteDownloads | Dialog::ConfirmClearHistory | Dialog::PairPhone | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
+                    Dialog::ManualLyrics(_) | Dialog::ConfirmDelete { .. } | Dialog::ConfirmRemoveFolder { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmDeleteDownloads | Dialog::ConfirmClearHistory | Dialog::PairPhone | Dialog::PairComputer(_) | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
                 }
         });
         let dismissed = modal.closed || modal.escaped;

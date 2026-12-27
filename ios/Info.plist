@@ -126,8 +126,8 @@
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>ytm-ios saves the lyric cards you make to your photos.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>ytm-ios looks for AirPlay and Chromecast speakers on your network to play on.</string>
+	<string>ytm-ios looks for AirPlay and Chromecast speakers on your network to play on, and connects to Aeri on your computer.</string>
 	<key>NSBonjourServices</key>
-	<array><string>_airplay._tcp</string><string>_raop._tcp</string><string>_googlecast._tcp</string></array>
+	<array><string>_airplay._tcp</string><string>_raop._tcp</string><string>_googlecast._tcp</string><string>_aeri._tcp</string></array>
 </dict>
 </plist>

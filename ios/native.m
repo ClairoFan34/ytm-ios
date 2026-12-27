@@ -402,6 +402,8 @@ void aeri_pick_route(double x, double y, double w, double h) {
     });
 }
 
+char *aeri_device_name(void) { return strdup(UIDevice.currentDevice.name.UTF8String ?: ""); }
+
 void aeri_open_url(const char *url) {
     NSURL *u = [NSURL URLWithString:str(url)];
     if (u) dispatch_async(dispatch_get_main_queue(), ^{ [UIApplication.sharedApplication openURL:u options:@{} completionHandler:nil]; });

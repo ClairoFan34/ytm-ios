@@ -480,6 +480,8 @@ enum Dialog {
     ConfirmClearHistory,
     /// The code to pair a phone by (Settings › Connections › Aeri on your phone).
     PairPhone,
+    /// On an iPhone, pairing with a computer (Settings › Connections › Aeri on your computer).
+    PairComputer(aerilink::computers::PairComputer),
     /// Adding one of the user's own audio sources (Settings › Playback › Sources), each
     /// asked about first.
     ConfirmSource(crate::sources::UserSource),

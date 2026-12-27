@@ -367,9 +367,11 @@ impl App {
             log::debug!("car: {e:?}");
             if matches!(e, Event::Returned | Event::Connected(true)) {
                 self.came_back(ctx.input(|i| i.time));
+                self.link_awake();
             }
             if let Event::Network(on) = e {
                 self.offline_mode.network(on, ctx.input(|i| i.time));
+                self.link_awake();
             }
             self.car_event(e);
         }

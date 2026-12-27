@@ -18,7 +18,10 @@ use crate::ui::queue::QueueList;
 use crate::ui::{Action, App, Repeat, Sleep};
 
 use super::repeat_from;
-use super::there::{Away, GIVES_IN, Hand, Handing, Picked, Pulse, Reach, Songs, View, as_here, has_song, playable};
+use super::there::{Away, GIVES_IN, Hand, Handing, Picked, Pulse, Reach, Sending, Songs, View, as_here, has_song, playable};
+
+/// This far behind, a computer that took over what plays is moved to where it was here.
+const LATE: Duration = Duration::from_millis(1500);
 
 /// What's put in the app for the phone, to see what changed since: there, or here by hand.
 #[derive(Default)]
@@ -525,6 +528,9 @@ impl App {
             }
         }
         self.feel_pulse(now);
+        if let Some((serial, ..)) = self.phones.place.fetching.take_if(|(_, _, until)| now >= *until) {
+            self.stay(serial);
+        }
         if self.phones.place.given_up(now) {
             self.phone_left_with_notice();
         }
@@ -596,7 +602,10 @@ impl App {
         let now = Instant::now();
         match self.phones.place.picked(now) {
             Picked::Here => {}
-            Picked::CalledOff => log::info!("link: the phone isn't to take over any more"),
+            Picked::CalledOff => {
+                log::info!("link: the phone isn't to take over any more");
+                self.stop_sending();
+            }
             Picked::Ask { .. } if self.phones.place.away.as_ref().is_some_and(|a| !has_song(&a.view.shown)) => self.phone_left(),
             Picked::Ask { serial } => {
                 let Some(n) = super::next_number(&mut self.phones.connected, serial) else { return self.phone_left() };
@@ -621,11 +630,21 @@ impl App {
 
     /// The phone's music, as it was asked for: it plays on here, and there until it does.
     pub(super) fn on_given(&mut self, serial: u64, re: u64, give: Give) {
-        let Some(away) = self.phones.place.away.as_ref().filter(|a| a.serial() == Some(serial) && a.taking.is_some_and(|(n, _)| n == re)) else { return };
-        let (id, speed) = (away.id.clone(), away.view.shown.speed as f32);
-        if self.hide_explicit && give.items.get(give.index).is_none_or(|t| t.explicit) {
-            return self.phone_left_with_notice();
-        }
+        let explicit = self.hide_explicit && give.items.get(give.index).is_none_or(|t| t.explicit);
+        let (id, speed) = if self.phones.place.fetching.take_if(|(s, n, _)| (*s, *n) == (serial, re)).is_some() {
+            // The computer asked for it: nothing of it is shown here yet.
+            let Some(p) = self.phones.connected.iter().find(|p| p.serial == serial) else { return };
+            if explicit || self.jam.active() {
+                return self.stay(serial);
+            }
+            (p.id.clone(), p.last.as_ref().map_or(1.0, |(there, _)| there.speed as f32))
+        } else {
+            let Some(away) = self.phones.place.away.as_ref().filter(|a| a.serial() == Some(serial) && a.taking.is_some_and(|(n, _)| n == re)) else { return };
+            if explicit {
+                return self.phone_left_with_notice();
+            }
+            (away.id.clone(), away.view.shown.speed as f32)
+        };
         log::info!("link: the music comes back, {} songs", give.items.len());
         let from = (self.queue_source.clone(), self.queue_list.clone());
         let mixes = self.queue.mixes();
@@ -658,7 +677,11 @@ impl App {
         let Some(h) = &mut self.phones.place.handing else { return };
         match h.step(started, waits, Instant::now()) {
             Hand::Nothing => {}
-            Hand::GoOn(serial) => self.phones.link.send(serial, &watch_message(false)),
+            Hand::GoOn(serial) => {
+                self.phones.link.send(serial, &watch_message(false));
+                // If it asked for this, it needn't wait any longer.
+                self.stay(serial);
+            }
             Hand::Stop(serial) => {
                 self.phones.place.handing = None;
                 self.pause_phone(serial);
@@ -668,8 +691,107 @@ impl App {
         }
     }
 
+    // ---- an iPhone's side of moving the music ----
+
+    /// Send what plays here to the computer at `serial`. It plays on here until that does.
+    pub(super) fn send_to_computer(&mut self, serial: u64, id: String, name: &str) {
+        let now = Instant::now();
+        if !self.phones.place.call(serial, &id, name, true, now) {
+            return;
+        }
+        self.stop_sending();
+        let Some(n) = super::next_number(&mut self.phones.connected, serial) else { return };
+        let (at, playing) = (self.at_in_song(), self.playing() || self.buffering);
+        match self.queue_to_give("n", n, at, playing) {
+            Ok((message, songs, index)) => {
+                log::info!("link: {} songs to play on the computer", songs.len());
+                self.phones.place.sending = Some(Sending { serial, n, id, song: songs[index].id.clone(), playing });
+                self.phones.link.send(serial, &message);
+            }
+            Err(_) => {
+                self.phones.place.stays(serial);
+                self.didnt_come(name);
+            }
+        }
+    }
+
+    /// Where the song is, by the song itself if its video plays.
+    fn at_in_song(&self) -> Duration {
+        crate::ui::playback::shifted(self.current_at(), -self.video_offset())
+    }
+
+    /// What was on its way to a computer isn't to play there after all.
+    pub(super) fn stop_sending(&mut self) {
+        if let Some(sent) = self.phones.place.sending.take()
+            && sent.playing
+        {
+            self.plain_pause(sent.serial);
+        }
+    }
+
+    fn plain_pause(&mut self, serial: u64) {
+        if let Some(n) = super::next_number(&mut self.phones.connected, serial) {
+            self.phones.link.send(serial, &cmd_message(n, &Cmd::Pause { moved: false }));
+        }
+    }
+
+    /// The computer at `serial` said what it plays. Once that's what was sent to it, the music
+    /// is there, and this iPhone stops.
+    pub(super) fn computer_said(&mut self, serial: u64) {
+        let now = Instant::now();
+        let Some((id, there)) = self.phones.connected.iter().find(|p| p.serial == serial).and_then(|p| Some((p.id.clone(), p.last.as_ref()?.0.clone()))) else { return };
+        if self.phones.place.owes(&id, &there, now) {
+            return self.plain_pause(serial);
+        }
+        if !self.phones.place.sending.as_ref().is_some_and(|s| s.serial == serial && s.arrived(&there)) {
+            return;
+        }
+        if self.current_id() != self.phones.place.sending.as_ref().map(|s| s.song.as_str()) {
+            // Something else was picked here meanwhile.
+            self.stop_sending();
+            self.phones.place.stays(serial);
+            return;
+        }
+        let Some(sent) = self.phones.place.sending.take() else { return };
+        let (at, paused) = (self.at_in_song(), sent.playing && !self.playing() && !self.buffering);
+        self.go_to_phone(serial, true);
+        if paused {
+            self.ask_phone(Cmd::Pause { moved: false });
+        } else if sent.playing && at > there.pos + LATE {
+            // It took a while to start.
+            self.ask_phone(Cmd::Seek(at));
+        }
+    }
+
+    /// The computer at `serial` asks for what it plays to go on here.
+    pub(super) fn come(&mut self, serial: u64) {
+        if self.away_at(serial).is_some() {
+            return self.back_from_phone();
+        }
+        if self.jam.active() || self.phone_plays() || self.phones.place.fetching.is_some() {
+            return self.stay(serial);
+        }
+        let Some(n) = super::next_number(&mut self.phones.connected, serial) else { return };
+        self.phones.place.fetching = Some((serial, n, Instant::now() + GIVES_IN));
+        self.phones.link.send(serial, &take_message(n));
+    }
+
+    /// Tell a computer that its music doesn't come here.
+    pub(super) fn stay(&self, serial: u64) {
+        if super::dials() {
+            self.phones.link.send(serial, &serde_json::json!({ "t": "stay" }));
+        }
+    }
+
     /// Tell the phone at `serial` that the music plays here now.
     pub(super) fn pause_phone(&mut self, serial: u64) {
+        // A computer shows this iPhone as the place from then on, with what it last said.
+        if super::dials()
+            && !self.phone_plays()
+            && let Some(state) = self.state_message(serial)
+        {
+            self.phones.link.send(serial, &state);
+        }
         if let Some(n) = super::next_number(&mut self.phones.connected, serial) {
             self.phones.link.send(serial, &cmd_message(n, &Cmd::Pause { moved: true }));
         }
@@ -750,6 +872,15 @@ impl App {
 
     /// A phone's answer that it won't do number `n`.
     pub(super) fn on_phone_refused(&mut self, serial: u64, n: u64, code: &str) {
+        if self.phones.place.fetching.take_if(|(s, m, _)| (*s, *m) == (serial, n)).is_some() {
+            return self.stay(serial);
+        }
+        if self.phones.place.sending.take_if(|s| (s.serial, s.n) == (serial, n)).is_some() {
+            if let Some(name) = self.phones.place.stays(serial) {
+                self.didnt_come(&name);
+            }
+            return;
+        }
         let Some(away) = self.phones.place.away.as_mut().filter(|a| a.serial() == Some(serial)) else { return };
         // Only a reason that's known here: anything else is the phone's own text.
         let why = ["bad", "empty", "jam", "moved"].into_iter().find(|known| *known == code).unwrap_or("no known reason");

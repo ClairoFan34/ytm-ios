@@ -48,6 +48,33 @@ pub(super) struct Call {
     pub(super) shown: bool,
 }
 
+/// On an iPhone: what plays here, sent to a computer that doesn't say yet that it plays it.
+#[derive(Debug)]
+pub(super) struct Sending {
+    pub(super) serial: u64,
+    /// The number it was sent as.
+    pub(super) n: u64,
+    pub(super) id: String,
+    pub(super) song: String,
+    pub(super) playing: bool,
+}
+
+impl Sending {
+    /// Whether the computer has it, by what it says it plays.
+    pub(super) fn arrived(&self, there: &There) -> bool {
+        there.cmd >= self.n && there.track.as_ref().is_some_and(|t| t.id == self.song) && (!self.playing || (there.playing && !there.loading))
+    }
+}
+
+/// A computer that may have begun to play what was sent just as its connection was lost, while
+/// it plays on here: it's to stop once it's back.
+#[derive(Debug)]
+struct Owed {
+    id: String,
+    song: String,
+    until: Instant,
+}
+
 /// What a phone plays, as it's shown here.
 pub(super) struct View {
     /// What it last said, and when.
@@ -699,9 +726,31 @@ pub(super) struct Where {
     pub(super) handing: Option<Handing>,
     /// The phone whose music waits here since its connection was lost, and the play that is.
     pub(super) left: Option<(String, u64)>,
+    pub(super) sending: Option<Sending>,
+    owed: Option<Owed>,
+    /// A computer asked for its music to go on here: its connection, the number the music was
+    /// asked for by, and how long that may take.
+    pub(super) fetching: Option<(u64, u64, Instant)>,
 }
 
 impl Where {
+    /// The computer at `serial`, `id`, says what it plays. Whether it's to stop, as it plays
+    /// what was sent to it before its connection was lost.
+    pub(super) fn owes(&mut self, id: &str, there: &There, now: Instant) -> bool {
+        let Some(o) = self.owed.take_if(|o| o.id == id) else { return false };
+        self.away.is_none() && now < o.until && (there.playing || there.loading) && there.track.as_ref().is_some_and(|t| t.id == o.song)
+    }
+
+    /// The connection `serial` ended while music was on its way there: the computer's name.
+    pub(super) fn lost_sending(&mut self, serial: u64, now: Instant) -> Option<String> {
+        let sent = self.sending.take_if(|s| s.serial == serial)?;
+        if sent.playing {
+            self.owed = Some(Owed { id: sent.id, song: sent.song, until: now + STOPS_IN });
+        }
+        self.stays(serial)
+    }
+
+
     /// Whether the phone at `serial` is to be asked, which it isn't again while it's on its way.
     pub(super) fn call(&mut self, serial: u64, id: &str, name: &str, shown: bool, now: Instant) -> bool {
         let new = self.called.as_ref().is_none_or(|c| c.serial != serial);
@@ -819,7 +868,7 @@ impl Where {
 
     /// When something here is due by itself.
     pub(super) fn wake(&self) -> Option<Instant> {
-        [self.called.as_ref().map(|c| c.until), self.away.as_ref().and_then(Away::wake)].into_iter().flatten().min()
+        [self.called.as_ref().map(|c| c.until), self.away.as_ref().and_then(Away::wake), self.fetching.map(|(_, _, until)| until)].into_iter().flatten().min()
     }
 }
 
@@ -887,6 +936,36 @@ mod tests {
     fn shown(a: &Away) -> (Vec<usize>, usize) {
         let (items, i) = a.arranged(false, unnamed).unwrap();
         (items.iter().map(|(_, t)| t.id.parse().unwrap()).collect(), i)
+    }
+
+    #[test]
+    fn whats_sent_to_a_computer_is_there_once_it_plays() {
+        let sent = |playing| Sending { serial: 1, n: 4, id: "aa".into(), song: song(3).id, playing };
+        assert!(sent(true).arrived(&state(3, 4)));
+        // Not before it did what it was asked, nor with another song, nor while it still loads.
+        assert!(!sent(true).arrived(&state(3, 3)) && !sent(true).arrived(&state(2, 4)));
+        assert!(!sent(true).arrived(&There { loading: true, ..state(3, 4) }));
+        let paused = There { playing: false, ..state(3, 4) };
+        assert!(!sent(true).arrived(&paused) && sent(false).arrived(&paused));
+    }
+
+    #[test]
+    fn a_computer_lost_as_it_took_over_is_stopped_once_its_back() {
+        let now = Instant::now();
+        let lost = || {
+            let mut w = Where { sending: Some(Sending { serial: 1, n: 4, id: "aa".into(), song: song(3).id, playing: true }), ..Where::default() };
+            assert!(w.call(1, "aa", "Desk", true, now));
+            assert_eq!(w.lost_sending(2, now), None);
+            assert_eq!(w.lost_sending(1, now).as_deref(), Some("Desk"));
+            assert!(w.sending.is_none() && w.called.is_none());
+            w
+        };
+        assert!(lost().owes("aa", &state(3, 4), now + S));
+        let mut w = lost();
+        // Another computer, then this one with something else: it's its own by then.
+        assert!(!w.owes("bb", &state(3, 4), now + S));
+        assert!(!w.owes("aa", &state(2, 4), now + S) && !w.owes("aa", &state(3, 4), now + S));
+        assert!(!lost().owes("aa", &state(3, 4), now + S * 3600));
     }
 
     #[test]
