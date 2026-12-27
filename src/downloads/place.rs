@@ -181,7 +181,7 @@ mod tests {
             ("by_place", p.song(NOW, "d.m4a")),
             ("leads_out", PathBuf::from("../../x.m4a")),
         ]);
-        assert_eq!(paths(&songs), wanted.iter().map(|(k, v)| (*k, v.as_path())).collect());
+        assert_eq!(paths(&songs), wanted.iter().map(|(k, v)| (*k, v.as_path())).collect::<HashMap<_, _>>());
         assert!(songs.values().all(|e| e.kept_for == ["PL1"]), "nothing else of them changes");
         // Over again: nothing more to do, and all as it is.
         let before: HashMap<String, PathBuf> = songs.iter().map(|(id, e)| (id.clone(), e.path.clone())).collect();

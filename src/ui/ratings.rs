@@ -462,7 +462,7 @@ pub(super) fn row(ui: &Ui, track: &Track, liked: bool, hovered: bool) -> (Option
 }
 
 pub(super) fn player_button(app: &mut App, ui: &Ui, rect: Rect, track: &Track, size: f32, visible: bool) {
-    let disliked = app.ratings.get(&track.id) == Some(SongRating::Dislike);
+    let disliked = app.heard_disliked();
     let name = if disliked { crate::tr!("ui-remove-dislike") } else { crate::tr!("ui-dislike-song") };
     let resp = widgets::named(ui.interact(rect, ui.scope_id().with("dislike"), Sense::click()), name)
         .on_hover_text(name)
@@ -808,7 +808,7 @@ mod tests {
         use SongRating::*;
 
         let track = Track { id: "audio".into(), title: "Song".into(), stands_for: Some("video".into()), ..Default::default() };
-        let opts = widgets::RowOpts { number: None, show_album: false, plays_col: false, dur_w: 0.0, current: false, playing: false, accent: Color32::RED, time: 0.0, liked: false, added: None, pick: false, selected: None, remove: None, queue_remove: None, album_artists: false, replays: false, hidden: false, artist_col: false, swipe: false, grip: false };
+        let opts = widgets::RowOpts { number: None, show_album: false, plays_col: false, plays: None, dur_w: 0.0, current: false, playing: false, accent: Color32::RED, time: 0.0, liked: false, added: None, pick: false, selected: None, remove: None, queue_remove: None, album_artists: false, replays: false, hidden: false, artist_col: false, swipe: false, grip: false };
         let look = &crate::preset::active().app.row_look;
         // The neutral rating is only known after the account's reply.
         for (rating, icons) in [(None, true), (Some(Indifferent), true), (Some(Like), true), (Some(Dislike), true), (Some(Indifferent), false)] {

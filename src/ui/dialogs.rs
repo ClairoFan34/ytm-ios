@@ -175,6 +175,13 @@ impl App {
                 self.dialog = Some(question);
             }
         }
+        // Then the one about themes with an update.
+        if self.themes.updates.waits() {
+            let open = self.something_open(ctx) || self.mini.busy() || ctx.memory(|m| m.top_modal_layer()).is_some();
+            if let Some(question) = self.themes.updates.next_question(open) {
+                self.dialog = Some(question);
+            }
+        }
         if self.dialog.is_none() {
             if !self.download_confirmations.is_empty() {
                 self.draw_download_confirmation(ctx);
@@ -189,9 +196,70 @@ impl App {
             return;
         }
         self.draw_active_dialog(ctx);
-        if self.dialog.is_none() && (!self.download_confirmations.is_empty() || self.done_adds.waiting() || self.themes.link_waits()) {
+        // What waited for it is next, the window about an update of the app too.
+        if self.dialog.is_none() {
             ctx.request_repaint();
         }
+    }
+
+    /// The code a phone pairs by, and how long it's good for. False once it's closed, or a
+    /// phone has used it.
+    fn pair_phone_dialog(&mut self, ctx: &egui::Context) -> bool {
+        use crate::aerilink::CodeNow;
+        use egui::vec2;
+        let Some(code) = self.phones.code() else { return false };
+        let reached_at = self.phones.reached_at();
+        let accent = self.accent_color();
+        let id = egui::Id::unique("pair-phone");
+        widgets::modal_extras(ctx, id);
+        let modal = egui::Modal::new(id).frame(super::notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+            ui.set_width(440.0_f32.min(ctx.content_rect().width() - 48.0));
+            egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
+                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                ui.label(egui::RichText::new(crate::tr!("dialog-pair-phone-title")).font(theme::bold(22.0)).color(theme::text()));
+                ui.add_space(18.0);
+                ui.add(egui::Label::new(egui::RichText::new(crate::tr!("dialog-pair-phone-body")).font(theme::regular(14.0)).color(theme::text_dim())).wrap());
+                ui.add_space(18.0);
+                // As tall with a code as without, so the card stays as it is when its time is up.
+                let room = vec2(ui.available_width(), 88.0);
+                ui.allocate_ui_with_layout(room, egui::Layout::top_down(egui::Align::Center), |ui| {
+                    ui.set_min_height(room.y);
+                    match &code {
+                        CodeNow::Good { digits, left } => {
+                            let (a, b) = digits.split_at(digits.len() / 2);
+                            ui.label(egui::RichText::new(format!("{a} {b}")).font(theme::bold(44.0)).color(theme::text()));
+                            ui.add_space(8.0);
+                            let left = super::fmt_time(left.as_secs_f32().ceil() as u32);
+                            ui.label(egui::RichText::new(crate::tr!("dialog-pair-phone-left", time = left.as_str())).font(theme::regular(13.0)).color(theme::text_dim()));
+                        }
+                        CodeNow::Out => {
+                            ui.add_space(32.0);
+                            ui.label(egui::RichText::new(crate::tr!("dialog-pair-phone-out")).font(theme::regular(14.0)).color(theme::text()));
+                        }
+                    }
+                });
+                if !reached_at.is_empty() {
+                    ui.add_space(14.0);
+                    let line = crate::tr!("dialog-pair-phone-address", count = reached_at.len(), address = reached_at.join(", "));
+                    ui.vertical_centered(|ui| ui.add(egui::Label::new(egui::RichText::new(line).font(theme::regular(12.0)).color(theme::text_faint())).wrap()));
+                }
+                ui.add_space(18.0);
+                if code == CodeNow::Out {
+                    let (again, _, cancel) = dialog_buttons(ui, crate::tr!("dialog-pair-phone-new"), None, true, accent);
+                    return (again, cancel);
+                }
+                let row = vec2(ui.available_width(), 38.0);
+                let cancel = ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::pill(ui, crate::tr!("ui-cancel"), None, false).clicked());
+                (false, cancel.inner)
+            }).inner
+        });
+        let (again, cancel) = modal.inner;
+        if again {
+            self.phones.new_code();
+        }
+        // The time left counts down.
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        !cancel && !dismissed(&modal)
     }
 
     fn draw_active_dialog(&mut self, ctx: &egui::Context) {
@@ -229,6 +297,12 @@ impl App {
                 }
                 Some(false) => self.dialog = None,
                 None => {}
+            }
+            return;
+        }
+        if matches!(self.dialog, Some(Dialog::PairPhone)) {
+            if !self.pair_phone_dialog(ctx) {
+                self.dialog = None;
             }
             return;
         }
@@ -332,25 +406,17 @@ impl App {
                 });
                 (body_done, closed) = (sheet.inner, sheet.closed);
             } else if !song_changed {
-                let id = egui::Id::unique(("lyrics-search-window", d.video_id.as_str()));
                 let mut open = true;
                 let size = egui::vec2(440.0_f32.min(ctx.content_rect().width() - 48.0), (ctx.content_rect().height() - 120.0).clamp(360.0, 620.0).min(if super::phone::sideways() { ctx.content_rect().height() - 64.0 } else { f32::INFINITY }));
-                let window = egui::Window::new(crate::tr!("dialog-lyrics-title"))
-                    .id(id)
-                    .fixed_size(size)
-                    .collapsible(false)
-                    .resizable(false)
-                    .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-                    .open(&mut open)
-                    .show(ctx, |ui| {
-                        egui::Frame::new().inner_margin(egui::Margin { left: 22, right: 22, top: 6, bottom: 18 }).show(ui, |ui| {
-                            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-                            // The window sizes to what it holds: a set height, so the
-                            // results list below the buttons has the rest of it.
-                            ui.set_height(size.y - 24.0);
-                            body_done = self.manual_lyrics_dialog(ui, d, accent);
-                        });
+                let window = manual_lyrics_window(&d.video_id, size, &mut open).show(ctx, |ui| {
+                    egui::Frame::new().inner_margin(egui::Margin { left: 22, right: 22, top: 6, bottom: 18 }).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                        // The window sizes to what it holds: a set height, so the
+                        // results list below the buttons has the rest of it.
+                        ui.set_height(size.y - 24.0);
+                        body_done = self.manual_lyrics_dialog(ui, d, accent);
                     });
+                });
                 closed = window.is_none() || !open || ctx.input(|i| i.key_pressed(egui::Key::Escape));
             }
             if lyrics_search_stays(song_changed, body_done, closed) {
@@ -359,6 +425,7 @@ impl App {
             return;
         }
         let mut done = false;
+        let updates;
         let heading = match &dialog {
             Dialog::PickPlaylist { .. } => crate::tr!("ui-add-playlist"),
             Dialog::NewPlaylist { .. } => crate::tr!("ui-new-playlist"),
@@ -372,12 +439,17 @@ impl App {
             Dialog::ConfirmClearCache => crate::tr!("settings-clear-cache"),
             Dialog::ConfirmDeleteDownloads => crate::tr!("storage-delete-downloads"),
             Dialog::ConfirmClearHistory => crate::tr!("settings-clear-history"),
+            Dialog::PairPhone => crate::tr!("dialog-pair-phone-title"),
             Dialog::ConfirmSource(_) => crate::tr!("dialog-add-source"),
             Dialog::ConfirmTheme(_) => crate::tr!("dialog-theme-link-title"),
             Dialog::ConfirmAddDuplicates { .. } => crate::tr!("dialog-add-duplicates-title"),
             Dialog::Collaborate { .. } => crate::tr!("ui-collaborate"),
             Dialog::SongInfo { .. } => crate::tr!("ui-song-info"),
             Dialog::Description { title, .. } => title.as_str(),
+            Dialog::ThemeUpdates(asked) => {
+                updates = super::theme_updates::updates_heading(asked);
+                updates.as_str()
+            }
             Dialog::ManualLyrics(_) => crate::tr!("dialog-lyrics-title"),
             Dialog::AlbumCover(_) => crate::tr!("ui-preview-album-cover"),
         }.to_owned();
@@ -405,7 +477,8 @@ impl App {
                 Dialog::ManualLyrics(_) => 9,
                 Dialog::PickFolder { .. } => 10,
                 Dialog::NameFolder { .. } => 11,
-                Dialog::ConfirmDelete { .. } | Dialog::ConfirmRemoveFolder { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmDeleteDownloads | Dialog::ConfirmClearHistory | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => 6,
+                Dialog::ThemeUpdates(_) => 12,
+                Dialog::ConfirmDelete { .. } | Dialog::ConfirmRemoveFolder { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmDeleteDownloads | Dialog::ConfirmClearHistory | Dialog::PairPhone | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => 6,
             },
         ));
         // The same modal card as "Delete playlist?" and the update dialog.
@@ -627,12 +700,15 @@ impl App {
                         done = song_info_dialog(ui, track, credits, audio.as_ref());
                     }
                     Dialog::Description { text, .. } => done = description_dialog(ui, text),
-                    Dialog::ManualLyrics(_) | Dialog::ConfirmDelete { .. } | Dialog::ConfirmRemoveFolder { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmDeleteDownloads | Dialog::ConfirmClearHistory | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
+                    Dialog::ThemeUpdates(asked) => done = self.theme_updates_dialog(ui, asked, accent),
+                    Dialog::ManualLyrics(_) | Dialog::ConfirmDelete { .. } | Dialog::ConfirmRemoveFolder { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmDeleteDownloads | Dialog::ConfirmClearHistory | Dialog::PairPhone | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
                 }
         });
         let dismissed = modal.closed || modal.escaped;
         if !done && !dismissed {
             self.dialog = Some(dialog);
+        } else if let Dialog::ThemeUpdates(asked) = &dialog {
+            self.themes.updates.saw(asked);
         } else if let Dialog::EditPlaylist { cover: Some(NewCover::Picked(uri, _)), .. } = &dialog {
             ctx.forget_image(uri);
         }
@@ -1039,6 +1115,19 @@ pub(super) fn duplicates_body(playlist: &str, duplicates: &[String]) -> String {
     crate::tr!("dialog-add-duplicates-body", title = playlist, songs = songs.as_str(), count = duplicates.len(), more = duplicates.len() - shown)
 }
 
+/// The "Search lyrics" window, kept on `Order::Foreground` like `egui::Modal` so the
+/// seek bar's `Order::Middle` overlays (waveform, heatmap, knob) stay behind it.
+fn manual_lyrics_window<'open>(video_id: &str, size: egui::Vec2, open: &'open mut bool) -> egui::Window<'open> {
+    egui::Window::new(crate::tr!("dialog-lyrics-title"))
+        .id(egui::Id::unique(("lyrics-search-window", video_id)))
+        .order(egui::Order::Foreground)
+        .fixed_size(size)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .open(open)
+}
+
 /// Cancel, an optional middle pill and a primary button, right-aligned:
 /// (primary clicked, middle clicked, cancel clicked).
 /// Whether the lyrics search stays open: not once another song plays, its body is done
@@ -1210,8 +1299,8 @@ fn done_button(ui: &mut Ui) -> bool {
 }
 
 /// Which playlists the Add to playlist dialog ticks: what YouTube Music says already
-/// has the song (`initial`), and what's currently ticked in the dialog (`on`). Changes
-/// stay local until Done commits the diff.
+/// has the song (`initial`; until it answers, the one the app knows of, if any), and what's
+/// currently ticked in the dialog (`on`). Changes stay local until Done commits the diff.
 pub(super) struct Ticks {
     initial: HashSet<String>,
     pub on: HashSet<String>,
@@ -1244,6 +1333,12 @@ impl Ticks {
         Ticks { initial: HashSet::new(), on: HashSet::new(), known, held: false }
     }
 
+    /// One song's, YouTube Music being asked which playlists have it. `has`: one that does.
+    pub fn asking(has: Option<String>) -> Self {
+        let initial = HashSet::from_iter(has);
+        Ticks { on: initial.clone(), initial, known: Membership::Asking, held: false }
+    }
+
     /// Playlist `id` has the song after all (an untick undone or refused): ticked again.
     /// Only where unticks take songs out, one song's, YouTube having said which have it.
     pub fn put_back(&mut self, id: &str) {
@@ -1260,15 +1355,15 @@ impl Ticks {
     }
 
     /// YouTube Music's answer: the playlists that have the song, or `None` if it didn't
-    /// say. Ones ticked meanwhile stay.
+    /// say. Ones ticked meanwhile stay, and so does the one known to have it, or its untick.
     pub fn answered(&mut self, ids: Option<HashSet<String>>) {
         if self.known != Membership::Asking {
             return;
         }
         match ids {
             Some(ids) => {
-                self.on.extend(ids.iter().cloned());
-                self.initial = ids;
+                self.on.extend(ids.difference(&self.initial).cloned());
+                self.initial.extend(ids);
                 self.known = Membership::Known;
             }
             None => self.known = Membership::AddOnly,
@@ -1311,11 +1406,7 @@ impl Ticks {
     /// Playlists newly ticked and newly unticked since the dialog opened.
     fn diff(&self) -> (Vec<String>, Vec<String>) {
         let mut added: Vec<String> = self.on.difference(&self.initial).cloned().collect();
-        let mut removed: Vec<String> = if self.known == Membership::Known {
-            self.initial.difference(&self.on).cloned().collect()
-        } else {
-            Vec::new()
-        };
+        let mut removed: Vec<String> = self.initial.difference(&self.on).cloned().collect();
         added.sort();
         removed.sort();
         (added, removed)
@@ -1476,6 +1567,12 @@ fn question(ctx: &egui::Context, heading: &str, body: &str, label: &str, accent:
     } else {
         None
     }
+}
+
+/// Whether `modal` was closed without an answer. Escape is for the one on top only: under
+/// another, it stays.
+fn dismissed<T>(modal: &egui::ModalResponse<T>) -> bool {
+    modal.should_close() || modal.is_top_modal && modal.response.ctx.input(|i| i.key_pressed(egui::Key::Escape))
 }
 
 /// A question like "Delete playlist?" as a modal card, its answer in red: Some(true)
@@ -1701,6 +1798,38 @@ mod tests {
         assert!(!lyrics_search_stays(false, false, true));
     }
 
+    /// The lyrics search window sits on `Order::Foreground` (like `egui::Modal`), so the
+    /// seek bar's `Order::Middle` waveform/knob overlays stay behind it even when moved to
+    /// the top of their order.
+    #[test]
+    fn lyrics_search_window_stays_above_middle_overlays() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0));
+        let mut open = true;
+        let mut window_layer = None;
+        let mut window_rect = None;
+        for _ in 0..2 {
+            let raw = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                let window = super::manual_lyrics_window("song-1", egui::vec2(440.0, 480.0), &mut open)
+                    .show(ui.ctx(), |ui| ui.label("results"))
+                    .expect("lyrics search window is open");
+                window_layer = Some(window.response.layer_id);
+                window_rect = Some(window.response.rect);
+                let overlay = egui::Area::new(egui::Id::unique("seek-knob-hit"))
+                    .order(egui::Order::Middle)
+                    .fixed_pos(egui::Pos2::ZERO)
+                    .show(ui.ctx(), |ui| ui.allocate_exact_size(screen.size(), egui::Sense::hover()));
+                ui.ctx().move_to_top(overlay.response.layer_id);
+            });
+            out.textures_delta.clear();
+        }
+        let layer = window_layer.unwrap();
+        assert_eq!(layer.order, egui::Order::Foreground);
+        assert!(layer.order > egui::Order::Middle);
+        assert_eq!(ctx.layer_id_at(window_rect.unwrap().center()), Some(layer));
+    }
+
     fn songs(ids: &[&str]) -> Vec<Track> {
         ids.iter().map(|id| Track { id: (*id).to_owned(), ..Default::default() }).collect()
     }
@@ -1763,6 +1892,30 @@ mod tests {
         assert!(dialog.is_some());
     }
 
+    /// Escape closes one dialog at a time: the one under another isn't answered with it,
+    /// whichever of the two was opened first.
+    #[test]
+    fn escape_is_for_the_dialog_on_top() {
+        for order in [["a", "b"], ["b", "a"]] {
+            let ctx = egui::Context::default();
+            let mut open = order.to_vec();
+            let mut frame = |escape: bool| {
+                let key = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+                let input = egui::RawInput { events: escape.then_some(key).into_iter().collect(), ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| {
+                    open.retain(|id| !super::dismissed(&egui::Modal::new(egui::Id::unique(*id)).show(ui.ctx(), |ui| ui.label("modal"))));
+                });
+                out.textures_delta.clear();
+                open.clone()
+            };
+            frame(false);
+            assert_eq!(frame(false), order);
+            assert_eq!(frame(true), order[..1]);
+            assert_eq!(frame(false), order[..1]);
+            assert!(frame(true).is_empty());
+        }
+    }
+
     #[test]
     fn ticks_diff_tracks_added_and_removed_when_known() {
         let mut ticks = Ticks::new(Membership::Asking);
@@ -1807,6 +1960,28 @@ mod tests {
         assert_eq!(ticks.tick("PL3"), Tick::On);
         ticks.held = false;
         assert_eq!(ticks.diff(), (vec!["PL2".to_owned()], vec![]));
+    }
+
+    #[test]
+    fn a_playlist_known_to_have_the_song_is_ticked_before_the_answer() {
+        let has = || Ticks::asking(Some("PL1".into()));
+        // The answer lags the add, lists it, or never comes: Done adds it no second time.
+        for ids in [Some(HashSet::new()), Some(HashSet::from(["PL1".into()])), None] {
+            let mut ticks = has();
+            assert_eq!(ticks.tick("PL1"), Tick::On);
+            assert_eq!(ticks.diff(), (vec![], vec![]));
+            ticks.answered(ids.clone());
+            assert_eq!(ticks.tick("PL1"), Tick::On);
+            assert_eq!(ticks.diff(), (vec![], vec![]));
+            ticks.toggle("PL1");
+            assert_eq!(ticks.diff(), (vec![], vec!["PL1".to_owned()]));
+
+            // Unticked before the answer, it stays that way.
+            let mut ticks = has();
+            ticks.toggle("PL1");
+            ticks.answered(ids);
+            assert_eq!(ticks.diff(), (vec![], vec!["PL1".to_owned()]));
+        }
     }
 
     fn playlist(id: &str, kept: bool, count: usize) -> DownloadConfirmation {

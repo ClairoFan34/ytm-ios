@@ -22,14 +22,15 @@ impl App {
         }
     }
 
-    /// What's playing, as Discord would get it, paused or not.
+    /// What's playing, as Discord would get it, paused or not. Nothing for a song that only
+    /// exists on a paired phone (`can_be_named`).
     pub(super) fn discord_presence(&self) -> Option<crate::discord::Presence> {
-        let t = self.playing_track()?;
+        let t = self.playing_track().filter(|t| can_be_named(t))?;
         let now = crate::unix_ms() as i64;
         // In real time: a song at 2x is over in half its length.
         let speed = self.audio.status.speed() as f64;
         let start_ms = now - (self.audio.status.position().as_millis() as f64 / speed) as i64;
-        let dur = (self.audio.status.duration_ms.load(Ordering::Relaxed) as f64 / speed) as i64;
+        let dur = (self.audio.status.duration().map_or(0.0, |d| d.as_millis() as f64) / speed) as i64;
         Some(crate::discord::Presence {
             video_id: t.id.clone(),
             title: t.title.clone(),
@@ -137,7 +138,8 @@ impl App {
             artist: t.artist_line(),
             cover: None,
         };
-        let (art, id, generation) = (backend::art_url(&t), t.id, self.generation);
+        let art = if crate::covers::hidden() { None } else { backend::art_url(&t) };
+        let (id, generation) = (t.id, self.generation);
         n.expect(generation);
         let dir = self.backend.data_dir().join("notification-cover");
         let http = self.backend.http();
@@ -157,6 +159,8 @@ impl App {
                 .ok(),
                 None => None,
             };
+            // Covers may have been hidden while it downloaded.
+            let cover = cover.filter(|_| !crate::covers::hidden());
             n.show(generation, crate::notify::Song { cover, ..song });
         });
     }
@@ -186,7 +190,7 @@ impl App {
             cover_url: track.and_then(backend::art_url),
             playing: self.playing(),
             liked: self.heard_liked(),
-            disliked: track.is_some_and(|t| self.ratings.get(&t.id) == Some(crate::ytm::SongRating::Dislike)),
+            disliked: self.heard_disliked(),
             repeat: match self.queue.repeat {
                 super::Repeat::Off => crate::remote::RepeatMode::Off,
                 super::Repeat::All => crate::remote::RepeatMode::All,
@@ -246,7 +250,7 @@ impl App {
             return;
         }
         // A song's music video picked on its switch is still that song.
-        let Some(t) = self.heard_song().filter(|_| self.playing() && !self.buffering) else { return };
+        let Some(t) = self.heard_song().filter(|_| counts_here(self.playing(), self.buffering, self.phone_plays())) else { return };
         let pos = self.audio.status.position();
         let dur = Duration::from_millis(self.audio.status.duration_ms.load(Ordering::Relaxed));
         let now = crate::unix_secs() as i64;
@@ -298,7 +302,7 @@ impl App {
     /// How long until the playing song has played enough to scrobble, while it hasn't yet:
     /// the hidden window wakes for it then (`sync_scrobbles`).
     pub(super) fn scrobble_wait(&self) -> Option<Duration> {
-        if (self.lastfm_user.is_none() && self.listenbrainz_user.is_none()) || !self.playing() || self.buffering {
+        if (self.lastfm_user.is_none() && self.listenbrainz_user.is_none()) || !counts_here(self.playing(), self.buffering, self.phone_plays()) {
             return None;
         }
         let (generation, done) = self.scrobble?;
@@ -419,19 +423,15 @@ impl App {
             // An idle app doesn't repaint on its own: wake up when the next check is due.
             ctx.request_repaint_after(Duration::from_secs_f64((next - now).max(0.5) + 0.1));
         }
-        match u.state() {
-            State::Ready { version, .. } if !self.update_announced => {
-                self.update_announced = true;
-                self.notes_dialog = Some(notes::NotesDialog { version, ready: true });
-            }
-            // A packaged copy (.deb, .rpm, Arch, Flatpak): once per version, not every launch (the sidebar keeps saying so).
-            // An iPhone's app may stay open for weeks: every version there, not only a launch's first.
-            State::Available { version, .. } if (!self.update_announced || cfg!(target_os = "ios")) && self.update_seen.as_ref() != Some(&version) => {
-                self.update_announced = true;
+        let state = u.state();
+        // An iPhone's app may stay open for weeks: every version there, not only a launch's first.
+        let announced = self.update_announced && !cfg!(target_os = "ios");
+        if let Some(version) = to_announce(&state, announced, self.update_seen.as_deref(), self.dialog.is_some()) {
+            self.update_announced = true;
+            if matches!(state, State::Available { .. }) {
                 self.update_seen = Some(version.clone());
-                self.notes_dialog = Some(notes::NotesDialog { version, ready: true });
             }
-            _ => {}
+            self.notes_dialog = Some(notes::NotesDialog { version, ready: true });
         }
     }
 
@@ -832,9 +832,48 @@ fn tray_click_toggles(last: &mut Option<std::time::Instant>, now: std::time::Ins
     true
 }
 
+/// The update to open the window about now: not over a dialog (`open`), which one press of
+/// Escape would close along with it, but once that's closed.
+fn to_announce(state: &crate::update::State, announced: bool, seen: Option<&str>, open: bool) -> Option<String> {
+    use crate::update::State;
+    match state {
+        _ if announced || open => None,
+        State::Ready { version, .. } => Some(version.clone()),
+        // A packaged copy (.deb, .rpm, Arch, Flatpak): once per version, not every launch (the sidebar keeps saying so).
+        State::Available { version, .. } if seen != Some(version) => Some(version.clone()),
+        _ => None,
+    }
+}
+
+/// Whether what plays is this computer's to scrobble. What a phone plays is shown here as if
+/// it were, but the phone tells Last.fm and ListenBrainz of it.
+fn counts_here(playing: bool, buffering: bool, on_phone: bool) -> bool {
+    playing && !buffering && !on_phone
+}
+
+/// Whether other services may be told of `t`. A song that only exists on a paired phone comes
+/// without an id, and is shown here under the phone's name, which is nobody else's business.
+pub(super) fn can_be_named(t: &crate::model::Track) -> bool {
+    !t.id.is_empty()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_song_only_on_the_phone_isnt_told_to_other_services() {
+        let song = |id: &str| crate::model::Track { id: id.into(), title: "A song on Pocket".into(), ..Default::default() };
+        assert!(!can_be_named(&song("")));
+        assert!(can_be_named(&song("dQw4w9WgXcQ")), "whatever its title is");
+    }
+
+    #[test]
+    fn what_a_phone_plays_isnt_scrobbled_here() {
+        assert!(counts_here(true, false, false));
+        assert!(!counts_here(true, false, true));
+        assert!(!counts_here(false, false, false) && !counts_here(true, true, false));
+    }
 
     /// The repaint delays egui asks the window for after the tray's wake, once an idle app
     /// (paused, in the tray) runs `pass` in the pass that sees the click and the ones after.
@@ -917,5 +956,20 @@ mod tests {
         assert!(back_from_tray(true, &mut left));
         // Once only.
         assert!(!back_from_tray(true, &mut left));
+    }
+
+    #[test]
+    fn an_update_waits_for_the_dialog_on_screen() {
+        use crate::update::State;
+        let ready = State::Ready { version: "9.0.0".into(), installer: Default::default() };
+        let available = State::Available { version: "9.0.0".into(), url: String::new() };
+        for state in [&ready, &available] {
+            assert_eq!(to_announce(state, false, None, true), None);
+            assert_eq!(to_announce(state, false, None, false).as_deref(), Some("9.0.0"));
+            assert_eq!(to_announce(state, true, None, false), None);
+        }
+        assert_eq!(to_announce(&available, false, Some("9.0.0"), false), None);
+        assert_eq!(to_announce(&available, false, Some("8.0.0"), false).as_deref(), Some("9.0.0"));
+        assert_eq!(to_announce(&State::Checking, false, None, false), None);
     }
 }

@@ -488,7 +488,7 @@ pub(super) struct Dialog<R> {
     pub inner: R,
     /// Dismissed: a click outside, Esc, or a swipe down.
     pub closed: bool,
-    /// Esc, whatever is over the dialog. Never a sheet's.
+    /// Esc, with nothing over the dialog. Never a sheet's.
     pub escaped: bool,
     /// Pressed beside it, on a desktop.
     pub pressed_outside: bool,
@@ -505,7 +505,7 @@ pub(super) fn dialog<R>(ctx: &egui::Context, id: Id, width: f32, margin: egui::M
         });
         let pressed_outside = modal.is_top_modal
             && ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::PointerButton { pos, pressed: true, .. } if !modal.response.rect.contains(*pos))));
-        let (closed, escaped) = (modal.should_close(), ctx.input(|i| i.key_pressed(egui::Key::Escape)));
+        let (closed, escaped) = (modal.should_close(), modal.is_top_modal && ctx.input(|i| i.key_pressed(egui::Key::Escape)));
         return Dialog { inner: modal.inner, closed, escaped, pressed_outside };
     }
     let id = id.with("sheet");

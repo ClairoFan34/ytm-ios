@@ -204,10 +204,10 @@ pub(super) fn update(app: &mut App, ctx: &egui::Context, area: Rect) {
     if app.row_drag.is_some() || super::row_swipe::holds(ctx) || egui::Popup::is_any_open(ctx) || super::sheet::any_open(ctx) {
         s.finger = None;
     }
-    let (cover, pills) = (super::cover_swipe::cover_at(ctx), super::phone::sliding_pills(ctx));
+    let (cover, pills, chips) = (super::cover_swipe::cover_at(ctx), super::phone::sliding_pills(ctx), super::phone::sliding_chips(ctx));
     let events = ctx.input(|i| i.events.clone());
     let was_held = s.held();
-    let starts = |p: Pos2| area.contains(p) && !cover.contains(p) && !pills.contains(p) && ctx.layer_id_at(p).is_none_or(|l| l == super::nowplaying::layer());
+    let starts = |p: Pos2| area.contains(p) && !cover.contains(p) && !pills.contains(p) && !chips.contains(p) && ctx.layer_id_at(p).is_none_or(|l| l == super::nowplaying::layer());
     let went = s.feed(&events, now, shows, lyrics, starts);
     if s.held() && !was_held {
         // From the lyrics or the list, which would scroll with it.

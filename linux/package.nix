@@ -21,6 +21,7 @@
   libxrandr,
   openssl,
   pulseaudio,
+  sqlite,
   vulkan-loader,
   wayland,
   webkitgtk_4_1,
@@ -63,6 +64,7 @@ rustPlatform.buildRustPackage {
     libxi
     libxrandr
     openssl
+    sqlite
     vulkan-loader
     wayland
     webkitgtk_4_1
@@ -98,9 +100,14 @@ rustPlatform.buildRustPackage {
     install -Dm644 LICENSE $out/share/licenses/ytm-rs/LICENSE
   '';
 
+  checkFlags = [
+    # requires network
+    "--skip=sources::tests::the_proxys_own_name_may_lead_home"
+  ];
+
   meta = {
     description = "Aeri, a native YouTube Music client";
-    homepage = "https://github.com/grapedjuice/ytm-rs";
+    homepage = "https://github.com/grapedjuice/aeri";
     license = lib.licenses.gpl3Only;
     mainProgram = "ytm-rs";
     platforms = lib.platforms.linux;

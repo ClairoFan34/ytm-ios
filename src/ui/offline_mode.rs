@@ -10,12 +10,12 @@
 //! While it's on, Library › Downloads stands in for every page of the account's.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::Ui;
 
+use super::hidden::Hidden;
 use super::{App, LibTab, ONLINE_WAIT_FIRST, ONLINE_WAIT_MOST, Page, pages};
 use crate::backend::Req;
 use crate::model::Track;
@@ -50,7 +50,7 @@ pub(super) struct OfflineMode {
     was: bool,
     untouched: bool,
     /// Songs of the queue it passes over, as last looked: for what's drawn every frame.
-    passed: RefCell<Option<(Instant, Arc<HashSet<String>>)>>,
+    passed: RefCell<Option<(Instant, Arc<Hidden>)>>,
 }
 
 /// What changed by itself.
@@ -263,19 +263,19 @@ impl App {
 
     /// The queue's songs that Next and the end of a song go past: the hidden ones and, in
     /// offline mode, those not on the phone.
-    pub(super) fn passed_over(&self) -> Arc<HashSet<String>> {
+    pub(super) fn passed_over(&self) -> Arc<Hidden> {
         if !self.offline_mode.on() {
-            return self.hidden_tracks.clone();
+            return Arc::clone(&self.hiding);
         }
-        let mut all = HashSet::clone(&self.hidden_tracks);
-        all.extend(self.queue.entries.iter().map(|e| &e.track).filter(|t| !self.plays_offline(t)).map(|t| t.id.clone()));
+        let mut all = Hidden::clone(&self.hiding);
+        all.songs.extend(self.queue.entries.iter().map(|e| &e.track).filter(|t| !self.plays_offline(t)).map(|t| t.id.clone()));
         let all = Arc::new(all);
         *self.offline_mode.passed.borrow_mut() = Some((Instant::now(), all.clone()));
         all
     }
 
     /// [`Self::passed_over`] as it was up to a second ago, to draw by.
-    pub(super) fn passed_over_lately(&self) -> Arc<HashSet<String>> {
+    pub(super) fn passed_over_lately(&self) -> Arc<Hidden> {
         if self.offline_mode.on()
             && let Some((at, all)) = &*self.offline_mode.passed.borrow()
             && at.elapsed() < Duration::from_secs(1)

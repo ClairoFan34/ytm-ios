@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use egui::emath::GuiRounding as _;
 use egui::{Align2, Color32, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 
+use super::song_sound::{Tempo, Vibe};
 use super::widgets::{self, icon_at, icon_button, named, paint_cover, text_at};
 use super::{Action, App, LibTab, NpTab, Page, Repeat, fmt_time, row_drag};
 use crate::link::{self, Link};
@@ -296,6 +297,7 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) {
     // One colour, even where Windows' material would otherwise show through.
     if app.flat_bg {
         painter.rect_filled(screen, 0.0, base_color(app));
+        theme::set_behind(base_color(app));
         return;
     }
     let mode = page_mode(look);
@@ -307,10 +309,18 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) {
     // Windows' material shows through instead of the theme's colour, lightly tinted.
     if crate::backdrop::shows() {
         painter.rect_filled(screen, 0.0, if light { Color32::from_white_alpha(40) } else { Color32::from_black_alpha(40) });
+        // Windows' dark material, over a bright desktop.
+        theme::set_behind(Color32::from_gray(44));
         return;
     }
     let art = matches!(mode, BgMode::Kawarp | BgMode::CoverStatic | BgMode::CoverFullbleed);
     let bg = app.bg.as_ref().filter(|_| art);
+    theme::set_behind(match (&bg, mode) {
+        // Where the lists start, under little of the shade below.
+        (Some(bg), _) => Color32::from_gray((bg.light() * dim * (1.0 - PAGE_SHADE_TOP) * 255.0) as u8),
+        (None, BgMode::Solid) => base_color(app),
+        _ => theme::over(theme::with_alpha(app.accent_color(), 0.18 * dim / 0.5), look.solid()),
+    });
     // The art is drawn opaque over all of it (alpha 1): the colour would never show.
     if bg.is_none() {
         painter.rect_filled(screen, 0.0, base_color(app));
@@ -353,7 +363,7 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) {
         }
     } else if mode != BgMode::Solid {
         // Keep text readable: darken toward the bottom and under the sidebar.
-        vgradient(&painter, screen, theme::shade(0.12), theme::shade(0.55));
+        vgradient(&painter, screen, theme::shade(PAGE_SHADE_TOP), theme::shade(0.55));
     }
     // A theme's own gradients over the pages.
     // A wash meant for dark pages would only dirty light ones.
@@ -511,10 +521,40 @@ fn cover_play_rect(cover: Rect) -> Rect {
     Rect::from_center_size(cover.center(), Vec2::splat(side))
 }
 
+/// The gaps around the sidebar's divider in a window too low for the usual ones.
+const LOW_GAP: f32 = 8.0;
+
+/// What fits of the signed-out sidebar's prompt.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SignInRoom {
+    /// The gaps tighten and the divider above Settings goes, for the prompt to fit.
+    low: bool,
+    note: bool,
+    button: bool,
+}
+
+/// How the prompt fits in `room`, from under the sidebar's rows to above Settings and its
+/// divider (`divider_h`): its note (`note_h`, the gap after it included) and its button. The
+/// button comes first: it's what the prompt is for. `t`: how far the sidebar is folded to its rail.
+fn sign_in_room(room: f32, note_h: f32, button_h: f32, t: f32, divider_h: f32) -> SignInRoom {
+    // The rail has no note.
+    let note_h = if t < 0.5 { note_h } else { 0.0 };
+    let usual = room - 1.0 - 14.0 - (14.0 - 4.0 * t);
+    if usual >= note_h + button_h {
+        return SignInRoom { low: false, note: true, button: true };
+    }
+    let tight = room - 1.0 - 2.0 * LOW_GAP + divider_h;
+    SignInRoom { low: true, note: tight >= note_h + button_h, button: tight >= button_h }
+}
+
 /// The expanded sidebar's width where the theme sets none and it was never dragged (points).
 pub const SIDEBAR_W: f32 = 236.0;
 
-/// The least the player bar's title gets before the thumbs-down makes way for it.
+/// How much the shade over a dark page's art takes at its top, where it's least.
+const PAGE_SHADE_TOP: f32 = 0.12;
+
+/// The least the player bar's title gets before the thumbs-down, and then other buttons,
+/// make way for it.
 const MIN_TITLE_W: f32 = 80.0;
 /// The least of an album name the player bar's byline shows after the artists.
 const ALBUM_MIN_W: f32 = 48.0;
@@ -768,7 +808,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             *go_to = Some(page);
         }
     };
-    nav(ui, icon::HOUSE, crate::tr!("settings-home"), Page::Home, p == Page::Home, &mut go_to);
+    nav(ui, icon::HOUSE, crate::tr!("settings-home"), Page::Home, matches!(p, Page::Home | Page::ListenAgain(_)), &mut go_to);
     nav(ui, icon::COMPASS, crate::tr!("nav-explore"), Page::Explore, matches!(p, Page::Explore | Page::NewReleases | Page::Mood(_)), &mut go_to);
     nav(ui, icon::LIBRARY, crate::tr!("nav-library"), Page::Library(LibTab::Playlists), matches!(p, Page::Library(_)), &mut go_to);
     let jam_label = match app.jam.member_count() {
@@ -776,13 +816,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         _ => crate::tr!("nav-listen-together").to_owned(),
     };
     nav(ui, icon::USERS, &jam_label, Page::Jam, p == Page::Jam, &mut go_to);
-
-    ui.add_space(14.0);
-    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-    if !item.hide_divider {
-        ui.painter().rect_filled(line, 0.0, theme::glass(0.08));
-    }
-    ui.add_space(14.0 - 4.0 * t);
+    nav(ui, icon::CHART, crate::tr!("nav-recap"), Page::Recap, p == Page::Recap, &mut go_to);
 
     let transferring = super::transfer::sidebar_visible(app, ui.input(|i| i.time));
     // A downloaded update (Restart), or for a packaged copy a new one that's out (its notes).
@@ -798,24 +832,40 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     let card_h = |h: f32| 6.0 + ui.spacing().item_spacing.y + h;
     let divider_h = if item.hide_divider { 0.0 } else { 1.0 + 16.0 + ui.spacing().item_spacing.y };
     let bottom_h = nav_h + 8.0 + divider_h + if transferring { card_h(58.0) } else { 0.0 } + if ready.is_some() { card_h(52.0) } else { 0.0 };
+    // The Library page asks to sign in itself (all but Downloads, which needs no account): two
+    // prompts side by side would be one too many.
+    let asks = !app.logged_in && !matches!(&p, Page::Library(tab) if *tab != LibTab::Downloads);
+    let ask = asks.then(|| {
+        let note_h = widgets::galley_wrapped(ui, crate::tr!("nav-sign-in-playlists"), egui::TextStyle::Body.resolve(ui.style()), theme::text_dim(), ui.available_width(), usize::MAX).size().y;
+        sign_in_room(ui.available_height() - bottom_h - ui.spacing().item_spacing.y, note_h + ui.spacing().item_spacing.y + 8.0, if t < 0.5 { 38.0 } else { nav_h }, t, divider_h)
+    });
+    let low = ask.is_some_and(|a| a.low);
+    let (above, below) = if low { (LOW_GAP, LOW_GAP) } else { (14.0, 14.0 - 4.0 * t) };
+    let bottom_h = if low { bottom_h - divider_h } else { bottom_h };
+
+    ui.add_space(above);
+    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    // With nothing under it, the one above Settings is enough.
+    if !item.hide_divider && (app.logged_in || asks) {
+        ui.painter().rect_filled(line, 0.0, theme::glass(0.08));
+    }
+    ui.add_space(below);
     let list_h = (ui.available_height() - bottom_h).max(0.0);
     let bars = if t > 0.0 { egui::scroll_area::ScrollBarVisibility::AlwaysHidden } else { egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded };
     ui.allocate_ui(vec2(ui.available_width(), list_h), |ui| {
         if !app.logged_in {
-            // The Library page asks itself (all but Downloads, which needs no account): two
-            // prompts side by side would be one too many.
-            if matches!(&p, Page::Library(tab) if *tab != LibTab::Downloads) {
-                return;
-            }
-            // In a low window it scrolls, as the playlists do, rather than run under Settings: no
-            // taller than the room left (a scroll area is 64 pt at least, unless told otherwise).
+            // In a low window the note goes, then the button too rather than run under Settings.
+            let Some(ask) = ask.filter(|a| a.button) else { return };
+            // No taller than the room left (a scroll area is 64 pt at least, unless told otherwise).
             // The note and the rail's icon scroll apart: the note's offset would clip the icon.
             egui::ScrollArea::vertical().id_salt(("sidebar-sign-in", t < 0.5)).auto_shrink(false).min_scrolled_height(0.0).scroll_bar_visibility(bars).show(ui, |ui| {
                 // Too wide to squeeze: cross-fade the message and the rail's icon.
                 if t < 0.5 {
                     ui.multiply_opacity(1.0 - 2.0 * t);
-                    widgets::note(ui, crate::tr!("nav-sign-in-playlists"), egui::TextStyle::Body.resolve(ui.style()), theme::text_dim());
-                    ui.add_space(8.0);
+                    if ask.note {
+                        widgets::note(ui, crate::tr!("nav-sign-in-playlists"), egui::TextStyle::Body.resolve(ui.style()), theme::text_dim());
+                        ui.add_space(8.0);
+                    }
                     if widgets::pill(ui, crate::tr!("nav-sign-in"), Some(icon::CIRCLE_USER), false).clicked() {
                         app.start_sign_in(ui.ctx());
                     }
@@ -838,7 +888,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0 * (1.0 - t)), Sense::hover());
         if a > 0.0 {
             let label = match item.playlists_label.as_str() {
-                "" | "PLAYLISTS" => crate::tr!("nav-playlists").to_uppercase(),
+                "" | "PLAYLISTS" => crate::i18n::upper(crate::tr!("nav-playlists")),
                 "Playlists" => crate::tr!("nav-playlists").to_owned(),
                 custom => custom.to_owned(),
             };
@@ -905,7 +955,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 let play = (a > 0.0).then(|| cover_play_rect(img)).map(|at| {
                     let name = format!("{} {}", crate::tr!("ui-play"), c.title);
                     let resp = named(ui.interact(at, ui.scope_id().with(("sidebar-play", i)), Sense::click()), &name);
-                    resp.context_menu(|ui| widgets::card_menu_contents(ui, c, false, Some(widgets::Side { pinned, hidden: false }), &mut app.actions));
+                    widgets::context_popup(&resp).show(|ui| widgets::card_menu_contents(ui, c, false, Some(widgets::Side { pinned, hidden: false }), &mut app.actions));
                     resp.on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand)
                 });
                 let play_hovered = play.as_ref().is_some_and(|r| r.hovered());
@@ -917,8 +967,11 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                     ui.painter().rect_stroke(rect, theme::corner(8.0), egui::Stroke::new(1.5, accent), egui::StrokeKind::Inside);
                 }
                 // Right-click: the menu a playlist's card has.
-                resp.context_menu(|ui| widgets::card_menu_contents(ui, c, false, Some(widgets::Side { pinned, hidden: false }), &mut app.actions));
-                paint_cover(ui, img, &c.thumbs, theme::thumb_radius(), 1.0);
+                widgets::context_popup(&resp).show(|ui| widgets::card_menu_contents(ui, c, false, Some(widgets::Side { pinned, hidden: false }), &mut app.actions));
+                match &c.target {
+                    Target::Album(id) | Target::Playlist(id) => widgets::paint_list_cover(ui, img, &c.thumbs, id, theme::thumb_radius(), 1.0),
+                    _ => paint_cover(ui, img, &c.thumbs, theme::thumb_radius(), 1.0),
+                }
                 // Its play button's scrim, under the downloaded veil and the pin so both stay
                 // readable; the triangle rides on top of them.
                 if play_on > 0.0 {
@@ -977,7 +1030,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             }
         });
     });
-    if !item.hide_divider {
+    if !item.hide_divider && !low {
         ui.add_space(8.0);
         let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
         ui.painter().rect_filled(line, 0.0, theme::glass(0.08));
@@ -1421,7 +1474,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             edit.request_focus();
         }
         app.search_focused = edit.has_focus();
-        if edit.gained_focus() && app.search_text.trim().is_empty() && app.logged_in {
+        if edit.gained_focus() && app.search_text.trim().is_empty() {
             app.suggest_due = Some(ui.input(|i| i.time));
         }
         // Recognize song, at the box's end: in the accent while it listens, and a click stops it.
@@ -1551,14 +1604,14 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
         .show(ctx, |ui| {
             ui.set_opacity(t);
             let drop_r = app.look().app.search_look.drop_radius.unwrap_or(14.0).clamp(0.0, 40.0);
-            let frosted = app.look().app.glass.search_drop.is_some() && crate::shader::glass_ready() && !theme::light();
+            let frosted = app.look().app.glass.search_drop.is_some_and(|g| g[0] > 0.0) && crate::shader::glass_ready() && !theme::light();
             if let (Some(g), Some(last)) = (app.look().app.glass.search_drop, ctx.memory(|m| m.area_rect(egui::Id::unique("suggestions"))))
                 && !theme::light()
             {
                 crate::shader::frost(ui.painter(), last, crate::shader::Frost { look: g, radius: drop_r, opacity: t, fade: 0.0 });
             }
             egui::Frame::new()
-                .fill(if frosted { theme::with_alpha(crate::preset::colour(&app.look().app.menu_color).unwrap_or(Color32::from_rgb(38, 34, 42)), sl.drop_alpha.unwrap_or(app.look().app.menu_look.alpha)) } else { theme::menu_fill() })
+                .fill(if frosted { theme::menu_fill_alpha(sl.drop_alpha.unwrap_or(app.look().app.menu_look.alpha)) } else { theme::menu_fill_solid() })
                 .corner_radius(if sl.attached { egui::CornerRadius { nw: 0, ne: 0, sw: drop_r as u8, se: drop_r as u8 } } else { egui::CornerRadius::same(drop_r as u8) })
                 .stroke(if sl.drop_ring > 0.0 { egui::Stroke::new(1.0, theme::glass(sl.drop_ring)) } else if frosted { ui.style().visuals.window_stroke } else { egui::Stroke::NONE })
                 .inner_margin(6)
@@ -1629,7 +1682,8 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                             icon_at(ui, pos2(r.left() + 20.0, r.center().y), glyph, 15.0, theme::text_dim());
                             let room = if s.forget.is_some() { 88.0 } else { 52.0 };
                             suggestion_text(ui, pos2(r.left() + 42.0, r.center().y - 9.0), &term, &app.suggestions.0, r.width() - room);
-                            // A past search can be removed from the account's history.
+                            // A past search can be removed from the account's history, or
+                            // signed out from this computer's.
                             if let Some(token) = s.forget {
                                 let x = Rect::from_center_size(pos2(r.right() - 22.0, r.center().y), Vec2::splat(30.0));
                                 let xr = named(ui.interact(x, resp.id.with("forget"), Sense::click()), crate::tr!("nav-remove-recent-search"))
@@ -1650,10 +1704,14 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                                     }
                                     app.forgetting = Some((token.clone(), now));
                                     app.suggest_sel = None;
-                                    app.suggest_round += 1;
-                                    app.forgets_pending += 1;
                                     app.search_refocus = true;
-                                    app.backend.request(crate::backend::Req::ForgetSearch(token));
+                                    if app.logged_in {
+                                        app.suggest_round += 1;
+                                        app.forgets_pending += 1;
+                                        app.backend.request(crate::backend::Req::ForgetSearch(token));
+                                    } else {
+                                        app.recent_searches.retain(|q| *q != token);
+                                    }
                                 }
                             }
                             if pick(&resp) {
@@ -1788,7 +1846,7 @@ fn suggested_hits(ui: &mut Ui, app: &mut App, follow: Option<usize>) {
         let liked = matches!(&c.target, Target::Song(t) if app.liked.contains(&t.id));
         let behavior = if matches!(c.target, Target::Song(_)) { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
         let before = app.actions.len();
-        app.search_menu |= widgets::right_click_menu(&resp).close_behavior(behavior).show(|ui| widgets::card_menu_contents(ui, &c, liked, None, &mut app.actions)).is_some();
+        app.search_menu |= widgets::right_click_menu_above(&resp, behavior, |ui| widgets::card_menu_contents(ui, &c, liked, None, &mut app.actions)).is_some();
         if app.actions.len() > before {
             acted = Some(app.actions[before..].iter().any(|a| matches!(a, Action::Open(_) | Action::Go(_) | Action::AddToPlaylist(_))));
         }
@@ -1882,29 +1940,39 @@ pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
     player_bar(app, &mut bar, now);
 }
 
-/// What's off normal, as the tooltip lists it: "1.25×", "+2 semitones", "Reverb 40%".
-fn tempo_parts(speed: f32, transpose: i32, reverb: u8) -> impl Iterator<Item = String> {
+/// What's off normal, as the tooltip lists it: "1.25×", "+2 semitones", "Reverb 40%",
+/// "Bass +30%".
+pub(super) fn tempo_parts(t: Tempo) -> impl Iterator<Item = String> {
     use super::pages as p;
     [
-        ((speed - 1.0).abs() > 0.001).then(|| p::times(speed)),
-        (transpose != 0).then(|| crate::tr!("player-pitch-semitones", pitch = p::semitones(transpose), count = transpose.abs())),
-        (reverb > 0).then(|| crate::tr!("player-reverb-amount", percent = reverb)),
+        ((t.speed - 1.0).abs() > 0.001).then(|| p::times(t.speed)),
+        (t.transpose != 0).then(|| crate::tr!("player-pitch-semitones", pitch = p::semitones(t.transpose), count = t.transpose.abs())),
+        (t.reverb > 0).then(|| crate::tr!("player-reverb-amount", percent = t.reverb)),
+        (t.bass > 0).then(|| crate::tr!("player-bass-amount", percent = t.bass)),
     ].into_iter().flatten()
 }
 
 /// The player bar's speed button: an icon, lit (with the dot under it) when the speed,
-/// pitch or reverb isn't normal, and its tooltip says what's set. Opens sliders for them.
+/// pitch, reverb or bass isn't normal, and its tooltip says what's set. The dot is a short bar
+/// while the song plays with a sound of its own. Opens sliders for them.
 fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accent: Color32, dot_floor: f32) {
     let jam = app.jam.active();
-    let changed = !jam && app.tempo_changed();
+    let unused = super::pages::tempo_unused(jam, app.phone_plays());
+    let changed = unused.is_none() && app.tempo_changed();
+    let remembered = app.song_sound.is_own();
+    // In a jam the song's equalizer is still heard.
+    let own = remembered && !app.phone_plays();
     let name = crate::tr!("settings-playback-speed");
     let resp = named(ui.interact(r, ui.scope_id().with("tempo"), Sense::click()), name)
         .on_hover_ui(|ui| {
             if changed {
-                let details = tempo_parts(app.speed, app.transpose, app.reverb).collect::<Vec<_>>().join(" · ");
+                let details = tempo_parts(app.sound().tempo).collect::<Vec<_>>().join(" · ");
                 ui.label(crate::tr!("player-speed-pitch-details", name = name, details = details));
             } else {
                 ui.label(name);
+            }
+            if own {
+                ui.label(egui::RichText::new(crate::tr!("player-sound-saved")).color(theme::text_dim()));
             }
         })
         .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1913,62 +1981,101 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
         ui.painter().rect_filled(r, r.height() / 2.0, theme::glass(0.10 * h));
     }
     widgets::focus_ring(ui, &resp, r, r.height() / 2.0);
-    let color = theme::with_alpha(if changed { theme::text() } else { theme::lerp_color(theme::text_dim(), theme::text(), h) }, rest);
+    let color = theme::with_alpha(if changed || own { theme::text() } else { theme::lerp_color(theme::text_dim(), theme::text(), h) }, rest);
     super::vector::lucide(ui, super::vector::SLIDERS_HORIZONTAL, r.center(), size, color);
-    if changed {
-        ui.painter().circle_filled(pos2(r.center().x, (r.bottom() + 3.0).min(dot_floor)), 2.0, accent);
+    let wide = theme::anim_bool(ui.ctx(), resp.id.with("own"), own, 0.2);
+    if changed || own {
+        let dot = Rect::from_center_size(pos2(r.center().x, (r.bottom() + 3.0).min(dot_floor)), vec2(4.0 + 8.0 * wide, 4.0));
+        ui.painter().rect_filled(dot, 2.0, accent);
     }
-    // A small card over the button: the speed, the transpose and the reverb, each a slider.
+    // A small card over the button: ready-made sounds, then a slider for each thing they set.
     let popup = widgets::menu_popup(&resp).align(egui::RectAlign::TOP_END).align_alternatives(&[egui::RectAlign::BOTTOM_END]);
     popup.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-        use super::pages as p;
-        use crate::audio::tempo::{MAX_SEMITONES, MAX_SPEED, MIN_SPEED};
         widgets::menu_body(ui, 248.0);
-        let pad = 10.0;
-        ui.add_space(6.0);
-        if jam {
-            ui.horizontal(|ui| {
-                ui.add_space(pad);
-                ui.add(egui::Label::new(egui::RichText::new(p::tempo_in_jam()).font(theme::regular(12.5)).color(theme::text_dim())).wrap());
-            });
-            ui.add_space(6.0);
-        }
-        ui.add_enabled_ui(!jam, |ui| {
-            tempo_slider(ui, crate::tr!("settings-speed"), &p::times(if jam { 1.0 } else { app.speed }), &mut app.speed, (MIN_SPEED, MAX_SPEED, 0.05), 1.0);
-            let mut transpose = app.transpose as f32;
-            let max = MAX_SEMITONES as f32;
-            tempo_slider(ui, crate::tr!("settings-transpose"), &p::semitones(app.transpose), &mut transpose, (-max, max, 1.0), 0.0);
-            app.transpose = transpose.round() as i32;
-            let mut reverb = app.reverb as f32;
-            tempo_slider(ui, crate::tr!("settings-reverb"), &p::reverb_amount(app.reverb), &mut reverb, (0.0, 100.0, 5.0), 0.0);
-            app.reverb = reverb.round() as u8;
-            // The room sizes share the sliders' width.
-            ui.horizontal(|ui| {
-                ui.add_space(pad);
-                let rooms = crate::audio::reverb::RoomSize::ALL;
-                let gap = 6.0;
-                ui.spacing_mut().item_spacing.x = gap;
-                let each = (ui.available_width() - pad - gap * (rooms.len() - 1) as f32) / rooms.len() as f32;
-                for room in rooms {
-                    if widgets::chip_at_least(ui, room.label(), room == app.reverb_room, each).clicked() {
-                        app.reverb_room = room;
-                    }
-                }
-            });
-            ui.add_space(4.0);
-            // Always there, so the card keeps its size while the sliders move.
-            widgets::menu_divider(ui);
-            let normal = !app.tempo_changed();
-            ui.add_enabled_ui(!normal, |ui| {
-                if normal {
-                    ui.multiply_opacity(0.4);
-                }
-                if widgets::menu_action(ui, Some(icon::HISTORY), crate::tr!("ui-back-normal")) {
-                    (app.speed, app.transpose, app.reverb) = (1.0, 0, 0);
-                }
-            });
+        tempo_card(app, ui);
+    });
+}
+
+/// The same card from a phone's ⋯ menu, which has no such button in its bar.
+pub(super) fn tempo_row(app: &mut App, ui: &mut Ui) {
+    widgets::menu_submenu(ui, Some(icon::MUSIC), crate::tr!("player-speed-effects"), |ui| {
+        widgets::menu_body(ui, 248.0);
+        tempo_card(app, ui);
+    });
+}
+
+/// What the speed card holds: ready-made sounds, sliders, and whether the song keeps them.
+fn tempo_card(app: &mut App, ui: &mut Ui) {
+    use super::pages as p;
+    use crate::audio::tempo::{MAX_SEMITONES, MAX_SPEED, MIN_SPEED};
+    let jam = app.jam.active();
+    let unused = p::tempo_unused(jam, app.phone_plays());
+    let remembered = app.song_sound.is_own();
+    let pad = 10.0;
+    ui.add_space(6.0);
+    if let Some(why) = unused {
+        ui.horizontal(|ui| {
+            ui.add_space(pad);
+            ui.add(egui::Label::new(egui::RichText::new(why).font(theme::regular(12.5)).color(theme::text_dim())).wrap());
         });
+        ui.add_space(6.0);
+    }
+    ui.add_enabled_ui(unused.is_none(), |ui| {
+        let now = app.sound().tempo;
+        for pair in Vibe::ALL.chunks(2) {
+            card_chips(ui, pair, |v| (v.label(), v.tempo(now) == now), |v| app.set_tempo(v.tempo(now)));
+            // As far apart as the chips beside each other.
+            ui.add_space(4.0);
+        }
         ui.add_space(4.0);
+        tempo_slider(ui, crate::tr!("settings-speed"), &p::times(if jam { 1.0 } else { app.speed }), &mut app.speed, (MIN_SPEED, MAX_SPEED, 0.05), 1.0);
+        let mut transpose = app.transpose as f32;
+        let max = MAX_SEMITONES as f32;
+        tempo_slider(ui, crate::tr!("settings-transpose"), &p::semitones(app.transpose), &mut transpose, (-max, max, 1.0), 0.0);
+        app.transpose = transpose.round() as i32;
+        let mut bass = app.bass as f32;
+        tempo_slider(ui, crate::tr!("settings-eq-bass-boost"), &p::effect_amount(app.bass), &mut bass, (0.0, 100.0, 5.0), 0.0);
+        app.bass = bass.round() as u8;
+        let mut reverb = app.reverb as f32;
+        tempo_slider(ui, crate::tr!("settings-reverb"), &p::effect_amount(app.reverb), &mut reverb, (0.0, 100.0, 5.0), 0.0);
+        app.reverb = reverb.round() as u8;
+        let now = app.reverb_room;
+        card_chips(ui, &crate::audio::reverb::RoomSize::ALL, |room| (room.label(), room == now), |room| app.reverb_room = room);
+        widgets::menu_divider(ui);
+        ui.add_enabled_ui(app.current().is_some(), |ui| {
+            let mut on = remembered;
+            if p::switch_row(ui, icon::MUSIC, &mut on, crate::tr!("player-remember-song"), None).changed() {
+                app.set_song_remembered(on);
+            }
+        });
+        // Always there, so the card keeps its size while the sliders move.
+        let normal = !app.tempo_changed();
+        ui.add_enabled_ui(!normal, |ui| {
+            if normal {
+                ui.multiply_opacity(0.4);
+            }
+            if widgets::menu_action(ui, Some(icon::HISTORY), crate::tr!("ui-back-normal")) {
+                app.set_tempo(app.sound().tempo.normal());
+            }
+        });
+    });
+    ui.add_space(4.0);
+}
+
+/// A row of the speed card's chips, sharing the sliders' width: `look` is one's label and
+/// whether it's the one set.
+fn card_chips<T: Copy>(ui: &mut Ui, all: &[T], look: impl Fn(T) -> (&'static str, bool), mut pick: impl FnMut(T)) {
+    let (pad, gap) = (10.0, 6.0);
+    ui.horizontal(|ui| {
+        ui.add_space(pad);
+        ui.spacing_mut().item_spacing.x = gap;
+        let each = (ui.available_width() - pad - gap * (all.len() - 1) as f32) / all.len() as f32;
+        for &one in all {
+            let (label, on) = look(one);
+            if widgets::chip_at_least(ui, label, on, each).clicked() {
+                pick(one);
+            }
+        }
     });
 }
 
@@ -1993,6 +2100,9 @@ fn tempo_slider(ui: &mut Ui, name: &str, value: &str, v: &mut f32, range: (f32, 
 const SEEK_LIP: f32 = 6.0;
 /// How high YouTube's "Most replayed" graph rises over the progress line, shown in full.
 const HEAT_H: f32 = 36.0;
+/// How much of the song's shape can be clicked before it's pointed at: what now playing
+/// leaves empty at its bottom edge.
+const WAVE_GRAB: f32 = 20.0;
 /// How long Alt is held on its own before the graph shows: not for a quick Alt+Tab.
 const ALT_WAIT: f64 = 0.25;
 
@@ -2193,7 +2303,10 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // click on it seeks there.
     let heat = (!above && !at_bottom && total > 0.0).then(|| app.heatmap(total).cloned()).flatten();
     let heat_id = ui.scope_id().with("heat-shown");
-    let heat_was = if heat.is_some() { ui.ctx().data(|d| d.get_temp::<f32>(heat_id)).unwrap_or(0.0) } else { 0.0 };
+    // The song's shape stands over the same line in now playing, and elsewhere rises while
+    // it's pointed at (Settings › Appearance).
+    let wave = (!above && !at_bottom && total > 0.0).then(|| app.waveform(total).cloned()).flatten();
+    let heat_was = if heat.is_some() || wave.is_some() { ui.ctx().data(|d| d.get_temp::<f32>(heat_id)).unwrap_or(0.0) } else { 0.0 };
     let lip = Rect::from_min_max(pos2(track_rect.left(), edge_y - SEEK_LIP.max(HEAT_H * heat_was)), pos2(track_rect.right(), edge_y));
     let lip_resp = (!above && !at_bottom && total > 0.0).then(|| {
         let area = egui::Area::new(ui.scope_id().with("seek-lip-hit")).order(egui::Order::Middle).constrain(false).fixed_pos(lip.min).show(ui.ctx(), |ui| ui.allocate_rect(lip, Sense::click_and_drag()));
@@ -2239,7 +2352,12 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let open = heat.is_some() && on_bar && (was_open || alt);
     ui.ctx().data_mut(|d| d.insert_temp(open_id, open));
     let heat_shown = if heat.is_some() { theme::anim_bool(ui.ctx(), "heat-shown", open, 0.2) } else { 0.0 };
-    ui.ctx().data_mut(|d| d.insert_temp(heat_id, heat_shown));
+    let wave_open = wave.is_some() && !open && (app.np_open || pointed.iter().flatten().any(|r| r.hovered()) || any(egui::Response::dragged));
+    let wave_shown = if wave.is_some() { theme::anim_bool(ui.ctx(), "wave-shown", wave_open, 0.2) } else { 0.0 };
+    // How far up either of them is, and how much of that takes the pointer: in now playing
+    // the shape is always up, and not pointed at it leaves the page's last row its clicks.
+    let risen = heat_shown.max(wave_shown);
+    ui.ctx().data_mut(|d| d.insert_temp(heat_id, heat_shown.max(wave_shown * h.max(WAVE_GRAB / HEAT_H))));
     let thick = progress_px + if progress_thumb { 2.0 * h } else { 0.0 };
     // Along the bottom edge it thickens upward, staying inside the bar.
     let line_y = if at_bottom { edge_y - (thick - progress_px) } else { edge_y };
@@ -2268,6 +2386,12 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         // Over the page and now playing, as the knob (drawn after it, on top).
         let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Middle, ui.scope_id().with("seek-knob")));
         paint_heat(&over, heat, line, filled.right(), heat_shown, progress_color);
+    }
+    if let Some(wave) = wave.filter(|_| wave_shown > 0.0) {
+        let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Middle, ui.scope_id().with("seek-knob")));
+        let tall = Rect::from_x_y_ranges(line.x_range(), line.top() - 2.0 - (HEAT_H - 2.0) * wave_shown..=line.top() - 2.0);
+        smooth_vgradient(&over, tall.with_min_y(line.top() - (HEAT_H + 20.0) * wave_shown).with_max_y(line.top()), Color32::TRANSPARENT, theme::with_alpha(theme::bg(), 0.92 * wave_shown));
+        widgets::paint_wave(&over, &wave, tall, egui::Align::Max, filled.right(), (progress_color, theme::with_alpha(theme::text(), 0.45)), wave_shown);
     }
     if (h > 0.0 || always) && total > 0.0 {
         if progress_thumb {
@@ -2309,7 +2433,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("seek-over")));
             let t = ((p.x - line.left()) / line.width()).clamp(0.0, 1.0) * total;
             // Above the graph, when that's up; at its most replayed part, saying so.
-            let tip = pos2(p.x, line.top() - 16.0 - HEAT_H * heat_shown);
+            let tip = pos2(p.x, line.top() - 16.0 - HEAT_H * risen);
             let tip_text = crate::preset::colour(&chrome.tip_text).unwrap_or(Color32::WHITE);
             let at_peak = heat.as_ref().and_then(|h| h.peak).is_some_and(|k| heat_shown > 0.5 && (egui::lerp(line.x_range(), k) - p.x).abs() <= 10.0);
             let time = fmt_time(t as u32);
@@ -2369,7 +2493,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let show_dislike = app.rating_settings.player_button;
     let song_tail = if show_dislike { 116.0 } else { 80.0 };
     // A disliked song keeps its red thumb: it's all that shows it, and the menu can't take it back.
-    let disliked = show_dislike && app.playing_track().is_some_and(|t| app.ratings.get(&t.id) == Some(crate::ytm::SongRating::Dislike));
+    let disliked = show_dislike && app.heard_disliked();
     let title_w = |room: f32| (row.width() * 0.3 - 110.0).max(80.0).min(room).max(10.0);
     // How wide the longer of the title and byline really is, buttons excluded: without the
     // album that follows the artists (see below), and with it when they leave room for some.
@@ -2384,6 +2508,10 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         });
         (plain, album)
     });
+    // The quality pill beside the title (Settings › Appearance) counts as the song's text:
+    // the block holds it, and the title gives up its width where it's drawn.
+    let pill_w = track.as_ref().and_then(|t| super::nowplaying::quality_badge_width(app, ui, t)).map_or(0.0, |w| w + 6.0);
+    let (plain_text, album_text) = (plain_text + pill_w, album_text + pill_w);
     let right_button_step = 40.0;
     let speed_w = if app.tempo_on { right_button_step } else { 0.0 };
     // The right-hand buttons left with `fold` of them folded away (see `song_left_fold`), speed too.
@@ -2462,6 +2590,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         // With the song on the left, its buttons end before the shuffle button.
         let room = if song_middle { middle_room } else { mid - half - 18.0 - 14.0 - song_tail - x };
         let w = title_w(room);
+        // Only where the title keeps its least width besides it.
+        let pill_w = if w > pill_w + MIN_TITLE_W { pill_w } else { 0.0 };
+        let w = w - pill_w;
         // Right click on the song has everything about it, like on any song's row. Registered
         // first, so the art, title and artist links above it keep their clicks; they get the
         // same menu below.
@@ -2527,6 +2658,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         let tresp = if title_elided { tresp.on_hover_text(&t.title) } else { tresp };
         if tresp.clicked() {
             app.actions.push(Action::OpenNowPlaying(true));
+        }
+        if pill_w > 0.0 {
+            super::nowplaying::quality_badge_at(app, ui, pos2(tr.right() + 6.0, tr.center().y - 12.0), t, false);
         }
         let mut ax = x;
         // A byline too long for its room scrolls while hovered, and still opens the artist.
@@ -2622,7 +2756,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         // What's heard, like Now playing's menu: a song version standing in for the music video.
         let t = &app.playing_track().cloned().unwrap_or_else(|| t.clone());
         let liked = app.heard_liked();
-        let text_end = tr.right().max(ax).min(x + w);
+        let text_end = (tr.right() + pill_w).max(ax).min(x + w + pill_w);
         let lpos = pos2(text_end + 24.0, cy);
         let lr = Rect::from_center_size(lpos, Vec2::splat(36.0));
         let dpos = lpos + vec2(36.0, 0.0);
@@ -2655,7 +2789,15 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             let lresp = named(lresp, like_name).on_hover_cursor(egui::CursorIcon::PointingHand);
             let gesture = super::ratings::like_gesture(ui, &lresp, (), liked, None);
             // Named on hover like the bar's other buttons, but not over "hold to remove".
-            let lresp = if gesture.hint { lresp } else { lresp.on_hover_text(like_name) };
+            // With how many like it, when that's the count for the version the heart rates.
+            let likes = app.playing_likes().filter(|_| app.playing_id() == Some(t.id.as_str()));
+            let lresp = if gesture.hint {
+                lresp
+            } else if let Some(n) = likes {
+                lresp.on_hover_text(crate::tr!("player-likes", shown = crate::i18n::count(n)))
+            } else {
+                lresp.on_hover_text(like_name)
+            };
             let lh = theme::anim_bool(ui.ctx(), lresp.id.with("h"), lresp.hovered(), 0.15);
             let pop = theme::anim_bool(ui.ctx(), ("liked", &t.id), liked, 0.3);
             ui.painter().circle_filled(lpos, 18.0, theme::glass(0.1 * lh));
@@ -2832,13 +2974,23 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     }
     // Where the music plays: network speakers' kind, its name saying which, lit only while
     // the music goes (or is on its way) to them. Not found yet, or let go of while nothing
-    // plays, they're only what's picked.
+    // plays, they're only what's picked. A phone that plays, or is about to, comes before both.
     if fold < 1 {
+        use super::aerilink::PhoneIs;
+        let phone = app.phone_place();
         let kind = app.destination.kind();
-        let mut lit = false;
-        let name = match kind {
-            None => crate::tr!("settings-output-device").to_owned(),
-            Some(_) => {
+        let mut lit = phone.is_some();
+        let name = match (&phone, kind) {
+            (Some(p), _) => {
+                let to = p.name.as_str();
+                match p.is {
+                    PhoneIs::Coming => crate::tr!("settings-connecting-to", name = to),
+                    PhoneIs::Reconnecting => crate::tr!("settings-link-reconnecting-to", name = to),
+                    PhoneIs::Place | PhoneIs::NotIt => crate::tr!("settings-playing-on", name = to),
+                }
+            }
+            (None, None) => crate::tr!("settings-output-device").to_owned(),
+            (None, Some(_)) => {
                 use crate::audio::RemoteState;
                 let to = super::pages::destination_label(app);
                 let to = to.as_str();
@@ -2856,7 +3008,14 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
                 }
             }
         };
-        let out = right_btn(ui, kind.map_or(icon::MONITOR_SPEAKER, crate::destination::Kind::icon), &name, lit);
+        // The icon font has no phone: it's drawn over a button whose own icon is a character
+        // that shows nothing. The same button, so that the menu opened from it stays open.
+        const BLANK: char = '\u{200b}';
+        let glyph = if phone.is_some() { BLANK } else { kind.map_or(icon::MONITOR_SPEAKER, crate::destination::Kind::icon) };
+        let out = right_btn(ui, glyph, &name, lit);
+        if phone.is_some() {
+            super::pages::phone_icon(ui, out.rect.center(), size, theme::with_alpha(theme::text(), bar_rest));
+        }
         let opened = out.clicked();
         let popup = widgets::menu_popup(&out).align(egui::RectAlign::TOP_END).align_alternatives(&[egui::RectAlign::BOTTOM_END]);
         super::pages::play_on_menu(app, opened, popup, 320.0);
@@ -2892,8 +3051,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             egui::Area::new(pop_id).order(egui::Order::Foreground).fixed_pos(pop.min).interactable(open).show(ui.ctx(), |ui| {
                 ui.set_opacity(a);
                 let (r, _) = ui.allocate_exact_size(pop.size(), Sense::hover());
-                ui.painter().rect_filled(r, theme::corner(20.0), theme::menu_fill_solid());
-                ui.painter().rect_stroke(r, theme::corner(20.0), egui::Stroke::new(1.0, theme::glass(0.08)), egui::StrokeKind::Inside);
+                widgets::menu_panel(ui, r, theme::corner(20.0), a);
                 volume_slider(app, ui, Rect::from_center_size(r.center(), vec2(r.width() - 32.0, 20.0)), "s");
             });
         }
@@ -2930,9 +3088,16 @@ pub fn unmute_id() -> egui::Id {
     egui::Id::unique("unmute")
 }
 
-/// What volume normalization does to the song playing, for its setting. None while it's off.
+/// Whether a phone plays the music, so that nothing of its sound is this computer's.
+pub(super) fn on_phone(app: &App) -> bool {
+    use super::aerilink::PhoneIs;
+    app.phone_place().is_some_and(|p| matches!(p.is, PhoneIs::Place | PhoneIs::Reconnecting))
+}
+
+/// What volume normalization does to the song playing, for its setting. None while it's off,
+/// or a phone plays.
 pub(super) fn normalization_note(app: &App) -> Option<String> {
-    if app.normalize == crate::audio::Normalize::Off {
+    if app.normalize == crate::audio::Normalize::Off || on_phone(app) {
         return None;
     }
     Some(match app.audio.normalization() {
@@ -3012,10 +3177,10 @@ fn transport_half(tight: bool, fold: usize, look: [f32; 2]) -> f32 {
 /// With the song on the left of a bar spanning `row`, the transport's middle, `half` its
 /// half width: the bar's, or off it so it never runs under the volume's icon (32, and a
 /// few points before it) and the buttons, `right` wide, right of it, nor, if it can help
-/// it, past the bar's left or under the song's title starting at `song_x` with some room
-/// and its buttons, `tail` wide, after it.
+/// it, past the bar's left or under the song's title starting at `song_x`, at its least
+/// width, and its buttons, `tail` wide, after it.
 fn transport_mid(row: egui::Rangef, half: f32, right: f32, song_x: Option<f32>, tail: f32) -> f32 {
-    let least = song_x.map_or(row.min, |x| x + 10.0 + tail + 32.0) + half;
+    let least = song_x.map_or(row.min, |x| x + MIN_TITLE_W + tail + 32.0) + half;
     row.center().max(least).min(row.max - right - 36.0 - half)
 }
 
@@ -3047,17 +3212,17 @@ fn left_transport(row: egui::Rangef, song_x: Option<f32>, right: f32, time_w: f3
 
 /// With the song on the left of a bar spanning `row`, its title starting at `song_x` (none
 /// without a song), and `speed` wide for the speed button: how many of the buttons that have
-/// another way in fold away. A window narrower than the least it asks for, as a tiling window
-/// manager makes it (#685), gives them up in turn, until the transport fits in the bar and the
-/// title has some room before it: where it plays (in Settings), the mini player and lyrics (in
-/// the command palette), shuffle and repeat (both), the song's heart and menu (a right click
-/// on the song has them), the queue (Q).
+/// another way in fold away. A window about as narrow as it gets, or narrower still, as a tiling
+/// window manager makes it (#685), gives them up in turn, until the transport fits in the bar and
+/// the title has its least width before it: where it plays (in Settings), the mini player and
+/// lyrics (in the command palette), shuffle and repeat (both), the song's heart and menu (a right
+/// click on the song has them), the queue (Q).
 fn song_left_fold(row: egui::Rangef, song_x: Option<f32>, speed: f32, time_w: f32, disliked: bool, look: [f32; 2]) -> usize {
     (0..6)
         .find(|&fold| {
             let (_, half, mid, _) = left_transport(row, song_x, bar_right_buttons(fold) + speed, time_w, fold, disliked, look);
             let left = mid - half;
-            left >= row.min - 0.5 && song_x.is_none_or(|x| left - 32.0 - least_tail(fold, disliked) - x >= 10.0)
+            left >= row.min - 0.5 && song_x.is_none_or(|x| left - 32.0 - least_tail(fold, disliked) - x >= MIN_TITLE_W - 0.01)
         })
         .unwrap_or(6)
 }
@@ -3118,6 +3283,7 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
     // The card is dark in light mode too: what's on it stays white.
     let mut white_on_card = false;
     if q.queue_card
+        && !crate::covers::hidden()
         && let Some(t) = app.current().cloned()
     {
         // The heading on a card of what's playing.
@@ -3170,7 +3336,7 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
             // The heading last, in what's left: a long translation is cut short, not drawn under the buttons.
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 let label = crate::tr!("ui-up-next");
-                let (label, size) = if q.queue_upper { (label.to_uppercase(), 13.0) } else { (label.to_owned(), 20.0) };
+                let (label, size) = if q.queue_upper { (crate::i18n::upper(label), 13.0) } else { (label.to_owned(), 20.0) };
                 let font = theme::bold(size);
                 // Cut at its end, which in Arabic is its left: egui's own truncation keeps the end.
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ui.fonts_mut(|f| f.row_height(&font))), Sense::hover());
@@ -3229,6 +3395,91 @@ fn playing_from(app: &mut App, ui: &mut Ui) {
     ui.add_space(8.0);
 }
 
+/// Up next's scroll area, for `n` songs and `extra` space among them. A new current song
+/// (`at`: its index and id), or a new queue, brings it to the top of the list, as far as the
+/// list can scroll. After a drop (see `queue_dropped`) the list stays where it is.
+fn queue_area(ui: &Ui, salt: &str, at: (Option<usize>, Option<String>), n: usize, extra: f32) -> egui::ScrollArea {
+    let area = egui::ScrollArea::vertical().id_salt(("queue", salt)).auto_shrink(false);
+    let shown = egui::Id::unique(("queue-at", salt));
+    // Taken whether or not the place changed: it's for the drop just made, not a later one.
+    let dropped = ui.data_mut(|d| d.remove_temp::<Option<String>>(queue_dropped_id(salt)));
+    let was = ui.data(|d| d.get_temp::<(Option<usize>, Option<String>)>(shown));
+    // By its song alone on a phone: a swipe or the handle moving its place isn't a new one.
+    let same = if super::phone::on() { was.is_some_and(|w| w.1 == at.1) } else { was.as_ref() == Some(&at) };
+    if same {
+        return area;
+    }
+    let (h, view) = (widgets::row_height(ui), ui.available_height());
+    let row = at.0.unwrap_or(0) as f32 * h;
+    let stay = dropped.is_some_and(|id| id == at.1);
+    ui.data_mut(|d| d.insert_temp(shown, at));
+    if stay {
+        return area;
+    }
+    // Past the last song it would spring back up.
+    area.vertical_scroll_offset(row.min(n as f32 * h + extra - view).max(0.0))
+}
+
+/// A song was let go in Up next while `playing` (its id) plays. The drop is done before the
+/// list is next built, and may give that song another place: the list stays put for it then.
+fn queue_dropped(ui: &Ui, salt: &str, playing: Option<String>) {
+    ui.data_mut(|d| d.insert_temp(queue_dropped_id(salt), playing));
+}
+
+fn queue_dropped_id(salt: &str) -> egui::Id {
+    egui::Id::unique(("queue-dropped", salt))
+}
+
+/// Room under the last song for the pick bar.
+const PICK_BAR_ROOM: f32 = 64.0;
+
+/// The chips over a radio's songs, in one row that scrolls sideways: each puts another mix
+/// in the place of the radio songs to come. Not for a jam's guest, whose queue is the host's,
+/// nor while a phone plays, whose queue is its own.
+fn radio_chips(app: &mut App, ui: &mut Ui, pad: f32, salt: &str) {
+    let theirs = app.jam.guest() || app.phone_plays();
+    if app.queue.chips_shown(theirs).is_empty() {
+        return;
+    }
+    ui.add_space(6.0);
+    let pending = app.radio_chip_pending();
+    let mut picked = None;
+    if super::phone::on() {
+        // Slides on to the screen's edge, as the pages' rows do, and doesn't turn the page.
+        let chips: Vec<(&str, bool)> = app.queue.chips.iter().map(|c| (c.title.as_str(), pending.map_or(c.selected, |mix| c.mix == mix))).collect();
+        let top = ui.cursor().top();
+        let i = widgets::chip_row(ui, super::phone::RADIO_CHIPS, &chips, 8.0, |ui, i| widgets::chip(ui, chips[i].0, chips[i].1));
+        super::phone::note_radio_chips(ui.ctx(), top..=ui.cursor().top());
+        if let Some(i) = i.filter(|&i| !chips[i].1) {
+            picked = Some(app.queue.chips[i].mix.clone());
+        }
+        app.actions.extend(picked.map(Action::RadioChip));
+        return;
+    }
+    ui.scope(|ui| {
+        // A plain mouse wheel scrolls it too.
+        ui.style_mut().always_scroll_the_only_direction = true;
+        egui::ScrollArea::horizontal()
+            .id_salt(("radio-chips", salt))
+            .auto_shrink([false, true])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add_space(pad);
+                    for c in &app.queue.chips {
+                        let on = pending.map_or(c.selected, |mix| c.mix == mix);
+                        if widgets::chip(ui, &c.title, on).clicked() && !on {
+                            picked = Some(c.mix.clone());
+                        }
+                    }
+                });
+            });
+    });
+    if let Some(mix) = picked {
+        app.actions.push(Action::RadioChip(mix));
+    }
+}
+
 /// The whole queue, scrolled to the current song when it changes: the songs already
 /// played are above it. Shared by the drawer and now playing.
 pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
@@ -3250,16 +3501,12 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     if app.jam.is_host() {
         super::jam::order_row(app, ui, q.side_pad);
     }
+    radio_chips(app, ui, q.side_pad, salt);
     ui.add_space(6.0);
-    // A new current song (or a new queue) brings it back to the top of the list.
-    let mut area = egui::ScrollArea::vertical().id_salt(("queue", salt)).auto_shrink(false);
-    let shown = egui::Id::unique(("queue-at", salt));
-    // By its song alone on a phone: a swipe or the handle moving its place isn't a new one.
-    let at = (app.queue.index.filter(|_| !super::phone::on()), app.queue.current().map(|t| t.id.clone()));
-    if ui.data(|d| d.get_temp::<(Option<usize>, Option<String>)>(shown)).as_ref() != Some(&at) {
-        ui.data_mut(|d| d.insert_temp(shown, at));
-        area = area.vertical_scroll_offset(start as f32 * widgets::row_height(ui));
-    }
+    let at = (app.queue.index, app.queue.current().map(|t| t.id.clone()));
+    // The space under the current song, and the pick bar's.
+    let extra = if app.queue.index.is_some() { q.current_gap } else { 0.0 } + if picking { PICK_BAR_ROOM } else { 0.0 };
+    let area = queue_area(ui, salt, at, app.queue.entries.len(), extra);
     ui.data_mut(|d| d.insert_temp(egui::Id::unique("in-queue"), differs));
     // A pick made while picking goes on `sel` once the list is done with `app.queue`; the
     // click itself is read inside, where it's borrowed.
@@ -3273,9 +3520,9 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         let (queue_state, liked, acts, has_current, drag, picked_click) = (&app.queue, &app.liked, &mut app.actions, app.queue.index.is_some(), &mut app.row_drag, &mut picked_click);
         let queue = &queue_state.entries;
         let dur_w = widgets::list_dur_w(queue.iter().map(|e| &e.track));
-        // Songs can be dragged into another order, those played too, as in YouTube Music's
-        // queue, and songs dragged in from other lists land where they're let go; in a jam,
-        // by the host. Not while picking: the picks go by place, so nothing moves.
+        // Songs can be dragged into another order, those played and the one playing too, and
+        // songs dragged in from other lists land where they're let go; in a jam, by the host.
+        // Not while picking: the picks go by place, so nothing moves.
         let (list, movable) = (egui::Id::unique(("queue", salt)), !app.jam.guest());
         let gap = if has_current { q.current_gap } else { 0.0 };
         // The songs below the current one are `gap` lower.
@@ -3289,11 +3536,11 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
             let t = &entry.track;
             row_drag::slid_row(ui, list, held, None, (i, &t.id), playing, gap, still, |ui| {
                 let current = i == start && has_current;
-                if movable && !picking && !current {
+                if movable && !picking {
                     row_drag::grip_entry(ui, drag, list, i, entry);
                 }
                 let queue_remove = (!current && drag.is_none() && !picking).then_some(i);
-                let grip = movable && !picking && !current && super::phone::on();
+                let grip = movable && !picking && super::phone::on();
                 let row = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), widgets::row_height(ui)));
                 // A jam's songs say who added them, and Smart shuffle's say so.
                 let added = match entry.jam.as_ref().and_then(|j| j.by.as_deref()) {
@@ -3301,7 +3548,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
                     None => queue_state.is_mixed(&t.id).then(|| crate::tr!("settings-smart-shuffle").to_owned()),
                 };
                 let remove = own_row(entry).map(widgets::PlaylistRemove::Queued);
-                let o = widgets::RowOpts { current, added, remove, queue_remove, dur_w, selected: picking.then(|| queue_state.sel.rows.contains(&i)), hidden: app.hidden_tracks.contains(&t.id), swipe: movable && queue_remove.is_some(), grip, ..rows.opts(liked, t, None, false) };
+                let o = widgets::RowOpts { current, added, remove, queue_remove, dur_w, selected: picking.then(|| queue_state.sel.rows.contains(&i)), hidden: queue_state.skips(&app.hiding, t), swipe: movable && queue_remove.is_some(), grip, ..rows.opts(liked, t, None, false) };
                 let resp = widgets::track_row(ui, t, &o, acts);
                 if grip {
                     row_drag::handle(ui, drag, list, i, entry, widgets::grip_rect(row));
@@ -3319,15 +3566,18 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
                 }
             });
         });
+        let playing = || queue_state.current().map(|t| t.id.clone());
         if let Some(d) = row_drag::feedback_slid(ui, drag, list, held, ui.clip_rect().y_range()) {
+            queue_dropped(ui, salt, playing());
             acts.push(Action::QueueMove { from: d.from, gap: d.gap, id: d.id, entry: d.entry });
         }
         if movable && let Some((gap, track)) = row_drag::receive(ui, drag, list, places) {
+            queue_dropped(ui, salt, playing());
             acts.push(Action::QueueInsert { gap, track });
         }
         // Room under the last song for the pick bar, so it scrolls clear of the bar.
         if picking {
-            ui.add_space(64.0);
+            ui.add_space(PICK_BAR_ROOM);
         }
     });
     if let Some((i, pick)) = picked_click {
@@ -3440,7 +3690,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
     let age = (now - shown) as f32;
     let tl = app.look().app.toast_look.clone();
     let hold = app.toast_hold();
-    let undo = app.undo.is_some();
+    let undo = app.undo.as_ref().map(|u| u.button());
     let folder = app.shown_folder().cloned();
     let go_back = app.shown_continue().cloned();
     let offer = app.shown_offer().map(|o| o.can_remove());
@@ -3504,7 +3754,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
                         if offer.is_none() {
                             ui.label(widgets::ui_text(&msg, theme::regular(14.0), color));
                         }
-                        // A link-like button after the message: Undo, or an export's Open folder.
+                        // A link-like button after the message: Undo or Change, or an export's Open folder.
                         let button = |ui: &mut Ui, label: &str, tip: Option<&str>| {
                             ui.add_space(10.0);
                             let text = ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(14.0), color);
@@ -3526,8 +3776,8 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
                                 ui.add_space(10.0);
                                 remove = button(ui, crate::tr!("status-remove-from-it"), None);
                             }
-                        } else if undo {
-                            clicked = button(ui, crate::tr!("ui-undo"), Some(crate::tr!("ui-undo-shortcut")));
+                        } else if let Some((label, tip)) = undo {
+                            clicked = button(ui, label, tip);
                         } else if folder.is_some() {
                             open = button(ui, crate::tr!("nav-open-folder"), None);
                         } else if go_back.is_some() {
@@ -3559,7 +3809,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
 
 #[cfg(test)]
 mod tests {
-    use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, bar_right_buttons, cover_least_x, cover_play_rect, floating_rect, floating_rect_beside, least_tail, left_transport, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, search_box_layout, song_left_fold, tempo_parts, transport_button, transport_dx};
+    use super::{BG_BRIGHTNESS, BG_SPEED, MIN_TITLE_W, QUEUE_W, SignInRoom, Tempo, autoplay_toggle, bar_right_buttons, cover_least_x, cover_play_rect, floating_rect, floating_rect_beside, least_tail, left_transport, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, search_box_layout, sign_in_room, song_left_fold, tempo_parts, transport_button, transport_dx};
 
     /// The bars take a flat page colour, and are unchanged without one.
     #[test]
@@ -3603,17 +3853,18 @@ mod tests {
 
     #[test]
     fn tempo_tooltip_only_lists_changes_from_normal() {
-        assert!(tempo_parts(1.0, 0, 0).next().is_none());
-        assert_eq!(tempo_parts(1.25, 0, 0).collect::<Vec<_>>(), ["1.25×"]);
-        assert_eq!(tempo_parts(1.0, -1, 0).collect::<Vec<_>>(), ["−1 semitone"]);
-        assert_eq!(tempo_parts(1.25, 2, 40).collect::<Vec<_>>(), ["1.25×", "+2 semitones", "Reverb 40%"]);
+        let parts = |speed, transpose, reverb, bass| tempo_parts(Tempo { speed, transpose, reverb, bass, ..Tempo::default() }).collect::<Vec<_>>();
+        assert!(parts(1.0, 0, 0, 0).is_empty());
+        assert_eq!(parts(1.25, 0, 0, 0), ["1.25×"]);
+        assert_eq!(parts(1.0, -1, 0, 0), ["−1 semitone"]);
+        assert_eq!(parts(1.25, 2, 40, 30), ["1.25×", "+2 semitones", "Reverb 40%", "Bass +30%"]);
     }
 
     /// A theme with the app's name in the top bar shows it there only beside the rail: the
     /// open sidebar has it at its top already (#414).
     #[test]
     fn the_apps_name_shows_once() {
-        let bar = crate::preset::all().iter().map(|p| &p.app.top_bar).find(|tb| tb.logo_in_bar).expect("a theme with the name in the bar");
+        let bar: &crate::preset::TopBarLook = &serde_json::from_str(r#"{"logo_text": "YouTube Music", "logo_in_bar": true}"#).unwrap();
         assert!(logo_in_bar(bar, true, 1200.0));
         assert!(!logo_in_bar(bar, false, 1200.0));
         assert!(!logo_in_bar(bar, true, 500.0));
@@ -3638,6 +3889,64 @@ mod tests {
             .clear();
         }
         assert!(page.get().right() <= screen.right() - QUEUE_W.0, "{:?}", page.get());
+    }
+
+    /// Up next with `n` songs, a frame for each current song in `playing`: the scroll offset
+    /// each frame drew its rows at, in rows.
+    fn queue_offsets(n: usize, playing: &[usize]) -> Vec<f32> {
+        let frames: Vec<_> = playing.iter().map(|&i| (i, i, false)).collect();
+        queue_offsets_dropping(n, &frames)
+    }
+
+    /// The same, a frame for each (place, song, whether a song is dropped in the list).
+    fn queue_offsets_dropping(n: usize, frames: &[(usize, usize, bool)]) -> Vec<f32> {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(340.0, 600.0));
+        let mut drawn = Vec::new();
+        for (frame, &(i, song, drop)) in frames.iter().enumerate() {
+            let raw = egui::RawInput { screen_rect: Some(screen), time: Some(frame as f64 / 60.0), ..Default::default() };
+            ctx.run_ui(raw, |ui| {
+                let h = super::widgets::row_height(ui);
+                let area = super::queue_area(ui, "test", (Some(i), Some(song.to_string())), n, 0.0);
+                let view = ui.cursor().top();
+                area.show(ui, |ui| {
+                    drawn.push((view - ui.cursor().top()) / h);
+                    super::widgets::visible_rows_gap(ui, n, i, 0.0, |ui, _| {
+                        ui.allocate_space(egui::vec2(100.0, h - ui.spacing().item_spacing.y));
+                    });
+                    if drop {
+                        super::queue_dropped(ui, "test", Some(song.to_string()));
+                    }
+                });
+            })
+            .textures_delta
+            .clear();
+        }
+        drawn
+    }
+
+    /// At the queue's end there's nothing to scroll past: Up next is drawn where it stays,
+    /// not past its last song and back.
+    #[test]
+    fn up_next_never_scrolls_past_its_last_song() {
+        let at = queue_offsets(30, &[0, 0, 29, 29, 29, 29]);
+        assert!(at[2] < 29.0 && at[2..].iter().all(|o| (o - at[2]).abs() < 0.01), "{at:?}");
+        // Fewer songs than fit: it never moves.
+        assert_eq!(queue_offsets(3, &[0, 1, 1, 2, 2]), [0.0; 5]);
+    }
+
+    /// A song dropped in Up next can give the one playing another place: the list stays where
+    /// it is. Any other change still brings the song playing to the top.
+    #[test]
+    fn up_next_stays_put_for_a_drop_only() {
+        // Song 5 plays; a drop moves it to 8, and it stays put in the frames after too.
+        assert_eq!(queue_offsets_dropping(40, &[(5, 5, false), (5, 5, true), (8, 5, false), (8, 5, false)]), [5.0; 4]);
+        // The next song after that scrolls, and so does the same song elsewhere without a drop.
+        assert_eq!(queue_offsets_dropping(40, &[(5, 5, true), (8, 5, false), (9, 9, false), (2, 9, false)]), [5.0, 5.0, 9.0, 2.0]);
+        // The drop left the song playing where it was: what changes later isn't its doing.
+        assert_eq!(queue_offsets_dropping(40, &[(5, 5, true), (5, 5, false), (8, 5, false)]), [5.0, 5.0, 8.0]);
+        // Another song started just as one was dropped.
+        assert_eq!(queue_offsets_dropping(40, &[(5, 5, true), (6, 6, false)]), [5.0, 6.0]);
     }
 
     /// Up next starts at its own width; saved, it stays between its narrowest and widest.
@@ -3708,6 +4017,20 @@ mod tests {
     }
 
     #[test]
+    fn a_low_window_keeps_the_sign_in_button_before_its_note() {
+        let at = |room| sign_in_room(room, 43.0, 38.0, 0.0, 25.0);
+        assert_eq!(at(400.0), SignInRoom { low: false, note: true, button: true });
+        // The shortest window: the note alone was left, cut off.
+        assert_eq!(at(56.0), SignInRoom { low: true, note: false, button: true });
+        assert!(!at(20.0).button);
+        // More room never shows less.
+        let shown = |r: SignInRoom| usize::from(r.note) + usize::from(r.button);
+        for room in 0..200 {
+            assert!(shown(at(room as f32 + 1.0)) >= shown(at(room as f32)), "{room}");
+        }
+    }
+
+    #[test]
     fn a_narrow_bar_folds_buttons_rather_than_overlap_them() {
         let flat = [1.0, 1.0];
         // A song on the left, its title 67 in, disliked or not, and none playing; the time 80 wide (#685).
@@ -3738,8 +4061,13 @@ mod tests {
                     let least = if disliked { 355 + 36 } else { 355 };
                     assert!(width < least || x + title + tail + 14.0 <= mid - half, "{width} {disliked}: fold {fold}");
                 }
-                // As wide as the window's least, or wider, nothing folds and it's in the middle.
+                // As wide as the window's least, or wider, the title keeps its least width with
+                // no more than one button gone; a little wider, none is and it's in the middle.
                 if width >= 760 && !disliked {
+                    assert!(song_x.is_none_or(|x| mid - half - 32.0 - least_tail(fold, disliked) - x >= MIN_TITLE_W - 0.01), "{width} {song:?}");
+                    assert!(fold <= 1, "{width} {song:?}: fold {fold}");
+                }
+                if width >= 820 && !disliked {
                     assert_eq!(fold, 0, "{width} {song:?}");
                     assert_eq!(mid, row.center(), "{width} {song:?}");
                 }
@@ -3755,10 +4083,9 @@ mod tests {
     /// left, whatever the theme spreads and scales it to and however much has folded.
     #[test]
     fn the_cover_keeps_clear_of_the_transport_left_of_it() {
-        let middle: Vec<_> = crate::preset::all().iter().filter(|p| p.chrome.bar_layout == crate::preset::BarLayout::SongMiddle).collect();
-        assert!(middle.iter().any(|p| p.name == "Lucid"));
-        for preset in middle {
-            let c = &preset.chrome;
+        // Lucid's and the other shared themes' with this layout.
+        for sizes in ["{}", r#"{"icon_scale": 0.75}"#, r#"{"transport_scale": 0.8}"#, r#"{"transport_gap": 0.8, "transport_scale": 1.12}"#] {
+            let c: crate::preset::Chrome = serde_json::from_str(sizes).unwrap();
             let look = [c.transport_gap.clamp(0.7, 1.5), c.icon_scale.clamp(0.75, 1.5) * c.transport_scale.clamp(0.75, 1.5)];
             let x = 146.0;
             for fold in 0..=6 {
@@ -3769,7 +4096,7 @@ mod tests {
                         let next = transport_button(egui::pos2(x, 0.0), inner, 22.0, look);
                         let repeat = transport_button(egui::pos2(x, 0.0), outer, 18.0, look);
                         let end = if fold < 4 { next.right().max(repeat.right()) } else { next.right() };
-                        assert!(cover_left >= end + 10.0 - 0.01, "{}: fold {fold}, cover {art_side}", preset.name);
+                        assert!(cover_left >= end + 10.0 - 0.01, "{sizes}: fold {fold}, cover {art_side}");
                     }
                 }
             }
