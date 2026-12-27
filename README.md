@@ -24,7 +24,13 @@ An unofficial YouTube Music app for iPhone, built from [Aeri](https://github.com
 - Playlists and albums show their songs without scrolling; pull down to sort or find in a playlist
 - Continue a playlist or album where you left it, with the same song, position, queue and shuffle
 - Now playing with like, comments and Save under the song, and Up next, Lyrics and Related along the bottom. Swipe sideways between the lyrics, the cover and the queue
-- Synced lyrics, full screen, and a few lines shared as a picture
+- Synced lyrics, full screen, and a few lines shared as a picture. Japanese romanization and a second translation language
+- Speed & effects in Now playing's ⋯ menu: slowed, daycore, nightcore, sped up, bass boost and reverb, remembered per song if you like
+- Radio chips above Up next, such as Popular, Discover and Deep cuts
+- Recap: your listening stats, a full-screen story and picture cards to share (the last chip in Library)
+- Hide an artist, Not interested, charts by country, and Shuffle and More on Listen again
+- An optional waveform seek bar and audio quality beside the song name (Settings, Appearance), and an option to hide cover art
+- Live streams, and DNS over HTTPS
 - A queue you can drag to reorder, with swipes to play next or remove a song. Your own playlists can be reordered the same way
 - Car mode, with very large buttons for a mounted phone
 - The usual iOS music controls in Control Center and on the Lock Screen (both downloads)
@@ -109,13 +115,15 @@ With a free Apple ID you can have 3 sideloaded apps at once (SideStore is one of
 
 LiveContainer can't run app extensions, so there are no widgets and no extra ytm-ios play button. A copy inside LiveContainer is separate from one installed with SideStore, with its own sign-in and downloads.
 
-The version in a source ends in the iPhone build number: 0.5.8 is build 8 of the port of Aeri 0.5.0. Settings in the app shows the Aeri version, 0.5.0.
+The version in a source ends in the iPhone build number: 0.5.109 is build 9 of the port of Aeri 0.5.1. Settings in the app shows the Aeri version, 0.5.1.
 
 ## Status and limits
 
 The app has only been tested on an iPhone 14 Pro Max.
 
 Siri and Shortcuts list your playlists only after the app has been opened once following an install or update.
+
+Aeri's desktop-only features, such as the mini player, the tray, Discord status, Stream Deck and Aeri Link, are not in ytm-ios.
 
 **CarPlay:** the app has its own CarPlay screens, but they most likely won't appear on a normally sideloaded copy, because Apple has to grant permission for CarPlay audio apps.
 
@@ -136,4 +144,4 @@ This makes `target/ios/ytm-ios-full.ipa` and `target/ios/ytm-ios-small.ipa`. `io
 
 [GPL-3.0](LICENSE), the same as Aeri. Original code is copyright its authors.
 
-This version was modified from Aeri 0.5.0 in December 2026: an iOS port with a phone interface and the features above. The history of this repository shows each change. The other documents here, such as `PRIVACY.md` and `CONTRIBUTING.md`, come from Aeri and describe the desktop app.
+This version was modified from Aeri 0.5.0 in December 2026, and includes Aeri 0.5.1: an iOS port with a phone interface and the features above. The history of this repository shows each change. The other documents here, such as `PRIVACY.md` and `CONTRIBUTING.md`, come from Aeri and describe the desktop app.
