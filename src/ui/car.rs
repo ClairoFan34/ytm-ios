@@ -474,7 +474,7 @@ impl App {
                 }
             }
             Screen::Explore if self.explore.is_none() || self.car_asked(screen).is_none_or(|t| t.elapsed() > EXPLORE_AGE) => {
-                self.car_ask(screen, Req::Explore(self.preferred_artist_ids()));
+                self.car_ask(screen, Req::Explore(self.preferred_artist_ids(), None));
             }
             Screen::List(Target::Artist(id)) if self.car_page(screen).is_none() => self.car_ask(screen, Req::Artist(id.clone())),
             Screen::Mood(params) if self.car_page(screen).is_none() => self.car_ask(screen, Req::Mood(params.clone())),
@@ -515,6 +515,8 @@ impl App {
             strap_thumb: None,
             own: false,
             speed_dial: false,
+            more: None,
+            not_interested: Default::default(),
             kind: ShelfKind::Cards(cards.to_vec()),
         };
         let mut shelves: Vec<Shelf> =

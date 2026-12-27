@@ -207,11 +207,17 @@ pub fn show(ui: &mut Ui, blocks: &[Block], size: f32) {
 }
 
 /// The card's short list: feature headings and bullets (first sentence), up to
-/// three, plus how many more there are. A "Fixes" heading isn't an item itself.
+/// three, plus how many more there are. A "Fixes" heading isn't an item itself, nor is
+/// anything under the one with the downloads.
 pub fn summary(blocks: &[Block]) -> (Vec<String>, usize) {
     let mut items = Vec::new();
+    let mut downloads = false;
     for b in blocks {
+        if let Block::Heading(t) = b {
+            downloads = t.to_lowercase().starts_with("which file");
+        }
         match b {
+            _ if downloads => {}
             Block::Heading(t) if !t.to_lowercase().starts_with("fix") => items.push(plain(t)),
             Block::Bullet(t) => {
                 let t = plain(t);
@@ -294,7 +300,7 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
                 ui.add_space(22.0);
                 let label = if available.is_some() { crate::tr!("window-update-available") } else if ready { crate::tr!("window-update-ready") } else { crate::tr!("settings-whats-new") };
                 let mut j = LayoutJob::default();
-                j.append(&label.to_uppercase(), 0.0, TextFormat { font_id: theme::semibold(12.0), color: theme::text_dim(), extra_letter_spacing: 1.0, ..Default::default() });
+                j.append(&crate::i18n::upper(label), 0.0, TextFormat { font_id: theme::semibold(12.0), color: theme::text_dim(), extra_letter_spacing: 1.0, ..Default::default() });
                 ui.label(j);
             });
             ui.add_space(8.0);
@@ -360,6 +366,8 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
     });
     if close || modal.closed {
         app.notes_dialog = None;
+        // A question may have waited for it.
+        ctx.request_repaint();
     }
     if restart {
         app.notes_dialog = None;
@@ -494,6 +502,12 @@ mod tests {
         assert_eq!(opened("https://discord.gg/abc", 10.0).as_deref(), Some("https://discord.gg/abc"));
         assert_eq!(opened("- [Installer](https://example.com/a.exe) for Windows", 28.0).as_deref(), Some("https://example.com/a.exe"));
         assert_eq!(opened("Some words first, then [a link](https://example.com)", 10.0), None);
+    }
+
+    #[test]
+    fn summary_leaves_the_downloads_out() {
+        let (items, more) = summary(&parse("## Which file do I download?\n\n- **Windows**: [Installer](https://example.com)\n- **Linux**: any\n\n## Recap\n\n- A page of what you played.\n"));
+        assert_eq!((items, more), (vec!["Recap".to_owned(), "A page of what you played".to_owned()], 0));
     }
 
     #[test]

@@ -193,7 +193,12 @@ pub(super) fn song_h(title_px: f32, artist_px: f32) -> f32 {
 /// goes on to the screen's edges.
 pub(super) fn song_block(app: &mut App, ui: &mut Ui, r: Rect, track: &crate::model::Track, title: (egui::FontId, f32), artist: (egui::FontId, f32)) {
     let line = track.artist_line();
-    widgets::title_at(ui, r.min, &track.title, track.explicit, title.0, egui::Color32::WHITE, r.width());
+    // The quality, at the end of the title's line (Settings › Appearance).
+    let badge = super::nowplaying::quality_badge_width(app, ui, track);
+    widgets::title_at(ui, r.min, &track.title, track.explicit, title.0, egui::Color32::WHITE, r.width() - badge.map_or(0.0, |w| w + 10.0));
+    if let Some(w) = badge {
+        super::nowplaying::quality_badge_at(app, ui, pos2(r.right() - w, r.top() + title.1 * 0.7 - 12.0), track, true);
+    }
     widgets::linked_text(ui, pos2(r.left(), r.top() + title.1 * 1.4), &line, &track.artists, artist.0, theme::text_dim(), r.width(), &mut app.actions);
     pills(app, ui, Rect::from_min_max(pos2(r.left(), r.bottom() - 4.0 - PILL_H), pos2(r.right(), r.bottom() - 4.0)), [SIDE, SIDE]);
 }
@@ -221,6 +226,20 @@ pub(super) fn pills_drag_id() -> egui::Id {
 /// there moves them, and doesn't turn the page.
 fn pills_id() -> egui::Id {
     egui::Id::unique("np-pills")
+}
+
+/// The chips over a radio's songs in Now playing, which slide too.
+pub(super) const RADIO_CHIPS: &str = "radio-chips";
+
+pub(super) fn note_radio_chips(ctx: &egui::Context, y: std::ops::RangeInclusive<f32>) {
+    let (r, pass) = (Rect::from_x_y_ranges(ctx.content_rect().x_range(), y), ctx.cumulative_pass_nr());
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(RADIO_CHIPS), (r, pass)));
+}
+
+/// Where they were last drawn.
+pub(super) fn sliding_chips(ctx: &egui::Context) -> Rect {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<(Rect, u64)>(egui::Id::unique(RADIO_CHIPS))).filter(|(_, at)| at + 1 >= pass).map_or(Rect::NOTHING, |(r, _)| r)
 }
 
 pub(super) fn sliding_pills(ctx: &egui::Context) -> Rect {
@@ -270,7 +289,7 @@ pub(super) fn pills(app: &mut App, ui: &mut Ui, r: Rect, bleed: [f32; 2]) {
     // What's left of the width goes to them in equal parts, half to each side of what's on them.
     let extra = ((r.width() - all) / row.len() as f32).max(0.0);
     let widths: Vec<f32> = row.iter().map(|one| width(one, pad) + extra).collect();
-    let mut draw = |app: &mut App, ui: &mut Ui| {
+    let draw = |app: &mut App, ui: &mut Ui| {
         for ((pill, label), w) in row.iter().zip(&widths) {
             let (at, _) = ui.allocate_exact_size(vec2(*w, r.height()), Sense::hover());
             one_pill(app, ui, at, pad + extra / 2.0, *pill, label.clone(), &heard, liked, thumb);
@@ -560,8 +579,17 @@ fn seek_line(app: &mut App, ui: &mut Ui, line: Rect) -> (f32, f32) {
     }
     let frac = if total > 0.0 { pos / total } else { 0.0 };
     let knob = pos2(egui::lerp(line.x_range(), frac), line.center().y);
-    ui.painter().rect_filled(line, 2.0, theme::glass(0.18));
-    ui.painter().rect_filled(line.with_max_x(knob.x), 2.0, app.accent_color());
+    // The song's shape grows out of the line once it's known (Settings › Appearance).
+    let wave = app.waveform(total);
+    let grown = theme::anim_bool(ui.ctx(), resp.id.with("wave"), wave.is_some(), if wave.is_some() { 0.4 } else { 0.0 });
+    if let Some(wave) = wave {
+        let tall = Rect::from_center_size(line.center(), vec2(line.width(), 24.0 * grown));
+        widgets::paint_wave(ui.painter(), wave, tall, egui::Align::Center, knob.x, (app.accent_color(), theme::glass(0.35)), grown);
+    }
+    if grown < 1.0 {
+        ui.painter().rect_filled(line, 2.0, theme::glass(0.18).gamma_multiply(1.0 - grown));
+        ui.painter().rect_filled(line.with_max_x(knob.x), 2.0, app.accent_color().gamma_multiply(1.0 - grown));
+    }
     ui.painter().circle_filled(knob, if resp.dragged() { 8.0 } else { 6.0 }, theme::text());
     (pos, total)
 }

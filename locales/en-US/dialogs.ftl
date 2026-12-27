@@ -23,6 +23,18 @@ dialog-theme-link-install = Install theme
 dialog-theme-switch-title = Switch theme?
 dialog-theme-switch-body = Switch to the built-in theme { $name }?
 dialog-theme-switch = Switch
+# After a launch, when installed themes have a newer version. { $name }: the theme's name.
+dialog-theme-update-title = Update { $name }?
+dialog-theme-update-body = A new version of this theme is out. Your settings stay as they are.
+# { $text }: what the theme's creator wrote about the new version.
+dialog-theme-update-changelog = What's new: { $text }
+dialog-theme-updates-title = Theme updates
+dialog-theme-update = Update
+dialog-theme-update-all = Update all
+dialog-theme-updates-later = Not now
+# In place of a theme's Update button.
+dialog-theme-updating = Updating…
+dialog-theme-updated = Updated
 # { $name }: what the source calls itself. { $host }: the host name in its address.
 dialog-add-source-body = { $name } ({ $host }) will be sent the title and artist of the songs you play and the ones up next, and of the ones you download if you switch on Download from sources, and can see your IP address, or your proxy's if you use one. Aeri doesn't provide or check sources. Only add ones you trust and have the right to use.
 dialog-name = Name
@@ -121,3 +133,16 @@ sheet-discard-title = Discard changes?
 sheet-discard-body = What you changed here hasn’t been saved.
 sheet-discard = Discard
 sheet-keep-editing = Keep editing
+# The code to pair a phone by, from Settings › Connections › Aeri on your phone.
+dialog-pair-phone-title = Pair a phone
+dialog-pair-phone-body = On your phone, open Settings › Computer and type this code. It works for two minutes.
+# { $time } counts down, such as "1:45".
+dialog-pair-phone-left = { $time } left
+dialog-pair-phone-out = That code has run out.
+dialog-pair-phone-new = New code
+# { $address } is where the phone reaches this computer, such as "192.168.1.20", or several of them, separated by commas.
+dialog-pair-phone-address =
+    { $count ->
+        [one] If your phone doesn't list this computer, type this address there: { $address }
+       *[other] If your phone doesn't list this computer, type one of these addresses there: { $address }
+    }

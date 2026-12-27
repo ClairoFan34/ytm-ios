@@ -261,7 +261,7 @@ static UIImage *card(NSDictionary *about, NSArray<NSDictionary *> *lines, UIImag
 }
 @end
 
-static void aeri_present_share(NSString *string);
+static void aeri_present_share(id item);
 
 // The share sheet with a link (src/ui/actions.rs share_sheet). Same window as the card's
 // share, for the same reason: over the app's own window an iPhone lays it out sideways.
@@ -275,14 +275,23 @@ void aeri_share_text(const char *text) {
     });
 }
 
-static void aeri_present_share(NSString *string) {
+// The share sheet with a picture (src/ui/recap_share.rs). From any thread.
+void aeri_share_png(const uint8_t *png, size_t len) {
+    UIImage *image = [UIImage imageWithData:[NSData dataWithBytes:png length:len]];
+    if (!image) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        aeri_present_share(image);
+    });
+}
+
+static void aeri_present_share(id item) {
     UIWindow *window = nil;
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes)
         if ([scene isKindOfClass:UIWindowScene.class] && [scene.session.role isEqualToString:UIWindowSceneSessionRoleApplication])
             for (UIWindow *w in ((UIWindowScene *)scene).windows)
                 if (!window || w.isKeyWindow) window = w;
     if (!window.rootViewController || window.rootViewController.presentedViewController) return;
-    UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:@[ string ] applicationActivities:nil];
+    UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:@[ item ] applicationActivities:nil];
     if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad) {
         sheet.popoverPresentationController.sourceView = window.rootViewController.view;
         sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(window.bounds), CGRectGetMidY(window.bounds), 1, 1);

@@ -22,6 +22,13 @@ settings-group-listening = Listening
 settings-group-look = Look
 settings-group-accounts = Accounts
 settings-group-app = App
+settings-group-more = More
+# The headings inside a category: Appearance has the first three, Playback and Lyrics one each.
+settings-section-text = Text and size
+settings-section-layout = Layout
+settings-section-motion = Motion
+settings-section-between-songs = Between songs
+settings-section-translation = Translation and romanization
 # Above the settings a search finds, where a category's name goes otherwise.
 settings-search-results = Search results
 # Sections: what's shown (Content & ratings), and light or dark and the accent (Themes).
@@ -61,6 +68,8 @@ settings-no-channel = { $name } (No channel)
 settings-another-channel = Another channel
 settings-channel-not-during-transfer = Not while a transfer runs
 settings-switching = Switching…
+settings-music-premium = My account has YouTube Music Premium
+settings-music-premium-desc = Turn on if songs are slow to start while signed in with Music Premium. They start through the faster built-in player, and if YouTube refuses one, it plays the usual way.
 
 ## Playback
 
@@ -100,8 +109,14 @@ settings-keep-screen-on-desc = While a song plays, the app asks the system to ke
 settings-keep-screen-on-desc-iphone = While a song plays, the screen stays on, as it does for a music video.
 settings-double-click-play = Double-click to play songs
 settings-double-click-play-desc = A single click on a song in a list selects it instead of playing; double-click to play.
+settings-queue-up-next = Add to queue plays next
+settings-queue-up-next-desc = Place tracks added to the queue ahead of remaining playlist and autoplay songs, in the order you add them.
 settings-hide-explicit-songs = Hide explicit songs
 settings-hide-explicit-songs-desc = Leave songs marked E out of lists, search, the queue and autoplay. Ones already playing finish.
+settings-hidden-artists = Hidden artists
+settings-hidden-artists-none = No artists are hidden. To hide one, use Hide artist on their page or in a song's menu.
+settings-hidden-songs = Hidden songs
+settings-hidden-songs-none = No songs are hidden. To hide one, use Hide song in its menu.
 settings-playlist-suggestions = Suggested songs in playlists
 settings-playlist-suggestions-desc = Under your own playlists, songs YouTube Music suggests for them, each with a button to add it.
 settings-show-podcasts = Show podcasts
@@ -146,6 +161,7 @@ settings-high-quality-audio-desc = 256 kbps instead of 128 kbps, for accounts wi
 settings-output-device = Play on
 settings-output-device-desc = Where the music plays: this computer's speakers or headphones, or a speaker on your network (with Find speakers on your network on). One picked that isn't there leaves it to Windows' default until it's back.
 settings-output-device-desc-system = Where the music plays: this computer's speakers or headphones, or a speaker on your network (with Find speakers on your network on). One picked that isn't there leaves it to the system's default until it's back.
+settings-output-device-desc-system-iphone = Where the music plays: this iPhone, its headphones, or a speaker on your network (with Find speakers on your network on). One picked that isn't there leaves it to the iPhone until it's back.
 settings-pinned-devices = Pinned devices
 settings-pinned-devices-desc = Pins two sound cards; the keyboard shortcut switches playback between them. Set the shortcut in Settings > Keyboard shortcuts.
 settings-pin-a = Pin A
@@ -207,9 +223,11 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Speed and effects
-settings-playback-speed-desc = Play songs faster or slower, in another key or with reverb, also from a button in the player bar. Lyrics stay in time. Back to normal each time Aeri starts.
-settings-playback-speed-desc-iphone = Play songs faster or slower, in another key or with reverb. Lyrics stay in time. Back to normal each time Aeri starts.
+settings-playback-speed-desc = Play songs faster or slower, in another key, with reverb or more bass, also from a button in the player bar. Lyrics stay in time. Back to normal each time Aeri starts, except for songs you had it remember.
+settings-playback-speed-desc-iphone = Play songs faster or slower, in another key, with reverb or more bass. Lyrics stay in time. Back to normal each time Aeri starts, except for songs you had it remember.
 settings-speed = Speed
+settings-podcast-speed = Podcast speed
+settings-podcast-speed-desc = Podcast episodes play at this speed instead, and it stays set when Aeri starts again. The player bar's speed changes it while an episode plays.
 settings-keep-pitch = Keep the pitch
 settings-keep-pitch-desc = Faster or slower without sounding higher or lower. Off, the pitch changes with the speed, like a record.
 settings-transpose = Transpose
@@ -220,7 +238,22 @@ settings-reverb-room-size = Room size
 settings-reverb-room = Room
 settings-reverb-hall = Hall
 settings-reverb-big-hall = Big hall
+settings-bass-desc = Lifts the lows, on top of the equalizer. Only you hear it: downloads don't get it.
 settings-playback-speed-jam-note = Back to normal while you're in a jam, so everyone hears the same song.
+settings-playback-speed-phone-note = Your phone is playing, at its own speed and without these effects. They're back when the music plays on this computer.
+
+## Remembered songs: those with an equalizer, speed and effects of their own.
+
+settings-remembered-songs = Remembered songs
+# In a song's list of settings, after its speed: { $preset } is an equalizer preset, "Custom" or "Off".
+settings-remembered-eq = Equalizer: { $preset }
+settings-remembered-forget = Forget
+settings-remembered-forget-all = Forget all
+settings-remembered-count =
+    { $count ->
+        [one] { $count } song
+       *[other] { $count } songs
+    }
 
 ## Sources: audio sources the listener adds themselves, asked for a song before YouTube Music. Aeri comes with none.
 
@@ -276,15 +309,20 @@ settings-skip-non-music-parts-desc = Jump over talking, skits and sponsor breaks
 
 settings-romanization = Romanization
 settings-romanization-desc = Japanese, Korean, Chinese, Cyrillic and other scripts in Latin letters. Timed with the lyrics when the source has it.
+settings-skip-romanization = Don't romanize these languages
+settings-skip-romanization-desc = Keep the original script when the lyrics source identifies one of these languages. Translation still works.
 settings-roman-only = Romanized lyrics only
 settings-roman-only-desc = Show the romanization in place of each line. Keep the original where no romanization is available.
 settings-translation = Translation
 settings-translation-desc = Translated by Unison, or Google when it can't. Lyrics that ship their own translation use it.
 settings-translate-into = Translate into
+settings-translate-fallback = Fallback translation language
+settings-translate-fallback-desc = Used when the song's lyrics are already in the main translation language.
+settings-translate-fallback-none = None
 settings-skip-translation = Don't translate these languages
 settings-skip-translation-desc = Keep the original lyrics when the source identifies one of these languages. Romanization still works.
 settings-lyrics-look = Lyrics style
-settings-lyrics-look-desc = Another theme's lyrics, such as Spicy's, while the rest of the app keeps yours.
+settings-lyrics-look-desc = Another installed theme's lyrics, while the rest of the app keeps yours.
 settings-text-size = Text size
 settings-text-size-desc = Make the lyrics larger or smaller. Works on top of the theme's own size.
 settings-larger = Larger
@@ -325,7 +363,7 @@ settings-earlier = Earlier
 
 settings-netease-source-desc = Finds the song on NetEase Cloud Music by its title, artist and length. Strong on Chinese songs, and often has a Chinese translation and romanization.
 settings-lyrics-sources = Lyrics sources
-settings-lyrics-sources-note = Tried in this order. Switch one off to skip it; the toolbar under the lyrics picks a different one for a single song.
+settings-lyrics-sources-note = Tried in this order. Switch one off to skip it; the ⋯ menu in Now playing picks a different one for a single song.
 settings-lower = Lower
 settings-higher = Higher
 
@@ -346,10 +384,17 @@ settings-album-page-colours = Album pages in their own colors
 settings-album-page-colours-desc = An album's page takes the colors of its cover, even while another song plays. Off, every page follows the song playing.
 settings-always-show-seek-knob = Always show the seek knob
 settings-always-show-seek-knob-desc = The knob on the progress line stays up, not only when you point at it, in themes that have one.
+settings-waveform-seek-bar = Waveform seek bar
+settings-waveform-seek-bar-desc = See how loud the song is all along, over the progress line in Now playing, and elsewhere when you point at the line. It appears once the song has downloaded.
+settings-quality-badge = Quality beside the song name
+settings-quality-badge-desc = Show the audio quality pill next to the song title instead of Now playing's header.
+settings-quality-badge-desc-iphone = Show the audio quality next to the song title in Now playing.
 settings-centered-search-bar = Centered search bar
 settings-centered-search-bar-desc = Put the search box in the middle of the top bar, instead of beside the navigation buttons.
 settings-artist-column = Artist column in song lists
 settings-artist-column-desc = Show artists in their own column on wide song lists instead of under the title.
+settings-hide-covers = Hide cover art
+settings-hide-covers-desc = Leave every cover as its neutral tile and fetch none, so the backdrop and accent colors come from the theme instead of the song.
 settings-animated-background = Animated background
 settings-animated-background-desc = The album art slowly drifts behind everything, in themes whose background moves.
 settings-background-speed = Background speed
@@ -362,6 +407,9 @@ settings-brighter = Brighter
 settings-darker = Darker
 settings-animation-speed = Animation speed
 settings-animation-speed-desc = How fast pages, menus and panels move and fade in. Lyrics keep time with the song. 100% is the theme's own.
+settings-high-refresh = High refresh rate
+settings-high-refresh-desc = Playback and animations run as fast as your screen refreshes, such as 120 fps. Uses more power while the window is visible.
+settings-high-refresh-desc-iphone = Playback and animations run as fast as your screen refreshes, such as 120 fps. Uses more battery.
 settings-smooth-scrolling = Smooth scrolling
 settings-smooth-scrolling-desc = A mouse wheel's notches glide. Off, each one scrolls at once. Touchpads scroll the same either way.
 settings-rubber-band-scrolling = Rubber band scrolling
@@ -371,8 +419,10 @@ settings-flat-background-desc = One color behind the pages and Now playing, with
 settings-flat-background-colour = Background color
 settings-frosted-glass = Frosted glass
 settings-frosted-glass-desc = Menus and floating bars blur what's behind them, in themes that use it. Off, they're a little more solid.
+settings-up-next-beside-lyrics = Up next beside lyrics
+settings-up-next-beside-lyrics-desc = In Now playing, the Lyrics and Queue buttons (and L and Q) can be on together, with the queue in a column beside the lyrics. Needs a wide window, and a theme that shows the cover beside the lyrics.
 settings-classic-title-bar = Classic title bar
-settings-classic-title-bar-desc = The window buttons as they were before 2.0.2: square along the top right, instead of in a notch. Now playing's buttons and the account button go back beside them.
+settings-classic-title-bar-desc = Square window buttons along the top right, instead of in a notch. Now playing's buttons and the account button sit beside them.
 settings-pulse-with-the-music = Pulse with the music
 settings-pulse-with-the-music-desc = The background swells with the beat, in themes whose background moves.
 settings-visualizer = Visualizer
@@ -383,8 +433,8 @@ settings-font = Font
 settings-font-desc = For the whole app and the lyrics. Any font installed on this PC works, e.g. one made for your language.
 settings-font-desc-iphone = For the whole app and the lyrics. Any font on this iPhone works, e.g. one made for your language.
 settings-themes = Themes
-settings-themes-note = Ported from the Better Lyrics community themes. Each one restyles the background, lyrics, cover, player bar and the rest of the app, and every setting above works in all of them.
-settings-themes-note-iphone = Ported from the Better Lyrics community themes. Each one restyles the background, lyrics, cover, song bar and the rest of the app, and every setting above works in all of them.
+settings-themes-included-note = Each theme restyles the background, lyrics, cover, player bar and the rest of the app, and every setting above works in all of them. Aeri comes with these two, and you can install more below.
+settings-themes-included-note-iphone = Each theme restyles the background, lyrics, cover, song bar and the rest of the app, and every setting above works in all of them. Aeri comes with these two, and you can install more below.
 settings-zoom = Zoom
 settings-zoom-iphone = Text and button size
 settings-zoom-desc = Makes everything bigger or smaller. Ctrl + plus and Ctrl + minus do the same, and Ctrl + 0 goes back to 100%.
@@ -410,10 +460,14 @@ settings-mini-autohide = Auto-hide controls
 settings-mini-swipe = Swipe to a corner
 settings-mini-swipe-desc = A two-finger touchpad swipe over the mini player sends it to a screen corner, instead of changing the volume.
 settings-mini-autohide-desc = In lyrics mode, the top bar and player controls slide away, leaving only the lyrics. They come back while you point at the mini player.
+settings-mini-next-line = Show the next lyric line
+settings-mini-next-line-desc = Show the next line below the current one in a dimmer color when both lines fit.
 settings-mini-translation = Show lyric translations
 settings-mini-translation-desc = When translation is on in Lyrics, show the translation below each line on the card or in its place on the pill.
 settings-mini-pill-extended = Keep the pill extended in lyrics mode
 settings-mini-pill-extended-desc = The mini player stays at its hovered width while lyrics are showing, giving the line more room. Pointing at it still shows the controls.
+settings-mini-pill-snap = Snap into place after a drag
+settings-mini-pill-snap-desc = A pill you drop near a corner of the screen, or near the middle of its top or bottom edge, slides into that spot. Dropped anywhere else, it stays where you put it.
 settings-mini-cover-bg = Cover art background
 settings-mini-cover-bg-desc = The song's cover art fills the mini player card, dimmed behind the lyrics and controls.
 settings-mini-cover-blur = Cover blur index
@@ -453,6 +507,69 @@ settings-app-icon-warp = Warp
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Let a Stream Deck plugin on this computer control playback.
+# The heading above Aeri Link, the direct connection with Aeri on a phone. The phone's own help calls it by this name.
+settings-link-phone = Aeri on your phone
+# A name, like the app's own.
+settings-link = Aeri Link
+settings-link-desc = Play on this computer or a phone you pair, control either from the other and keep both in sync, on your home network.
+settings-link-pair = Pair a phone
+settings-link-pair-desc = Get a code to type on the phone. Both need to be on the same network.
+settings-link-show-code = Show code
+# A notice once a phone typed the code. { $name } is the phone's name.
+settings-link-paired = Paired with { $name }.
+# Under a paired phone's name: it's connected at this moment, or when it last was.
+settings-link-here-now = Connected now
+settings-link-here-moment = Last here a moment ago
+settings-link-here-minutes =
+    { $count ->
+        [one] Last here { $count } minute ago
+       *[other] Last here { $count } minutes ago
+    }
+settings-link-here-hours =
+    { $count ->
+        [one] Last here { $count } hour ago
+       *[other] Last here { $count } hours ago
+    }
+settings-link-here-days =
+    { $count ->
+        [one] Last here { $count } day ago
+       *[other] Last here { $count } days ago
+    }
+# The button beside a paired phone's name: it has to be paired again to connect after this.
+settings-link-forget = Forget
+# A notice after that, when it couldn't be saved. { $name } is the phone's name.
+settings-link-not-forgotten = Couldn't forget { $name } for good, so it will be back the next time Aeri starts.
+# The heading above the paired phones in the "Play on" menu, where a click moves the music to one.
+settings-link-your-phone = Your phone
+# There, under the name of a phone that isn't connected. "It" is the phone.
+settings-link-open-there = Open Aeri on it to connect
+# There, under the name of the phone that plays, while the connection to it is lost.
+settings-link-reconnecting = Reconnecting…
+# The player bar's "Play on" button then. { $name } is the phone's name.
+settings-link-reconnecting-to = Reconnecting to { $name }…
+# A notice when the phone { $name } didn't take over the music: it plays on here.
+settings-link-not-moved = Couldn't move the music to { $name }
+# A notice when the music, which plays on the phone { $name }, didn't come back to this computer.
+settings-link-not-back = Couldn't bring the music back from { $name }
+# A notice when a song that's a file on this computer was to play on the phone { $name }.
+settings-link-cant-play = { $name } can't play files from this computer
+# In place of its title, a song that only exists on the phone { $name }, which plays it.
+settings-link-their-song = A song on { $name }
+# The sources are the ones added under Playback › Sources. { $name } is the phone's name.
+settings-link-share-sources = Share my sources with { $name }
+settings-link-share-sources-desc = Sends your sources' addresses, with any key in them, to { $name } over the encrypted connection.
+# After the line above, for sources whose address is of this computer itself.
+settings-link-share-sources-left-out =
+    { $count ->
+        [one] { $count } source on this computer itself is left out.
+       *[other] { $count } sources on this computer itself are left out.
+    }
+# A notice when sources arrived from the phone { $name }.
+settings-link-sources-added =
+    { $count ->
+        [one] Added { $count } source from { $name }. It's on, but not used for downloads.
+       *[other] Added { $count } sources from { $name }. They're on, but not used for downloads.
+    }
 settings-lastfm-connected = Scrobbling what you play to { $name }'s profile.
 settings-lastfm-allow = Allow Aeri on the Last.fm page that opened in your browser.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -510,6 +627,8 @@ settings-hidden-home-show = Show
 
 settings-window = Window
 settings-window-iphone = When the app opens
+settings-window-on-top = Keep the window on top
+settings-window-on-top-desc = The full window stays above other windows. The mini player has its own setting.
 settings-open-on = Open on
 settings-open-on-desc = The page the app starts on. The Library's own tabs need you signed in, except Downloads; signed out, the app opens on Home.
 settings-home = Home
@@ -636,6 +755,19 @@ settings-proxy-timed-out = the proxy didn't answer in time.
 settings-proxy-sign-in-refused = the proxy didn't accept the username or password.
 settings-proxy-not-found = couldn't find that proxy's address.
 settings-proxy-restart-desc = The new proxy setting is used from the next start.
+settings-dns = DNS over HTTPS
+settings-dns-desc = Look up server addresses over HTTPS instead of the system DNS. Ignored when a proxy is active.
+settings-dns-desc-macos = Look up server addresses over HTTPS instead of the system DNS. Ignored when a proxy is active; sign-in windows still use the system DNS on macOS.
+settings-dns-system = Use system DNS
+settings-dns-cloudflare = Cloudflare (1.1.1.1)
+settings-dns-google = Google (8.8.8.8)
+settings-dns-address = DNS-over-HTTPS URL
+settings-dns-custom-note = Any RFC 8484 DNS-over-HTTPS server address (https://).
+# Under the DNS URL, when it isn't a valid DoH address.
+settings-dns-not-an-address = that isn't a DNS-over-HTTPS URL, like https://1.1.1.1/dns-query
+settings-dns-scheme = use an https:// address
+settings-dns-no-host = the address needs a host
+settings-dns-restart-desc = The new DNS setting is used from the next start.
 
 ## Storage
 
@@ -747,7 +879,7 @@ settings-version-copied = Version copied
 settings-log-files = Log files
 settings-log-files-desc = This run's aeri.log and the last run's aeri.prev.log, to attach to a bug report.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou and Better Lyrics TTML
-settings-about-themes-credit = Adapted from the Better Lyrics theme store; each card credits its creators
+settings-about-themes-credit = Made by the community, many adapted from the Better Lyrics theme store; each card credits its creators
 settings-background = Background
 settings-about-background-credit = A port of Kawarp, MIT © Better Lyrics
 settings-fonts-and-icons = Fonts and icons
