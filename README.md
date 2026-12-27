@@ -115,7 +115,7 @@ With a free Apple ID you can have 3 sideloaded apps at once (SideStore is one of
 
 LiveContainer can't run app extensions, so there are no widgets and no extra ytm-ios play button. A copy inside LiveContainer is separate from one installed with SideStore, with its own sign-in and downloads.
 
-The version in a source ends in the iPhone build number: 0.5.109 is build 9 of the port of Aeri 0.5.1. Settings in the app shows the Aeri version, 0.5.1.
+A version in a source is Aeri's, with the last number multiplied by 100 and the iPhone build number added: 0.5.109 is build 9 of the port of Aeri 0.5.1. Settings in the app shows the Aeri version, 0.5.1.
 
 ## Status and limits
 
