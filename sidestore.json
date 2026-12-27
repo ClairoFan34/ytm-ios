@@ -39,6 +39,14 @@
       },
       "versions": [
         {
+          "version": "0.5.109",
+          "date": "2026-12-27",
+          "localizedDescription": "Aeri 0.5.1: Recap, Speed & effects, radio chips, waveform seek bar, Hide artist and more, plus a better Song/Video switch. The app has only been tested on an iPhone 14 Pro Max.",
+          "downloadURL": "https://github.com/ClairoFan34/ytm-ios/releases/download/v0.5.1-ios.9/ytm-ios-full.ipa",
+          "size": 23680975,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.5.8",
           "date": "2026-12-25",
           "localizedDescription": "Continue a playlist or album where you left it. Add to playlist shows which playlists already have the song. The app has only been tested on an iPhone 14 Pro Max.",
