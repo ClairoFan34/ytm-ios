@@ -31,6 +31,7 @@ An unofficial YouTube Music app for iPhone, built from [Aeri](https://github.com
 - Hide an artist, Not interested, charts by country, and Shuffle and More on Listen again
 - An optional waveform seek bar and audio quality beside the song name (Settings, Appearance), and an option to hide cover art
 - Live streams, and DNS over HTTPS
+- Aeri Link: move music between your iPhone and Aeri on your computer, and control either one from the other
 - A queue you can drag to reorder, with swipes to play next or remove a song. Your own playlists can be reordered the same way
 - Car mode, with very large buttons for a mounted phone
 - The usual iOS music controls in Control Center and on the Lock Screen (both downloads)
@@ -115,7 +116,21 @@ With a free Apple ID you can have 3 sideloaded apps at once (SideStore is one of
 
 LiveContainer can't run app extensions, so there are no widgets and no extra ytm-ios play button. A copy inside LiveContainer is separate from one installed with SideStore, with its own sign-in and downloads.
 
-A version in a source is Aeri's, with the last number multiplied by 100 and the iPhone build number added: 0.5.109 is build 9 of the port of Aeri 0.5.1. Settings in the app shows the Aeri version, 0.5.1.
+A version in a source is Aeri's, with the last number multiplied by 100 and the iPhone build number added: 0.5.110 is build 10 of the port of Aeri 0.5.1. Settings in the app shows the Aeri version, 0.5.1.
+
+## Aeri Link
+
+Aeri Link connects ytm-ios with [Aeri](https://github.com/grapedjuice/ytm-rs) 0.5.1 or newer on your computer, over your home network. Both must be on the same network.
+
+To pair them:
+
+1. On the computer, open Aeri > **Settings** > **Connections**, turn on **Aeri Link** and choose **Show code**.
+2. On the iPhone, open **Settings** > **Connections** > **Aeri on your computer** > **Connect**.
+3. Pick your computer or type its address, then enter the 6-digit code. Allow **Local Network** if iOS asks.
+
+Once paired, **Play on** in Now playing moves the music between them. Sound settings and hidden songs and artists are shared. Sharing your sources is optional and off by default.
+
+Aeri Link is new here. For 4 seconds after music moves to an iPhone that is using Bluetooth, a pause from the computer is ignored.
 
 ## Status and limits
 
@@ -123,7 +138,7 @@ The app has only been tested on an iPhone 14 Pro Max.
 
 Siri and Shortcuts list your playlists only after the app has been opened once following an install or update.
 
-Aeri's desktop-only features, such as the mini player, the tray, Discord status, Stream Deck and Aeri Link, are not in ytm-ios.
+Aeri's desktop-only features, such as the mini player, the tray, Discord status and Stream Deck, are not in ytm-ios.
 
 **CarPlay:** the app has its own CarPlay screens, but they most likely won't appear on a normally sideloaded copy, because Apple has to grant permission for CarPlay audio apps.
 
