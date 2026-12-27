@@ -33,11 +33,19 @@
           "com.apple.security.application-groups"
         ],
         "privacy": {
-          "NSLocalNetworkUsageDescription": "ytm-ios looks for AirPlay and Chromecast speakers on your network to play on.",
+          "NSLocalNetworkUsageDescription": "ytm-ios looks for AirPlay and Chromecast speakers on your network to play on, and connects to Aeri on your computer.",
           "NSPhotoLibraryAddUsageDescription": "ytm-ios saves the lyric cards you make to your photos."
         }
       },
       "versions": [
+        {
+          "version": "0.5.110",
+          "date": "2026-12-27",
+          "localizedDescription": "Aeri Link: move music between your iPhone and Aeri on your computer and control either from the other. Aeri Link is new, so expect some rough edges. The app has only been tested on an iPhone 14 Pro Max.",
+          "downloadURL": "https://github.com/ClairoFan34/ytm-ios/releases/download/v0.5.1-ios.10/ytm-ios-full.ipa",
+          "size": 23953729,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "0.5.109",
           "date": "2026-12-27",
