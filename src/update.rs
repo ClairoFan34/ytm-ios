@@ -63,6 +63,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use sha2::{Digest, Sha256};
 
 const ALL_RELEASES: &str = "https://api.github.com/repos/grapedjuice/aeri/releases";
+/// What's new in the iPhone app. Rewrite it with each new version of Aeri merged in.
+#[cfg(any(target_os = "ios", test))]
+pub const IOS_NOTES: &str = include_str!("../ios/NOTES.md");
 const BY_TAG: &str = "https://api.github.com/repos/grapedjuice/aeri/releases/tags/v";
 pub const RELEASES: &str = "https://github.com/grapedjuice/aeri/releases";
 
@@ -652,6 +655,11 @@ impl Updater {
     /// they're asked for; `None` until they arrive, or if the release has none.
     pub fn notes(&self, version: &str) -> Option<String> {
         let version = version.trim_start_matches('v').to_owned();
+        // The iPhone app's own: Aeri's are about computers and Android.
+        #[cfg(target_os = "ios")]
+        if version == current_version() {
+            return Some(IOS_NOTES.to_owned());
+        }
         {
             let mut notes = self.notes.lock().unwrap();
             if let Some(n) = notes.get(&version) {

@@ -766,9 +766,15 @@ pub async fn searched_video(api: &Api, song: &Track) -> anyhow::Result<Option<Tr
     Ok(sure_video(song, hits))
 }
 
-/// Among the first few hits only: further down, a match is more likely another recording.
+/// Among the first few hits: further down, a match is more likely another recording, so
+/// there only one with the song's own title, its artist's own page and its length counts
+/// (YouTube can rank covers and lyric uploads above the official video).
 fn sure_video(song: &Track, hits: Vec<Track>) -> Option<Track> {
-    hits.into_iter().take(5).find(|h| h.music_video && same_song(h, song))
+    let exact = |h: &Track| {
+        let page = |t: &Track| t.artists.first().and_then(|a| a.id.clone());
+        words(&h.title) == words(&song.title) && page(h).is_some() && page(h) == page(song) && h.duration.zip(song.duration).is_some_and(|(v, s)| v.abs_diff(s) <= 3)
+    };
+    hits.into_iter().enumerate().find(|(i, h)| h.music_video && same_song(h, song) && (*i < 5 || exact(h))).map(|(_, h)| h)
 }
 
 /// Whether `hit` (a song from a search) is the song of the music video `video`: the same
@@ -6626,7 +6632,17 @@ mod tests {
         assert_eq!(sure_video(&song_of, vec![video("Take On Me (Live From MTV Unplugged)", &["a-ha"], 240)]), None);
         assert_eq!(sure_video(&song_of, vec![video("The Sun Always Shines on T.V.", &["a-ha"], 300)]), None);
         let others = (0..5).map(|i| video(&format!("Other {i}"), &["a-ha"], 244));
-        assert_eq!(sure_video(&song_of, others.chain([official]).collect()), None);
+        assert_eq!(sure_video(&song_of, others.clone().chain([official]).collect()), None);
+        // Except one with the song's own title and length on its artist's own page.
+        let on = |mut t: Track, id: &str| {
+            t.artists[0].id = Some(id.into());
+            t
+        };
+        let song_of = on(song_of, "UCaha");
+        let far = |v: Track| sure_video(&song_of, others.clone().chain([v]).collect()).is_some();
+        assert!(far(on(video("Take On Me", &["a-ha"], 226), "UCaha")));
+        assert!(!far(on(video("Take On Me", &["a-ha"], 226), "UCother")) && !far(video("Take On Me", &["a-ha"], 226)));
+        assert!(!far(on(video("Take On Me", &["a-ha"], 244), "UCaha")) && !far(on(video("Take On Me (Live)", &["a-ha"], 226), "UCaha")));
         // Everyone on the video is on the song too.
         assert_eq!(sure_video(&song("Duet", &["Singer A"], 200), vec![video("Duet", &["Singer A", "Singer B"], 200)]), None);
         assert!(sure_video(&song("Duet", &["Singer A", "Singer B"], 200), vec![video("Duet", &["Singer A"], 200)]).is_some());

@@ -5953,7 +5953,7 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
                     ui.vertical(|ui| {
                         crate::ui::notes::show(ui, &crate::ui::notes::parse(&md), 13.5);
                         ui.add_space(6.0);
-                        crate::ui::notes::github_link(ui);
+                        crate::ui::notes::github_link(ui, &notes_v);
                     });
                 });
             }
