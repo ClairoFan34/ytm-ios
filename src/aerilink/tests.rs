@@ -1540,7 +1540,8 @@ async fn an_iphone_pairs_connects_and_both_hear_each_other() {
     lock(&desk.shared.phones).clear();
     lock(&desk.shared.sessions).clear();
     assert!(matches!(hand.event().await, Event::Closed { serial } if serial == here));
-    for _ in 0..500 {
+    // It looks for it at another address first, for `FIND`.
+    for _ in 0..1500 {
         if link.turned_down(DESKTOP) {
             return;
         }
