@@ -433,7 +433,7 @@ impl App {
             let id = ledger.id.clone();
             let (wake, status) = (ctx.clone(), self.audio.status.clone());
             let position = move || status.playing.load(Ordering::Relaxed).then(|| millis(status.position()));
-            self.phones.link.start(dir, id, move || wake.request_repaint(), position);
+            self.phones.link.start(dir, id, None, move || wake.request_repaint(), position);
         }
         match fixed {
             #[cfg(debug_assertions)]
@@ -730,6 +730,7 @@ impl App {
                 }
                 return;
             }
+            Ask::Come | Ask::Watch(_) => return,
             Ask::Bad { n } => (n, Err("bad")),
             Ask::Queue => return self.phones.link.send(serial, &self.queue_for_phones()),
             Ask::List { kind, times } => return self.on_times(serial, kind, &times),
