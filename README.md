@@ -130,7 +130,7 @@ To pair them:
 
 Once paired, **Play on** in Now playing moves the music between them. Sound settings and hidden songs and artists are shared. Sharing your sources is optional and off by default.
 
-Aeri Link is new here. For 4 seconds after music moves to an iPhone that is using Bluetooth, a pause from the computer is ignored.
+Aeri Link is new, so expect some rough edges. For 4 seconds after music moves to an iPhone that is using Bluetooth, a pause from the computer is ignored.
 
 ## Status and limits
 
