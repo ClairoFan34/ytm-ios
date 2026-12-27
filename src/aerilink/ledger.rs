@@ -234,9 +234,17 @@ pub struct Ledger {
     apart: Vec<Kind>,
     how: Option<Settings>,
     had: u64,
+    /// This is a phone, which settles what neither side ever changed: it takes the computer's.
+    pub settles: bool,
 }
 
 impl Ledger {
+    /// Whether an item both have since before they met is to be as the computer has it: one of
+    /// the settings, or the sources' order. Anything else is the same thing on both.
+    fn settled(&self, kind: Kind, id: &str, theirs: u64, ours: u64) -> bool {
+        self.settles && theirs == 0 && ours == 0 && (kind == Kind::Sound || id == super::ORDER)
+    }
+
     /// The saved one, all but the sources' part (`put_sources`). A missing or damaged file
     /// starts a new one, under a new id.
     pub fn load(data_dir: &Path) -> Self {
@@ -483,7 +491,7 @@ impl Ledger {
                 }
                 match marks.and_then(|m| m.get(*id)) {
                     Some(mine) => match mine.counts(kind, since) {
-                        Some(ours) => at.unsigned_abs() > ours && !(deleted && mine.del),
+                        Some(ours) => (at.unsigned_abs() > ours && !(deleted && mine.del)) || self.settled(kind, id, at.unsigned_abs(), ours),
                         None => !deleted,
                     },
                     // Nothing to delete. New here, as far as there's room.
@@ -511,6 +519,9 @@ impl Ledger {
         }
         match self.kinds.get(&kind).and_then(|m| m.get(id)) {
             Some(mine) => {
+                if !del && mine.counts(kind, since).is_some_and(|ours| self.settled(kind, id, when.at, ours)) {
+                    return Some(When::now(Some(mine), now));
+                }
                 let newer = mine.counts(kind, since).map_or(!del, |ours| when.at > ours);
                 let when = if mine.at > 0 && mine.at >= when.at { When::now(Some(mine), now) } else { when };
                 newer.then_some(when)
@@ -704,6 +715,21 @@ mod tests {
         // It settled on one, whichever it was, and stamped it.
         assert_eq!(l.wanted(Kind::Sound, &times(&[("eq", 5)]), 0), ["eq"]);
         assert_eq!(accepts(&l, Kind::Sound, "eq", 5, false, NOW, 0), Some(5));
+    }
+
+    #[test]
+    fn a_phone_settles_what_neither_changed_as_the_computer_has_it() {
+        let mut l = Ledger { settles: true, ..Ledger::default() };
+        l.walk(Kind::Sound, &items(&[("eq", "a"), ("norm", "b")]), NOW);
+        assert_eq!(l.wanted(Kind::Sound, &times(&[("eq", 0), ("norm", 0)]), 0), ["eq", "norm"]);
+        // It counts as changed now, so the computer hears it once and that's that.
+        let when = accepts(&l, Kind::Sound, "eq", 0, false, NOW, 0).unwrap();
+        assert_eq!(when, NOW);
+        l.taken(Kind::Sound, "eq", Some("c"), when, false);
+        assert_eq!(l.wanted(Kind::Sound, &times(&[("eq", 0)]), 0), Vec::<String>::new());
+        // What was changed here stays, and what's the same thing on both isn't asked for.
+        l.walk(Kind::Hidden, &items(&[("song", "a")]), NOW);
+        assert_eq!(l.wanted(Kind::Hidden, &times(&[("song", 0)]), 0), Vec::<String>::new());
     }
 
     #[test]

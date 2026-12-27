@@ -24,8 +24,15 @@
 //!   source's, which `sources.rs` holds to the same as one typed in. What it says it plays is
 //!   held to the same as what it asks for.
 //!
+//! The iPhone app has the phone's end of it (`dial.rs`): it connects rather than listens, and what
+//! is called a phone here is then a computer. From a session's start on it's all the same.
+//!
 //! The log has ids, kinds and counts, never a title, an address, a code or a key.
 
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+mod bonjour;
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+mod dial;
 mod ledger;
 #[cfg(test)]
 mod tests;
@@ -53,6 +60,7 @@ use crate::audio::tempo::{MAX_SPEED, MIN_SPEED};
 use crate::model::Track;
 use crate::remote::RepeatMode;
 
+pub use dial::{Fail, Near, Pairing, typed};
 pub use ledger::{IMPORTED, Kind, Ledger, Marks, STAMP, When, drop_saved_sources, hash, saved_sources};
 
 /// Where it listens, unless something else does: phones go by the port that's advertised.
@@ -133,6 +141,9 @@ struct Phone {
     /// Since when both sides share their sources (ms since 1970). 0: they don't.
     #[serde(default)]
     sources_since: u64,
+    /// On a phone, where the computer was reached, the last place first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    at: Vec<std::net::SocketAddr>,
 }
 
 /// Since when things are kept the same with a phone (ms since 1970, by this computer's clock).
@@ -306,6 +317,10 @@ pub enum Ask {
     Take { n: u64 },
     /// It was asked to come and take over what plays, and won't.
     Stay,
+    /// To take over what plays there. Only a phone is asked this.
+    Come,
+    /// It shows and controls what plays here, or doesn't any more. Only a phone is told.
+    Watch(bool),
     /// One of these with something wrong in it.
     Bad { n: u64 },
     /// To be told this computer's queue.
@@ -372,6 +387,9 @@ struct Shared {
     wake: Box<dyn Fn() + Send + Sync>,
     /// Where the song playing is (ms), while one plays.
     position: Box<dyn Fn() -> Option<u64> + Send + Sync>,
+    /// This is a phone: it connects to the computers it's paired with.
+    is_phone: bool,
+    dials: dial::Dials,
 }
 
 /// What a click changes in the credential store is written by a thread of its own, one after
@@ -497,11 +515,13 @@ impl Shared {
             phones.push(phone);
             before
         };
-        self.save_phones().inspect_err(|_| {
+        let saved = self.save_phones().inspect_err(|_| {
             let mut phones = lock(&self.phones);
             phones.retain(|p| p.id != id);
             phones.extend(before);
-        })
+        });
+        self.dials.listed_anew();
+        saved
     }
 
     /// The key a phone paired with, and whether sources are shared with it.
@@ -573,16 +593,19 @@ impl Link {
         self.running.is_some()
     }
 
-    /// Listen until [`Self::stop`], as the computer `id`. `position`: where the song playing
-    /// is (ms), while one plays.
-    pub fn start(&mut self, data_dir: PathBuf, id: String, wake: impl Fn() + Send + Sync + 'static, position: impl Fn() -> Option<u64> + Send + Sync + 'static) {
+    /// Listen until [`Self::stop`], as the computer `id`, or as a phone (`phone`: its name)
+    /// connect to the computers it's paired with. `position`: where the song playing is (ms),
+    /// while one plays.
+    pub fn start(&mut self, data_dir: PathBuf, id: String, phone: Option<String>, wake: impl Fn() + Send + Sync + 'static, position: impl Fn() -> Option<u64> + Send + Sync + 'static) {
         if self.running.is_some() {
             return;
         }
         let shared = Arc::new(Shared {
             data_dir: Some(data_dir),
             id,
-            name: computer_name(),
+            is_phone: phone.is_some(),
+            dials: dial::Dials::default(),
+            name: phone.map(|name| shown_name(&name)).filter(|n| !n.is_empty()).unwrap_or_else(computer_name),
             phones: Mutex::default(),
             saving: Mutex::default(),
             code: Mutex::default(),
@@ -702,6 +725,7 @@ impl Link {
         };
         let Some(phone) = gone else { return };
         lock(&shared.sessions).retain(|s| s.phone != id);
+        shared.dials.listed_anew();
         log::info!("link: forgot phone {id}");
         let shared = shared.clone();
         saves::later(move || {
@@ -807,6 +831,9 @@ async fn run(shared: Arc<Shared>, stop: oneshot::Receiver<()>) {
     // They're in the list from now on, and what's kept the same with them is looked at.
     (shared.wake)();
     let listen = async {
+        if shared.is_phone {
+            return dial::run(&shared).await;
+        }
         let Some(listener) = bind().await else { return };
         let port = listener.local_addr().map_or(PORT, |a| a.port());
         log::info!("link: listening on port {port}");
@@ -1154,8 +1181,12 @@ fn phone_id(said: &Said) -> Result<String, End> {
 }
 
 fn phone_name(said: &Said) -> String {
+    their_name(said, "Phone")
+}
+
+fn their_name(said: &Said, none: &str) -> String {
     let name = shown_name(said.get("name").and_then(Value::as_str).unwrap_or_default());
-    if name.is_empty() { "Phone".to_owned() } else { name }
+    if name.is_empty() { none.to_owned() } else { name }
 }
 
 /// Whether two secrets are the same, in a time that doesn't tell how much of them is.
@@ -1227,7 +1258,7 @@ async fn pair_phone(first: &Said, read: &mut OwnedReadHalf, write: &mut OwnedWri
     if !shared.use_code(code) {
         return Err(refuse(write, "closed").await);
     }
-    let phone = Phone { id: id.clone(), name: name.clone(), key: BASE64.encode(key), added: crate::unix_ms(), last_seen: crate::unix_secs(), share_sources: false, sources_since: 0 };
+    let phone = Phone { id: id.clone(), name: name.clone(), key: BASE64.encode(key), added: crate::unix_ms(), last_seen: crate::unix_secs(), share_sources: false, sources_since: 0, at: Vec::new() };
     wipe(&mut key);
     if let Err(e) = shared.add_phone(phone) {
         log::warn!("link: phone {id} not saved: {e:#}");
@@ -1380,13 +1411,19 @@ async fn open(first: &Said, read: OwnedReadHalf, mut write: OwnedWriteHalf, shar
     let (p2d, d2p) = keys.ok_or(End::Garbled)?;
     say_plain(&mut write, json!({ "t": "open", "v": 1, "id": shared.id, "n": BASE64.encode(&ours.n), "e": BASE64.encode(&ours.e) })).await?;
     // Each way has a count of its own, so two of them, each used one way, are one.
-    let mut mouth = Mouth { write, cipher: Cipher::with(d2p, p2d), last: Instant::now() };
-    let mut ear = Ear { read, cipher: Cipher::with(d2p, p2d), raw: Vec::new(), plain: Vec::new() };
+    let mouth = Mouth { write, cipher: Cipher::with(d2p, p2d), last: Instant::now() };
+    let ear = Ear { read, cipher: Cipher::with(d2p, p2d), raw: Vec::new(), plain: Vec::new() };
+    hellos(ear, mouth, id, known, "desktop", shared).await
+}
+
+/// Each side says what it is and can do: `app` is what this one is. From here on the two ends
+/// are the same.
+async fn hellos(mut ear: Ear, mut mouth: Mouth, id: String, known: (Vec<u8>, bool), app: &str, shared: &Shared) -> Result<Proven, End> {
     let mut caps = vec!["remote", "play", "speed", "come", "control"];
     caps.extend(Kind::ALL.into_iter().filter(|k| *k != Kind::Sources || known.1).map(Kind::key));
-    let hello = json!({ "t": "hello", "app": "desktop", "ver": env!("CARGO_PKG_VERSION"), "name": shared.name, "now": crate::unix_ms(), "caps": caps });
+    let hello = json!({ "t": "hello", "app": app, "ver": env!("CARGO_PKG_VERSION"), "name": shared.name, "now": crate::unix_ms(), "caps": caps });
     mouth.say(&hello.to_string()).await?;
-    // Nothing counts until the phone's own hello has opened: only then is it who it says.
+    // Nothing counts until the other's own hello has opened: only then is it who it says.
     let hello = loop {
         let said = ear.hear().await?;
         if said.get("t").and_then(Value::as_str) == Some("hello") {
@@ -1399,7 +1436,7 @@ async fn open(first: &Said, read: OwnedReadHalf, mut write: OwnedWriteHalf, shar
     let ahead = clock.saturating_sub_unsigned(crate::unix_ms());
     let (remote, play) = (both("remote"), both("play"));
     let caps = Caps { remote, play, speed: both("speed"), come: play && both("come"), control: remote && play && both("control"), kinds: Kind::ALL.into_iter().filter(|k| both(k.key())).collect(), ahead };
-    let name = phone_name(&hello);
+    let name = their_name(&hello, if shared.is_phone { "Computer" } else { "Phone" });
     Ok(Proven { ear, mouth, id, name, known, caps })
 }
 
@@ -1585,6 +1622,8 @@ fn ask(mut said: Said, caps: &Caps) -> Option<Ask> {
         }
         "take" if caps.play => Some(Ask::Take { n: n? }),
         "stay" if caps.come => Some(Ask::Stay),
+        "come" if caps.come => Some(Ask::Come),
+        "watch" if caps.control => Some(Ask::Watch(flag(&said, "on")?)),
         "queue" if caps.control && said.contains_key("items") => songs(said),
         "queue" if caps.remote => Some(Ask::Queue),
         "state" if caps.control => Some(Ask::There(Box::new(there(said)?))),

@@ -17,6 +17,8 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 # ios/BUILD for each release, and keep it under 100.
 build=$(cat ios/BUILD)
 release=${version%.*}.$(( ${version##*.} * 100 + build ))
+# A test build between two releases gets its own, such as AERI_RELEASE=0.5.109.1.
+release=${AERI_RELEASE:-$release}
 export IPHONEOS_DEPLOYMENT_TARGET=17.0
 # rquickjs makes its bindings with Xcode's libclang.
 export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"

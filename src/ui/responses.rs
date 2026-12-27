@@ -91,6 +91,7 @@ impl App {
         while let Ok(ev) = self.ch.media_rx.try_recv() {
             match ev {
                 MediaControlEvent::Play | MediaControlEvent::Pause if self.jam.guest() => self.toggle(),
+                MediaControlEvent::Pause if self.phone_plays() && self.headphones_followed(false) => {}
                 MediaControlEvent::Play | MediaControlEvent::Pause | MediaControlEvent::Stop if self.phone_plays() => {
                     self.set_playing(matches!(ev, MediaControlEvent::Play));
                 }

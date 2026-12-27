@@ -17,6 +17,7 @@ unsafe extern "C" {
     fn aeri_keyboard_height() -> f64;
     fn aeri_safe_area(out: *mut f64);
     fn aeri_pick_route(x: f64, y: f64, w: f64, h: f64);
+    fn aeri_device_name() -> *mut c_char;
 }
 
 fn c(s: &str) -> CString {
@@ -128,6 +129,13 @@ pub fn set_app_icon(name: &str) {
     let name = c(name);
     // SAFETY: the string outlives the call, which copies it.
     unsafe { aeri_set_app_icon(name.as_ptr()) }
+}
+
+/// What this iPhone is called: only "iPhone" or "iPad", unless Apple lets the app know its own
+/// name. On the main thread.
+pub fn device_name() -> String {
+    // SAFETY: no arguments; the string is ours to free.
+    unsafe { take(aeri_device_name()) }
 }
 
 /// Shows the system's list of speakers and TVs to play on, from the button at `from` (in

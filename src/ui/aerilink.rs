@@ -27,6 +27,7 @@ use super::song_sound::Eq;
 use super::widgets::pill;
 use super::{Action, App, Dialog, Repeat};
 
+pub(super) mod computers;
 mod place;
 mod there;
 
@@ -48,6 +49,8 @@ const SETTLE: Duration = Duration::from_millis(400);
 const MOVED: u64 = 1000;
 /// The most sources there can be with a phone's among them.
 const SOURCES: usize = 50;
+/// How long a computer may take to say that it's still there, once the app is back.
+const ANSWERS_IN: Duration = Duration::from_secs(3);
 /// How much of a message the items in it may take (bytes): the rest is for what's around them.
 const ITEMS: usize = LARGE - 64 * 1024;
 
@@ -73,6 +76,10 @@ struct Phone {
     last: Option<(There, Instant)>,
     /// The number of the last thing asked of it.
     asked: u64,
+    /// It was asked whether it's still there, and is to answer by then.
+    answer_by: Option<Instant>,
+    /// The number that was asked as.
+    probe: u64,
 }
 
 /// The number for the next thing asked of the phone at `serial`, if it's connected.
@@ -213,6 +220,10 @@ pub(super) struct Phones {
     held: Vec<Event>,
     /// This computer's own couldn't be read, so they're left out of it all for now.
     sources_lost: bool,
+    /// When the music last went from one to the other (see `headphones_follow`).
+    moved: Option<Instant>,
+    /// Link was switched on to pair the first computer with this iPhone.
+    only_to_pair: bool,
 }
 
 impl Phones {
@@ -324,6 +335,24 @@ fn sources_lost(lost: bool, as_saved: bool, had: bool) -> bool {
     lost || (!as_saved && had)
 }
 
+/// What a computer calls this iPhone.
+fn phone_name() -> String {
+    #[cfg(target_os = "ios")]
+    return crate::ios::device_name();
+    #[cfg(not(target_os = "ios"))]
+    String::new()
+}
+
+/// How long after the music or the sound's output went to another device AirPods may still
+/// have the one they left paused.
+#[cfg(any(test, target_os = "ios"))]
+const FOLLOWS_IN: Duration = Duration::from_secs(4);
+
+#[cfg(any(test, target_os = "ios"))]
+fn follows(moved: Option<Instant>, routed: Option<Instant>, now: Instant) -> bool {
+    [moved, routed].into_iter().flatten().any(|at| now.saturating_duration_since(at) < FOLLOWS_IN)
+}
+
 /// Dev hook: YTM_LINK_CODE=<6 digits> has Aeri Link on for this run, and pairs a phone that
 /// types that code without a click here, again and again. Only in debug builds.
 #[cfg(debug_assertions)]
@@ -334,6 +363,13 @@ fn fixed_code() -> Option<&'static str> {
 #[cfg(not(debug_assertions))]
 fn fixed_code() -> Option<&'static str> {
     None
+}
+
+/// Whether this is the phone: the iPhone app connects to computers, where the others wait for
+/// phones. What's called a phone in here is then a computer.
+/// Dev hook: YTM_LINK_PHONE=1 has a debug build for a computer be one too.
+pub(super) fn dials() -> bool {
+    cfg!(target_os = "ios") || (cfg!(debug_assertions) && super::dev::dev_var("YTM_LINK_PHONE").is_some())
 }
 
 /// The queue's repeat mode, as a phone names it.
@@ -407,9 +443,11 @@ impl App {
     /// Every frame: Aeri Link runs while it's switched on, a code is good while it's on show,
     /// and the phones hear of what changed.
     pub(super) fn sync_phones(&mut self, ctx: &egui::Context) {
-        let fixed = fixed_code();
-        // An iPhone is the phone: what's kept here is a computer's end, for the Android app.
-        if (!self.link_enabled || cfg!(target_os = "ios")) && fixed.is_none() {
+        let fixed = fixed_code().filter(|_| !dials());
+        self.sync_pairing();
+        #[cfg(target_os = "ios")]
+        crate::media::ios::set_away(self.phone_plays());
+        if !self.link_enabled && fixed.is_none() {
             if self.phones.link.is_running() {
                 self.phone_left();
                 self.swap_unmute(ctx);
@@ -428,12 +466,13 @@ impl App {
                 // A new one's id is kept from the start: phones know this computer by it.
                 ledger.save(&dir);
                 ledger.settings_had(stamp);
+                ledger.settles = dials();
                 ledger
             });
             let id = ledger.id.clone();
             let (wake, status) = (ctx.clone(), self.audio.status.clone());
             let position = move || status.playing.load(Ordering::Relaxed).then(|| millis(status.position()));
-            self.phones.link.start(dir, id, move || wake.request_repaint(), position);
+            self.phones.link.start(dir, id, dials().then(phone_name), move || wake.request_repaint(), position);
         }
         match fixed {
             #[cfg(debug_assertions)]
@@ -470,8 +509,10 @@ impl App {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
         if let Some(name) = self.phones.place.late(Instant::now()) {
+            self.stop_sending();
             self.didnt_come(&name);
         }
+        self.check_lines(ctx);
         self.sync_place(ctx);
         self.tell_state(ctx);
     }
@@ -552,6 +593,9 @@ impl App {
         if control && self.current().is_some_and(|t| !crate::jam::is_video_id(&t.id)) {
             return self.phone_cant(name);
         }
+        if dials() {
+            return self.send_to_computer(serial, id, name);
+        }
         if self.phones.place.call(serial, &id, name, control, Instant::now()) {
             log::info!("link: asking a phone to take over");
             self.phones.link.send(serial, &json!({ "t": "come" }));
@@ -613,6 +657,62 @@ impl App {
     fn forget_phone(&mut self, id: &str) {
         self.phones.link.forget(id);
         self.phones.forget_times(self.backend.data_dir());
+        // An iPhone has no switch for it: it's on while there's a computer. It's stopped once
+        // the list without this one is saved.
+        if dials() && !self.phones.link.has_phones() {
+            crate::aerilink::saved(SAVED_IN);
+            self.link_enabled = false;
+        }
+    }
+
+    /// Every frame, on an iPhone: computers are looked for while the window to pair one is open,
+    /// and Link is on for that. It stays on if one was paired.
+    fn sync_pairing(&mut self) {
+        if !dials() {
+            return;
+        }
+        let open = matches!(self.dialog, Some(Dialog::PairComputer(_)));
+        if open && !self.link_enabled {
+            (self.link_enabled, self.phones.only_to_pair) = (true, true);
+        } else if !open && std::mem::take(&mut self.phones.only_to_pair) && !self.phones.link.has_phones() {
+            self.link_enabled = false;
+        }
+        self.phones.link.look(open);
+    }
+
+    /// The app is back on screen, or its network is another one: a computer that isn't connected
+    /// is tried again, and one that is may be gone without a word, as the app was asleep.
+    pub(super) fn link_awake(&mut self) {
+        if !dials() || !self.phones.link.is_running() {
+            return;
+        }
+        self.phones.link.dial_now();
+        for i in 0..self.phones.connected.len() {
+            let serial = self.phones.connected[i].serial;
+            let Some(n) = next_number(&mut self.phones.connected, serial) else { continue };
+            (self.phones.connected[i].answer_by, self.phones.connected[i].probe) = (Some(Instant::now() + ANSWERS_IN), n);
+            self.phones.link.send(serial, &crate::aerilink::probe_message(n));
+        }
+    }
+
+    /// Every frame: the connections that were asked whether they still are, and didn't say so,
+    /// end. A new one takes their place.
+    fn check_lines(&mut self, ctx: &egui::Context) {
+        let now = Instant::now();
+        let gone: Vec<u64> = self.phones.connected.iter().filter(|p| p.answer_by.is_some_and(|t| now >= t)).map(|p| p.serial).collect();
+        for serial in gone {
+            log::info!("link: a computer doesn't answer any more");
+            self.phones.link.hang_up(serial);
+            self.on_closed(serial);
+        }
+        if let Some(at) = self.phones.connected.iter().filter_map(|p| p.answer_by).min() {
+            ctx.request_repaint_after(at.saturating_duration_since(now));
+        }
+    }
+
+    /// The computers that aren't connected are tried again: their list is looked at.
+    pub(super) fn dial_now(&self) {
+        self.phones.link.dial_now();
     }
 
     /// What the phones did and asked for since the last frame.
@@ -623,7 +723,7 @@ impl App {
         for event in events {
             match event {
                 Event::Paired { name } => {
-                    if matches!(self.dialog, Some(Dialog::PairPhone)) {
+                    if matches!(self.dialog, Some(Dialog::PairPhone | Dialog::PairComputer(_))) {
                         self.dialog = None;
                     }
                     // Paired again, it doesn't share the sources any more until that's switched on.
@@ -636,7 +736,7 @@ impl App {
                 Event::Open { serial, .. } | Event::Asked { serial, .. } if !self.phones.link.is_open(serial) => {}
                 Event::Open { serial, id, name, kinds, since, speed, comes, control } => {
                     let place = self.phones.place.opened(&id, serial, Instant::now());
-                    self.phones.connected.push(Phone { serial, id, name, untold: kinds.clone(), kinds, since, done: 0, speed, comes, control, last: None, asked: 0 });
+                    self.phones.connected.push(Phone { serial, id, name, untold: kinds.clone(), kinds, since, done: 0, speed, comes, control, last: None, asked: 0, answer_by: None, probe: 0 });
                     self.phones.due = true;
                     match place {
                         true if control => self.phones.link.send(serial, &crate::aerilink::watch_message(true)),
@@ -658,6 +758,10 @@ impl App {
 
     fn on_closed(&mut self, serial: u64) {
         self.phones.connected.retain(|p| p.serial != serial);
+        self.phones.place.fetching.take_if(|(s, ..)| *s == serial);
+        if let Some(name) = self.phones.place.lost_sending(serial, Instant::now()) {
+            self.didnt_come(&name);
+        }
         let forgotten = self.phones.place.away.as_ref().is_some_and(|a| self.phones.link.phones().iter().all(|p| p.id != a.id));
         if self.phones.place.closed(serial, forgotten, Instant::now()) {
             self.phone_left();
@@ -671,6 +775,9 @@ impl App {
 
     fn on_phone(&mut self, serial: u64, ask: Ask) {
         let now = Instant::now();
+        if let Some(p) = self.phones.connected.iter_mut().find(|p| p.serial == serial) {
+            p.answer_by = None;
+        }
         if let Some(away) = self.away_at(serial) {
             away.heard(now);
             // That it answers is all that was asked.
@@ -682,6 +789,9 @@ impl App {
             Ask::There(there) => {
                 if let Some(p) = self.phones.connected.iter_mut().find(|p| p.serial == serial) {
                     p.last = Some(((*there).clone(), now));
+                }
+                if dials() {
+                    self.computer_said(serial);
                 }
                 // What was turned here a moment ago isn't in it yet.
                 self.phone_knobs();
@@ -708,12 +818,19 @@ impl App {
             }
             // Its state says what came of it.
             Ask::Done { .. } => return,
+            // The answer to `link_awake`: it's there.
+            Ask::Refused { n: Some(n), .. } if self.phones.connected.iter().any(|p| p.serial == serial && p.probe == n) => return,
             Ask::Refused { n: Some(n), code } => return self.on_phone_refused(serial, n, &code),
             Ask::Refused { n: None, .. } => return,
             Ask::Given { re, give } => return self.on_given(serial, re, *give),
             Ask::Cmd { n, cmd: Cmd::Pause { moved: true } } => (n, self.on_moved(serial).map(|()| None)),
             // There's nothing here for it to control.
             Ask::Cmd { n, cmd } if self.phone_plays() => (n, if matches!(cmd, Cmd::Pause { .. }) { Ok(None) } else { Err("empty") }),
+            // Its AirPods came along to this iPhone, and the system paused what it shows.
+            Ask::Cmd { n, cmd: Cmd::Pause { .. } } if self.headphones_followed(true) => {
+                self.phones.due = true;
+                (n, Ok(None))
+            }
             Ask::Cmd { n, cmd } => (n, self.on_phone_cmd(cmd).map(|()| None)),
             Ask::Give { n, give } => (n, self.take_from_phone(serial, *give).map(|()| None)),
             Ask::Take { n } if !self.phones.place.may_take(serial, now) => (n, Err("empty")),
@@ -730,6 +847,10 @@ impl App {
                 }
                 return;
             }
+            Ask::Come if dials() => return self.come(serial),
+            // It shows what plays here, and this showed what plays there: neither would play.
+            Ask::Watch(true) if dials() && self.away_at(serial).is_some() => return self.phone_left(),
+            Ask::Come | Ask::Watch(_) => return,
             Ask::Bad { n } => (n, Err("bad")),
             Ask::Queue => return self.phones.link.send(serial, &self.queue_for_phones()),
             Ask::List { kind, times } => return self.on_times(serial, kind, &times),
@@ -743,6 +864,20 @@ impl App {
         };
         self.phones.link.send(serial, &answer);
         self.phones.answered(serial, n);
+    }
+
+    /// Whether a Pause now is the system's, not someone's: AirPods that switch by themselves go
+    /// after the music, and the device they leave is told to pause what it shows playing. With
+    /// Link that's the music that just went to the other one. `here`: it came to this iPhone.
+    #[cfg(target_os = "ios")]
+    pub(super) fn headphones_followed(&self, here: bool) -> bool {
+        let (routed, bluetooth) = crate::media::ios::routed();
+        (bluetooth || !here) && follows(self.phones.moved, routed, Instant::now())
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    pub(super) fn headphones_followed(&self, _: bool) -> bool {
+        false
     }
 
     /// The phone at `serial` plays the music now, as it says: it's shown here as the place, and
@@ -788,6 +923,9 @@ impl App {
             Cmd::Shuffle | Cmd::Repeat(_) | Cmd::Jump { .. } | Cmd::Remove { .. } | Cmd::Move { .. } if guest => return Err("jam"),
             Cmd::Shuffle => self.toggle_shuffle(),
             Cmd::Repeat(mode) => self.queue.repeat = repeat_from(mode),
+            #[cfg(target_os = "ios")]
+            Cmd::Volume(v) => crate::media::ios::set_volume(v),
+            #[cfg(not(target_os = "ios"))]
             Cmd::Volume(v) => self.audio.set_volume(v),
             Cmd::Seek(at) => {
                 let len = self.seek_length();
@@ -850,6 +988,7 @@ impl App {
         if self.hide_explicit && give.items.get(give.index).is_none_or(|t| t.explicit) {
             return Err("empty");
         }
+        self.phones.moved = Some(Instant::now());
         log::info!("link: taking over a queue of {} songs", give.items.len());
         let added = self.added_by_hand();
         self.phone_gives_way(serial);
@@ -934,8 +1073,17 @@ impl App {
             }
             self.phones.settling = None;
         }
+        let (body, speed) = self.state_body(playing, stalled);
+        let counted = if self.phones.connected.iter().all(|p| p.speed) { speed } else { 1.0 };
+        if let Some(news) = self.phones.news(body, millis(at), since, counted) {
+            self.phones.link.publish(news);
+        }
+    }
+
+    /// What plays here, as a phone is told it, but for where it is; and at what speed.
+    fn state_body(&self, playing: bool, stalled: bool) -> (Map<String, Value>, f64) {
         let track = self.current();
-        let Value::Object(mut body) = json!({
+        let body = json!({
             "track": track,
             "index": self.queue.index.unwrap_or(0),
             "count": self.queue.entries.len(),
@@ -946,20 +1094,35 @@ impl App {
             "disliked": self.heard_disliked(),
             "repeat": repeat_name(self.queue.repeat),
             "shuffle": self.queue.shuffled(),
-            "volume": (f64::from(self.audio.volume()) * 100.0).round() / 100.0,
+            "volume": (f64::from(self.volume_told()) * 100.0).round() / 100.0,
             "jam": if self.jam.guest() { Some("guest") } else { self.jam.active().then_some("host") },
             "queue": queue_number(&self.queue.entries, self.queue.index),
-        }) else {
-            return;
-        };
+        });
+        let mut body = if let Value::Object(body) = body { body } else { Map::new() };
         let speed = (f64::from(self.audio.status.speed()) * 1000.0).round() / 1000.0;
         if speed != 1.0 {
             body.insert("speed".into(), speed.into());
         }
-        let counted = if self.phones.connected.iter().all(|p| p.speed) { speed } else { 1.0 };
-        if let Some(news) = self.phones.news(body, millis(at), since, counted) {
-            self.phones.link.publish(news);
-        }
+        (body, speed)
+    }
+
+    /// The same as a whole message to the phone at `serial`, as it is right now.
+    fn state_message(&self, serial: u64) -> Option<Value> {
+        let done = self.phones.connected.iter().find(|p| p.serial == serial)?.done;
+        let (mut body, _) = self.state_body(self.playing() && !self.buffering, false);
+        body.insert("t".into(), "state".into());
+        body.insert("cmd".into(), done.into());
+        body.insert("pos".into(), millis(self.current_at()).into());
+        Some(Value::Object(body))
+    }
+
+    /// How loud it is here: an iPhone's own volume, as its buttons have it, as the app has no
+    /// other there.
+    fn volume_told(&self) -> f32 {
+        #[cfg(target_os = "ios")]
+        return crate::media::ios::volume();
+        #[cfg(not(target_os = "ios"))]
+        self.audio.volume()
     }
 
     /// The music is on a phone: there's nothing here.
@@ -1379,8 +1542,8 @@ fn last_here(seen: u64, now: u64) -> String {
 
 /// Settings › Connections › Aeri on your phone.
 pub(super) fn settings(app: &mut App, ui: &mut Ui) {
-    if cfg!(target_os = "ios") {
-        return;
+    if dials() {
+        return computers::settings(app, ui);
     }
     settings_section(ui, tr!("settings-link-phone"), None, None, |ui| {
         let mut on = app.link_enabled || fixed_code().is_some();
@@ -1436,6 +1599,18 @@ mod tests {
     use super::*;
     use crate::model::Track;
 
+    /// A pause right after the music or the sound's output moved is the headphones', later ones
+    /// are someone's.
+    #[test]
+    fn headphones_that_follow_the_music_dont_pause_it() {
+        let t = Instant::now();
+        let s = Duration::from_secs(1);
+        assert!(!follows(None, None, t));
+        assert!(follows(Some(t), None, t + s) && follows(None, Some(t), t + s * 3));
+        assert!(!follows(Some(t), Some(t), t + FOLLOWS_IN));
+        assert!(follows(Some(t), Some(t + s * 9), t + s * 10));
+    }
+
     fn entries(n: usize) -> Vec<Entry> {
         (0..n).map(|i| Entry::new(Track { id: format!("{i:011}"), title: "Song".into(), ..Default::default() }, None)).collect()
     }
@@ -1472,7 +1647,7 @@ mod tests {
     }
 
     fn phone(serial: u64) -> Phone {
-        Phone { serial, id: "aa".into(), name: "Pocket".into(), kinds: Vec::new(), untold: Vec::new(), since: Since::default(), done: 0, speed: true, comes: true, control: true, last: None, asked: 0 }
+        Phone { serial, id: "aa".into(), name: "Pocket".into(), kinds: Vec::new(), untold: Vec::new(), since: Since::default(), done: 0, speed: true, comes: true, control: true, last: None, asked: 0, answer_by: None, probe: 0 }
     }
 
     /// A phone that says the music plays there now hears that it stopped here, with that

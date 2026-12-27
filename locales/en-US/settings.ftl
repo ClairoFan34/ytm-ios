@@ -509,6 +509,34 @@ settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Let a Stream Deck plugin on this computer control playback.
 # The heading above Aeri Link, the direct connection with Aeri on a phone. The phone's own help calls it by this name.
 settings-link-phone = Aeri on your phone
+# The same on an iPhone, which connects to Aeri on a computer.
+computer-section = Aeri on your computer
+computer-pair = Connect to your computer
+computer-pair-desc = Play on this iPhone or the computer, and control either from the other, on your home network.
+# How to pair, in the window for it. The names are those of the computer's own settings.
+computer-pair-body = On the computer, open Aeri › Settings › Connections, turn on Aeri Link and choose Show code.
+computer-looking = Looking for computers…
+computer-denied = This app may not look for your computer. Turn on Local Network for it in the iPhone's Settings › Apps.
+computer-by-address = Type its address instead
+computer-by-list = Look for it instead
+computer-address = Address
+computer-address-desc = The computer shows it under the code.
+computer-code = Code on the computer
+computer-connect = Connect
+computer-connecting = Connecting…
+# Why it didn't work, under the code.
+computer-fail-unreachable = The computer doesn't answer. Check that both are on the same Wi-Fi, and that its firewall lets Aeri through.
+computer-fail-no-code = The computer isn't showing a code. Choose Show code there first.
+computer-fail-tries = That code was tried too often. Get a new one on the computer.
+computer-fail-code = That isn't the code the computer shows.
+computer-fail-busy = The computer is busy. Try again in a moment.
+computer-fail-not-aeri = What answered there isn't Aeri, or is another version of it.
+computer-fail-lost = The connection was lost. Try again.
+computer-fail-not-saved = The computer couldn't be saved on this iPhone.
+# Under a computer's name, when it was forgotten there.
+computer-forgot-this = It doesn't know this iPhone any more. Connect to it again.
+# Now playing's button to choose between this iPhone and the computer, and that list's heading.
+computer-play-on = Play on
 # A name, like the app's own.
 settings-link = Aeri Link
 settings-link-desc = Play on this computer or a phone you pair, control either from the other and keep both in sync, on your home network.
@@ -553,6 +581,7 @@ settings-link-not-moved = Couldn't move the music to { $name }
 settings-link-not-back = Couldn't bring the music back from { $name }
 # A notice when a song that's a file on this computer was to play on the phone { $name }.
 settings-link-cant-play = { $name } can't play files from this computer
+settings-link-cant-play-iphone = { $name } can't play files from this iPhone
 # In place of its title, a song that only exists on the phone { $name }, which plays it.
 settings-link-their-song = A song on { $name }
 # The sources are the ones added under Playback › Sources. { $name } is the phone's name.
@@ -563,6 +592,11 @@ settings-link-share-sources-left-out =
     { $count ->
         [one] { $count } source on this computer itself is left out.
        *[other] { $count } sources on this computer itself are left out.
+    }
+settings-link-share-sources-left-out-iphone =
+    { $count ->
+        [one] { $count } source on this iPhone itself is left out.
+       *[other] { $count } sources on this iPhone itself are left out.
     }
 # A notice when sources arrived from the phone { $name }.
 settings-link-sources-added =

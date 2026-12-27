@@ -147,7 +147,7 @@ fn a_sources_address_is_held_to_whats_typed_in() {
 // ---- a phone ----
 
 fn pocket(id: &str, key: [u8; 32], share_sources: bool) -> Phone {
-    Phone { id: id.to_owned(), name: "Pocket".to_owned(), key: BASE64.encode(key), added: 1, last_seen: 1, share_sources, sources_since: 0 }
+    Phone { id: id.to_owned(), name: "Pocket".to_owned(), key: BASE64.encode(key), added: 1, last_seen: 1, share_sources, sources_since: 0, at: Vec::new() }
 }
 
 struct Desk {
@@ -172,6 +172,8 @@ fn shared(data_dir: Option<PathBuf>, events: Sender<Event>) -> Arc<Shared> {
         events,
         wake: Box::new(|| {}),
         position: Box::new(|| Some(4321)),
+        is_phone: false,
+        dials: dial::Dials::default(),
     })
 }
 
@@ -1418,4 +1420,215 @@ fn the_name_of_a_device_is_cut_and_cleaned() {
     assert_eq!(shown_name("  Pixel\u{202e} 9\n "), "Pixel 9");
     assert_eq!(shown_name(&"x".repeat(99)).len(), 40);
     assert!(!computer_name().is_empty());
+}
+
+// ---- this app as the phone ----
+
+struct Hand {
+    shared: Arc<Shared>,
+    link: Link,
+    events: Receiver<Event>,
+    _runs: tokio::task::JoinSet<()>,
+}
+
+/// The iPhone app's end, with `paired` in its list.
+fn hand(paired: Vec<Phone>) -> Hand {
+    let (events, rx) = unbounded();
+    let mut one = Arc::into_inner(shared(None, events)).unwrap();
+    (one.id, one.name, one.is_phone) = (PHONE.to_owned(), "Pocket".to_owned(), true);
+    *lock(&one.phones) = paired;
+    let shared = Arc::new(one);
+    let mut runs = tokio::task::JoinSet::new();
+    let theirs = shared.clone();
+    runs.spawn(async move { dial::run(&theirs).await });
+    let (stop, _) = oneshot::channel();
+    let mut link = Link::default();
+    link.running = Some((shared.clone(), stop, std::thread::spawn(|| {})));
+    Hand { shared, link, events: rx, _runs: runs }
+}
+
+impl Hand {
+    async fn event(&self) -> Event {
+        next(&self.events).await
+    }
+
+    /// How pairing with `desk` by `code` ends: the computer's name, or why it didn't work.
+    async fn pair(&self, at: Vec<std::net::SocketAddr>, code: &str) -> Result<String, Fail> {
+        let link = &self.link;
+        link.pair(None, at, code.to_owned());
+        for _ in 0..1000 {
+            if let Pairing::Failed(why) = link.pairing() {
+                return Err(why);
+            }
+            if let Ok(Event::Paired { name }) = self.events.try_recv() {
+                return Ok(name);
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+        panic!("it never ended");
+    }
+}
+
+async fn next(events: &Receiver<Event>) -> Event {
+    for _ in 0..1000 {
+        if let Ok(e) = events.try_recv() {
+            return e;
+        }
+        sleep(Duration::from_millis(10)).await;
+    }
+    panic!("nothing happened");
+}
+
+fn local(port: u16) -> std::net::SocketAddr {
+    (Ipv4Addr::LOCALHOST, port).into()
+}
+
+/// One that takes no connections.
+async fn nobody() -> std::net::SocketAddr {
+    TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap()
+}
+
+#[test]
+fn the_phones_side_of_pairing_comes_to_the_same_numbers() {
+    let salt: Vec<u8> = (0..16).collect();
+    let server = || dial::Server::new(CODE, salt.clone(), vec![0x22; 32]);
+    assert_eq!(sha(&server().b_pub), "40ac0da8f0a28cc6a3e360fee68f75a55b4ae8fdcf01531c54b3888850edd78d");
+    let theirs = pair::srp_client(USER, CODE.as_bytes(), &salt, &server().b_pub, &[0x11; 32]).unwrap();
+    let proved = server().prove(&theirs.a_pub, &theirs.m1).unwrap();
+    assert_eq!((proved.m2, proved.key), (theirs.m2, theirs.key));
+    let other = pair::srp_client(USER, b"123457", &salt, &server().b_pub, &[0x11; 32]).unwrap();
+    assert!(server().prove(&other.a_pub, &other.m1).is_none());
+    // A key of zero, which would have any code be right.
+    let n = pair::group().0.to_bytes_be();
+    assert!(server().prove(&n, &theirs.m1).is_none() && server().prove(&[0], &theirs.m1).is_none());
+}
+
+#[tokio::test]
+async fn an_iphone_pairs_connects_and_both_hear_each_other() {
+    let desk = desk().await;
+    let hand = hand(Vec::new());
+    // No code on show, then a wrong one, then the right one, at the second address.
+    assert_eq!(hand.pair(vec![local(desk.port)], CODE).await, Err(Fail::NoCode));
+    desk.show_code();
+    assert_eq!(hand.pair(vec![local(desk.port)], "654321").await, Err(Fail::WrongCode));
+    assert_eq!(desk.tries(), Some(1));
+    assert_eq!(hand.pair(vec![nobody().await, local(desk.port)], CODE).await, Ok("Desk".to_owned()));
+    assert!(matches!(desk.event().await, Event::Paired { name } if name == "Pocket"));
+    // It connects by itself, and each is told of the other.
+    let Event::Open { serial: there, name, kinds, comes, control, .. } = desk.event().await else { panic!("not open") };
+    assert_eq!((name.as_str(), &kinds[..], comes, control), ("Pocket", &[Kind::Sound, Kind::Hidden][..], true, true));
+    let Event::Open { serial: here, id, name, comes, control, .. } = hand.event().await else { panic!("not open") };
+    assert_eq!((id.as_str(), name.as_str(), comes, control), (DESKTOP, "Desk", true, true));
+    assert_eq!(lock(&hand.shared.phones)[0].at[0], local(desk.port));
+
+    let link = &hand.link;
+    link.send(here, &cmd_message(7, &Cmd::Next));
+    assert_eq!(desk.asked().await, Ask::Cmd { n: 7, cmd: Cmd::Next });
+    let say = |v: Value| assert!(lock(&desk.shared.sessions).iter().find(|s| s.serial == there).unwrap().send(v.to_string()));
+    say(json!({ "t": "come" }));
+    say(watch_message(true));
+    say(cmd_message(1, &Cmd::Play));
+    let mut asks = Vec::new();
+    for _ in 0..3 {
+        if let Event::Asked { ask, .. } = hand.event().await {
+            asks.push(ask);
+        }
+    }
+    assert_eq!(asks, [Ask::Come, Ask::Watch(true), Ask::Cmd { n: 1, cmd: Cmd::Play }]);
+
+    // Forgotten on the computer, it's turned down and says so.
+    lock(&desk.shared.phones).clear();
+    lock(&desk.shared.sessions).clear();
+    assert!(matches!(hand.event().await, Event::Closed { serial } if serial == here));
+    // It looks for it at another address first, for `FIND`.
+    for _ in 0..1500 {
+        if link.turned_down(DESKTOP) {
+            return;
+        }
+        sleep(Duration::from_millis(10)).await;
+    }
+    panic!("it doesn't say that it's not paired any more");
+}
+
+#[tokio::test]
+async fn an_iphone_comes_back_to_a_computer_that_was_gone() {
+    let desk = desk().await;
+    let key = [7; 32];
+    desk.knows(PHONE, key, false);
+    let computer = Phone { id: DESKTOP.to_owned(), name: "Desk".to_owned(), at: vec![local(desk.port)], ..pocket("", key, false) };
+    let hand = hand(vec![computer]);
+    desk.opened().await;
+    let Event::Open { serial, .. } = hand.event().await else { panic!("not open") };
+    lock(&desk.shared.sessions).clear();
+    assert!(matches!(hand.event().await, Event::Closed { serial: s } if s == serial));
+    assert!(matches!(hand.event().await, Event::Open { serial: s, .. } if s != serial));
+    // Forgotten here, the line ends and stays down.
+    hand.link.forget(DESKTOP);
+    assert!(matches!(hand.event().await, Event::Closed { .. }));
+    sleep(Duration::from_millis(1500)).await;
+    assert!(hand.events.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn another_computer_at_the_same_address_isnt_taken_for_it() {
+    let desk = desk().await;
+    desk.knows(PHONE, [7; 32], false);
+    let other = Phone { id: "ffffffffffffffff".to_owned(), at: vec![local(desk.port)], ..pocket("", [7; 32], false) };
+    let hand = hand(vec![other]);
+    sleep(Duration::from_millis(1500)).await;
+    assert!(hand.events.try_recv().is_err() && lock(&hand.shared.sessions).is_empty());
+}
+
+#[tokio::test]
+async fn what_answers_nowhere_or_isnt_aeri_is_told_apart() {
+    let hand = hand(Vec::new());
+    assert_eq!(hand.pair(vec![nobody().await], CODE).await, Err(Fail::Unreachable));
+    let web = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = web.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = web.accept().await {
+            let _ = s.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n").await;
+        }
+    });
+    assert_eq!(hand.pair(vec![at], CODE).await, Err(Fail::NotAeri));
+}
+
+#[test]
+fn an_address_typed_is_one_on_this_network() {
+    assert_eq!(typed(" 192.168.1.20 "), Some("192.168.1.20:26541".parse().unwrap()));
+    assert_eq!(typed("10.0.0.7:5000"), Some("10.0.0.7:5000".parse().unwrap()));
+    for no in ["", "example.com", "8.8.8.8", "192.168.1", "192.168.1.20:0", "192.168.1.20:99999"] {
+        assert_eq!(typed(no), None, "{no}");
+    }
+}
+
+#[test]
+fn an_advert_says_who_and_where() {
+    let txt = |fields: &[&str]| fields.iter().flat_map(|f| std::iter::once(f.len() as u8).chain(f.bytes())).collect::<Vec<u8>>();
+    let id = format!("id={DESKTOP}");
+    let near = bonjour::near("Desk", 26541, &txt(&["v=1", &id, "a=192.168.1.20,8.8.8.8,10.0.0.7", "later"])).unwrap();
+    assert_eq!((near.id.as_str(), near.name.as_str()), (DESKTOP, "Desk"));
+    assert_eq!(near.at, ["192.168.1.20:26541", "10.0.0.7:26541"].map(|a| a.parse::<std::net::SocketAddr>().unwrap()));
+    assert!(bonjour::near("Desk", 26541, &txt(&["v=2", &id, "a=192.168.1.20"])).is_none());
+    assert!(bonjour::near("Desk", 26541, &txt(&["v=1", "id=nope", "a=192.168.1.20"])).is_none());
+    assert!(bonjour::near("Desk", 26541, &txt(&["v=1", &id])).is_none());
+    // Cut short.
+    assert!(bonjour::near("Desk", 26541, &[200, b'v']).is_none());
+}
+
+/// The system's own Bonjour finds an advert. It needs a real network, and another device or
+/// `dns-sd -R "Desk" _aeri._tcp local 26999 v=1 id=0123456789abcdef a=192.168.1.20`: this app's
+/// own advert isn't seen on the computer it's from.
+#[test]
+#[ignore = "needs an advert on the network"]
+fn the_system_finds_an_advert_live() {
+    let (tx, rx) = unbounded();
+    let _browse = bonjour::Browse::start(move |h| {
+        let _ = tx.send(h);
+    });
+    match rx.recv_timeout(Duration::from_secs(10)) {
+        Ok(bonjour::Heard::Here(all)) => assert!(!all.is_empty(), "{all:?}"),
+        Ok(bonjour::Heard::Denied) => panic!("denied"),
+        Err(_) => panic!("not found"),
+    }
 }

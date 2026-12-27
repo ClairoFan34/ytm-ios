@@ -1,3 +1,7 @@
+## Aeri Link
+
+Connects the iPhone with Aeri 0.5.1 or newer on your computer over the same network. Move music between them with **Play on** in Now playing, and let either one control the other. Pair in Settings › Connections. Aeri Link is new, so expect some rough edges.
+
 ## Recap
 
 Your listening stats, a full-screen story and picture cards to share. It's the last chip in Library.
