@@ -260,8 +260,11 @@ fn hline(ui: &mut Ui) {
     ui.painter().rect_filled(r, 0.0, rule_color());
 }
 
-pub fn github_link(ui: &mut Ui) {
-    ui.hyperlink_to(egui::RichText::new(crate::tr!("window-release-notes-github")).font(theme::regular(13.0)).color(link_color()), crate::update::RELEASES);
+/// `version`: the one whose notes it's under. The iPhone app has releases of its own.
+pub fn github_link(ui: &mut Ui, version: &str) {
+    let own = cfg!(target_os = "ios") && version == crate::update::current_version();
+    let url = if own { "https://github.com/ClairoFan34/ytm-ios/releases" } else { crate::update::RELEASES };
+    ui.hyperlink_to(egui::RichText::new(crate::tr!("window-release-notes-github")).font(theme::regular(13.0)).color(link_color()), url);
 }
 
 /// What the notes dialog shows: a downloaded update (with Restart), or a version's notes.
@@ -304,7 +307,7 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
                 ui.label(j);
             });
             ui.add_space(8.0);
-            ui.label(egui::RichText::new(format!("Aeri {}", d.version)).font(theme::bold(26.0)).color(theme::text()));
+            ui.label(egui::RichText::new(format!("{} {}", if d.version == crate::update::current_version() { crate::i18n::APP } else { "Aeri" }, d.version)).font(theme::bold(26.0)).color(theme::text()));
             ui.add_space(6.0);
             let sub = if available.is_some() {
                 crate::tr!("window-notes-status", version = crate::update::current_version(), step = crate::update::package_step())
@@ -333,7 +336,7 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
                     }
                 }
                 ui.add_space(8.0);
-                github_link(ui);
+                github_link(ui, &d.version);
             });
         };
         if sheet {
@@ -502,6 +505,14 @@ mod tests {
         assert_eq!(opened("https://discord.gg/abc", 10.0).as_deref(), Some("https://discord.gg/abc"));
         assert_eq!(opened("- [Installer](https://example.com/a.exe) for Windows", 28.0).as_deref(), Some("https://example.com/a.exe"));
         assert_eq!(opened("Some words first, then [a link](https://example.com)", 10.0), None);
+    }
+
+    #[test]
+    fn the_iphones_notes_make_a_card() {
+        let (items, more) = summary(&parse(crate::update::IOS_NOTES));
+        assert!(items.len() == 3 && more > 0, "{items:?} and {more} more");
+        let all = crate::update::IOS_NOTES;
+        assert!(["Windows", "Linux", "Android", "macOS"].iter().all(|w| !all.contains(w)));
     }
 
     #[test]
