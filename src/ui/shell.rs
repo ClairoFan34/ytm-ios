@@ -3123,7 +3123,9 @@ pub(super) fn volume_slider(app: &mut App, ui: &mut Ui, slider: Rect, salt: &str
     let accent = app.accent_color();
     let (rest, full) = if app.look().app.accent_controls || app.accent_controls { (accent, accent) } else { (theme::text_dim(), theme::text()) };
     ui.painter().rect_filled(fill, 2.0, theme::lerp_color(rest, full, vh));
-    ui.painter().circle_filled(pos2(fill.right(), track_r.center().y), 2.0 + 4.5 * vh, full);
+    // Nothing points at it on a phone, so there it always shows what to take hold of.
+    let knob = if super::phone::on() { 1.0 } else { vh };
+    ui.painter().circle_filled(pos2(fill.right(), track_r.center().y), 2.0 + 4.5 * knob, full);
     if let Some(p) = vresp.interact_pointer_pos()
         && (vresp.dragged() || vresp.clicked())
     {

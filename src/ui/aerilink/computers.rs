@@ -8,7 +8,6 @@ use eframe::egui::{self, Color32, Rect, Sense, Ui, pos2, vec2};
 use super::{PhoneIs, last_here};
 use crate::aerilink::{Fail, Pairing, typed};
 use crate::theme::{self, icon};
-use crate::tr;
 use crate::ui::pages::{self, divider, setting_row, settings_section, toggle};
 use crate::ui::{App, Dialog, dialogs, sheet, widgets};
 

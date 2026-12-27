@@ -78,6 +78,8 @@ struct Phone {
     asked: u64,
     /// It was asked whether it's still there, and is to answer by then.
     answer_by: Option<Instant>,
+    /// The number that was asked as.
+    probe: u64,
 }
 
 /// The number for the next thing asked of the phone at `serial`, if it's connected.
@@ -218,6 +220,8 @@ pub(super) struct Phones {
     held: Vec<Event>,
     /// This computer's own couldn't be read, so they're left out of it all for now.
     sources_lost: bool,
+    /// When the music last went from one to the other (see `headphones_follow`).
+    moved: Option<Instant>,
     /// Link was switched on to pair the first computer with this iPhone.
     only_to_pair: bool,
 }
@@ -339,6 +343,16 @@ fn phone_name() -> String {
     String::new()
 }
 
+/// How long after the music or the sound's output went to another device AirPods may still
+/// have the one they left paused.
+#[cfg(any(test, target_os = "ios"))]
+const FOLLOWS_IN: Duration = Duration::from_secs(4);
+
+#[cfg(any(test, target_os = "ios"))]
+fn follows(moved: Option<Instant>, routed: Option<Instant>, now: Instant) -> bool {
+    [moved, routed].into_iter().flatten().any(|at| now.saturating_duration_since(at) < FOLLOWS_IN)
+}
+
 /// Dev hook: YTM_LINK_CODE=<6 digits> has Aeri Link on for this run, and pairs a phone that
 /// types that code without a click here, again and again. Only in debug builds.
 #[cfg(debug_assertions)]
@@ -431,6 +445,8 @@ impl App {
     pub(super) fn sync_phones(&mut self, ctx: &egui::Context) {
         let fixed = fixed_code().filter(|_| !dials());
         self.sync_pairing();
+        #[cfg(target_os = "ios")]
+        crate::media::ios::set_away(self.phone_plays());
         if !self.link_enabled && fixed.is_none() {
             if self.phones.link.is_running() {
                 self.phone_left();
@@ -674,7 +690,7 @@ impl App {
         for i in 0..self.phones.connected.len() {
             let serial = self.phones.connected[i].serial;
             let Some(n) = next_number(&mut self.phones.connected, serial) else { continue };
-            self.phones.connected[i].answer_by = Some(Instant::now() + ANSWERS_IN);
+            (self.phones.connected[i].answer_by, self.phones.connected[i].probe) = (Some(Instant::now() + ANSWERS_IN), n);
             self.phones.link.send(serial, &crate::aerilink::probe_message(n));
         }
     }
@@ -720,7 +736,7 @@ impl App {
                 Event::Open { serial, .. } | Event::Asked { serial, .. } if !self.phones.link.is_open(serial) => {}
                 Event::Open { serial, id, name, kinds, since, speed, comes, control } => {
                     let place = self.phones.place.opened(&id, serial, Instant::now());
-                    self.phones.connected.push(Phone { serial, id, name, untold: kinds.clone(), kinds, since, done: 0, speed, comes, control, last: None, asked: 0, answer_by: None });
+                    self.phones.connected.push(Phone { serial, id, name, untold: kinds.clone(), kinds, since, done: 0, speed, comes, control, last: None, asked: 0, answer_by: None, probe: 0 });
                     self.phones.due = true;
                     match place {
                         true if control => self.phones.link.send(serial, &crate::aerilink::watch_message(true)),
@@ -802,12 +818,19 @@ impl App {
             }
             // Its state says what came of it.
             Ask::Done { .. } => return,
+            // The answer to `link_awake`: it's there.
+            Ask::Refused { n: Some(n), .. } if self.phones.connected.iter().any(|p| p.serial == serial && p.probe == n) => return,
             Ask::Refused { n: Some(n), code } => return self.on_phone_refused(serial, n, &code),
             Ask::Refused { n: None, .. } => return,
             Ask::Given { re, give } => return self.on_given(serial, re, *give),
             Ask::Cmd { n, cmd: Cmd::Pause { moved: true } } => (n, self.on_moved(serial).map(|()| None)),
             // There's nothing here for it to control.
             Ask::Cmd { n, cmd } if self.phone_plays() => (n, if matches!(cmd, Cmd::Pause { .. }) { Ok(None) } else { Err("empty") }),
+            // Its AirPods came along to this iPhone, and the system paused what it shows.
+            Ask::Cmd { n, cmd: Cmd::Pause { .. } } if self.headphones_followed(true) => {
+                self.phones.due = true;
+                (n, Ok(None))
+            }
             Ask::Cmd { n, cmd } => (n, self.on_phone_cmd(cmd).map(|()| None)),
             Ask::Give { n, give } => (n, self.take_from_phone(serial, *give).map(|()| None)),
             Ask::Take { n } if !self.phones.place.may_take(serial, now) => (n, Err("empty")),
@@ -841,6 +864,20 @@ impl App {
         };
         self.phones.link.send(serial, &answer);
         self.phones.answered(serial, n);
+    }
+
+    /// Whether a Pause now is the system's, not someone's: AirPods that switch by themselves go
+    /// after the music, and the device they leave is told to pause what it shows playing. With
+    /// Link that's the music that just went to the other one. `here`: it came to this iPhone.
+    #[cfg(target_os = "ios")]
+    pub(super) fn headphones_followed(&self, here: bool) -> bool {
+        let (routed, bluetooth) = crate::media::ios::routed();
+        (bluetooth || !here) && follows(self.phones.moved, routed, Instant::now())
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    pub(super) fn headphones_followed(&self, _: bool) -> bool {
+        false
     }
 
     /// The phone at `serial` plays the music now, as it says: it's shown here as the place, and
@@ -951,6 +988,7 @@ impl App {
         if self.hide_explicit && give.items.get(give.index).is_none_or(|t| t.explicit) {
             return Err("empty");
         }
+        self.phones.moved = Some(Instant::now());
         log::info!("link: taking over a queue of {} songs", give.items.len());
         let added = self.added_by_hand();
         self.phone_gives_way(serial);
@@ -1561,6 +1599,18 @@ mod tests {
     use super::*;
     use crate::model::Track;
 
+    /// A pause right after the music or the sound's output moved is the headphones', later ones
+    /// are someone's.
+    #[test]
+    fn headphones_that_follow_the_music_dont_pause_it() {
+        let t = Instant::now();
+        let s = Duration::from_secs(1);
+        assert!(!follows(None, None, t));
+        assert!(follows(Some(t), None, t + s) && follows(None, Some(t), t + s * 3));
+        assert!(!follows(Some(t), Some(t), t + FOLLOWS_IN));
+        assert!(follows(Some(t), Some(t + s * 9), t + s * 10));
+    }
+
     fn entries(n: usize) -> Vec<Entry> {
         (0..n).map(|i| Entry::new(Track { id: format!("{i:011}"), title: "Song".into(), ..Default::default() }, None)).collect()
     }
@@ -1597,7 +1647,7 @@ mod tests {
     }
 
     fn phone(serial: u64) -> Phone {
-        Phone { serial, id: "aa".into(), name: "Pocket".into(), kinds: Vec::new(), untold: Vec::new(), since: Since::default(), done: 0, speed: true, comes: true, control: true, last: None, asked: 0, answer_by: None }
+        Phone { serial, id: "aa".into(), name: "Pocket".into(), kinds: Vec::new(), untold: Vec::new(), since: Since::default(), done: 0, speed: true, comes: true, control: true, last: None, asked: 0, answer_by: None, probe: 0 }
     }
 
     /// A phone that says the music plays there now hears that it stopped here, with that

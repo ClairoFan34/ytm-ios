@@ -1615,25 +1615,19 @@ fn an_advert_says_who_and_where() {
     assert!(bonjour::near("Desk", 26541, &[200, b'v']).is_none());
 }
 
-/// The system's own Bonjour finds what this app's advertises. It needs a real network.
-#[tokio::test]
-#[ignore = "needs a network"]
-async fn the_system_finds_an_advert_live() {
-    let (events, _rx) = unbounded();
-    let shared = shared(None, events);
-    let _advert = Advert::new(&shared, 26999, &addresses().unwrap()).unwrap();
+/// The system's own Bonjour finds an advert. It needs a real network, and another device or
+/// `dns-sd -R "Desk" _aeri._tcp local 26999 v=1 id=0123456789abcdef a=192.168.1.20`: this app's
+/// own advert isn't seen on the computer it's from.
+#[test]
+#[ignore = "needs an advert on the network"]
+fn the_system_finds_an_advert_live() {
     let (tx, rx) = unbounded();
     let _browse = bonjour::Browse::start(move |h| {
         let _ = tx.send(h);
     });
-    for _ in 0..1000 {
-        if let Ok(bonjour::Heard::Here(all)) = rx.try_recv()
-            && let Some(n) = all.iter().find(|n| n.id == DESKTOP)
-        {
-            assert_eq!((n.name.as_str(), n.at[0].port()), ("Desk", 26999));
-            return;
-        }
-        sleep(Duration::from_millis(10)).await;
+    match rx.recv_timeout(Duration::from_secs(10)) {
+        Ok(bonjour::Heard::Here(all)) => assert!(!all.is_empty(), "{all:?}"),
+        Ok(bonjour::Heard::Denied) => panic!("denied"),
+        Err(_) => panic!("not found"),
     }
-    panic!("not found");
 }

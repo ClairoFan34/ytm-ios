@@ -364,6 +364,7 @@ impl App {
         let Some(p) = self.phones.connected.iter().find(|p| p.serial == serial) else { return };
         let (id, name, last) = (p.id.clone(), p.name.clone(), p.last.clone());
         log::info!("link: the music is on a phone now");
+        self.phones.moved = Some(now);
         let added = self.added_by_hand();
         self.phone_gives_way(serial);
         let at = self.current_at();
@@ -646,6 +647,7 @@ impl App {
             (away.id.clone(), away.view.shown.speed as f32)
         };
         log::info!("link: the music comes back, {} songs", give.items.len());
+        self.phones.moved = Some(Instant::now());
         let from = (self.queue_source.clone(), self.queue_list.clone());
         let mixes = self.queue.mixes();
         let ids = |app: &App| app.queue.entries.iter().map(|e| e.track.id.clone()).collect::<Vec<_>>();
