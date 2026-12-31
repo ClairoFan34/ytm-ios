@@ -257,10 +257,10 @@ pub(super) fn settings(app: &mut App, ui: &mut Ui) {
                     }
                 });
                 divider(ui);
-                let title = tr!("computer-share-settings", name = p.name.as_str());
+                let title = tr!("computer-share-settings");
                 let mut share = p.share_settings;
-                setting_row(ui, &title, Some(tr!("computer-share-settings-desc")), |ui| {
-                    if toggle(ui, &mut share, &title).changed() {
+                setting_row(ui, title, Some(tr!("computer-share-settings-desc")), |ui| {
+                    if toggle(ui, &mut share, title).changed() {
                         app.phones.link.share_settings(&p.id, share);
                         app.phones.forget_times(app.backend.data_dir());
                     }

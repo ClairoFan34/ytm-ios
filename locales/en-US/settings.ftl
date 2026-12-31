@@ -579,8 +579,8 @@ computer-fail-lost = The connection was lost. Try again.
 computer-fail-not-saved = The computer couldn't be saved on this iPhone.
 # Under a computer's name, when it was forgotten there.
 computer-forgot-this = It doesn't know this iPhone any more. Connect to it again.
-# { $name } is the computer's name.
-computer-share-settings = Use the same settings as { $name }
+# A switch, for each computer.
+computer-share-settings = Keep settings the same
 computer-share-settings-desc = Keeps autoplay, crossfade, gapless playback, SponsorBlock, skipping silence and hiding explicit songs, among others, the same on both. A change on one is made on the other.
 # Now playing's button to choose between this iPhone and the computer, and that list's heading.
 computer-play-on = Play on
