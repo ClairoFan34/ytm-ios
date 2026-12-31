@@ -372,7 +372,7 @@ mod tests {
                     let (queue, drag, acts, clicked, in_queue) = (&self.queue, &mut self.drag, &mut self.acts, &mut self.clicked, self.in_queue);
                     widgets::visible_rows(ui, queue.len(), |ui, i| {
                         let row = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), widgets::row_height(ui)));
-                        let o = RowOpts { number: None, show_album: false, plays_col: false, plays: None, dur_w: 52.0, current: false, playing: false, accent: egui::Color32::RED, time: 0.0, liked: false, added: None, pick: false, selected: None, remove: None, queue_remove: (in_queue && drag.is_none()).then_some(i), album_artists: false, replays: false, hidden: false, artist_col: false, swipe: true, grip: in_queue };
+                        let o = RowOpts { number: None, playlist_number: None, show_album: false, plays_col: false, plays: None, dur_w: 52.0, current: false, playing: false, accent: egui::Color32::RED, time: 0.0, liked: false, added: None, smart_shuffle: false, pick: false, selected: None, focused: None, remove: None, queue_remove: (in_queue && drag.is_none()).then_some(i), album_artists: false, replays: false, hidden: false, artist_col: false, swipe: true, grip: in_queue };
                         // `track_row` asks only on a phone, which this isn't.
                         swiped(ui, row, &queue[i].track, &o, acts);
                         *clicked += usize::from(widgets::track_row(ui, &queue[i].track, &o, acts).clicked());

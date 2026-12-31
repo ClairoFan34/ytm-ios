@@ -360,7 +360,7 @@ async fn open_to(stream: TcpStream, shared: &Shared, id: &str) -> Result<Proven,
         return Err(Fail::NotAeri);
     }
     let theirs = Start { n: bytes(&said, "n", 32..=32)?, e: bytes(&said, "e", 384..=384)? };
-    let (mut key, mut r) = (known.0.clone(), r);
+    let (mut key, mut r) = (known.key.clone(), r);
     let keys = compute(shared, move || {
         let keys = meet(&r, &theirs.e).map(|mut dh| {
             let keys = session_keys(&key, &dh, &ours, &theirs);
@@ -486,7 +486,7 @@ async fn pair_on(stream: TcpStream, shared: &Shared, wanted: &Wanted, server: Se
     }
     let mut key = pair_key(&proved.key, &shared.id, &id);
     wipe(&mut proved.key);
-    let computer = Phone { id: id.clone(), name: name.clone(), key: BASE64.encode(key), added: crate::unix_ms(), last_seen: crate::unix_secs(), share_sources: false, sources_since: 0, at };
+    let computer = Phone { id: id.clone(), name: name.clone(), key: BASE64.encode(key), added: crate::unix_ms(), last_seen: crate::unix_secs(), share_sources: false, sources_since: 0, share_plays: false, plays_since: 0, share_settings: false, at };
     wipe(&mut key);
     shared.add_phone(computer).map_err(|e| {
         log::warn!("link: computer {id} not saved: {e:#}");

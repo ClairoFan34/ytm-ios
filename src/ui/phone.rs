@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use egui::{Align2, Rect, Sense, Ui, Vec2, pos2, vec2};
 
 use super::widgets::{self, icon_at, icon_button, named};
-use super::{Action, App, LibTab, NpTab, Page, Repeat, fmt_time};
+use super::{Action, App, LibTab, NpTab, Page, Repeat, ShuffleState, fmt_time};
 use crate::theme::{self, icon};
 
 /// Narrower than any window the desktop allows (`MIN_SIZE`). A phone on its side is as short.
@@ -429,6 +429,10 @@ pub(super) fn song_video(ui: &mut Ui, at: Rect, video: bool) -> Option<bool> {
 /// How long the song is and where it is, seconds; where the seek line's being dragged to.
 fn times(app: &App) -> (f32, f32) {
     let status = &app.audio.status;
+    // A live stream has no end to go to.
+    if app.is_live() {
+        return (0.0, 0.0);
+    }
     let total = status.duration().map(|d| d.as_secs_f32()).or(app.current().and_then(|t| t.duration).map(|d| d as f32)).unwrap_or(0.0);
     (app.seek_drag.unwrap_or(status.position_smooth().as_secs_f32()).min(total.max(0.0)), total)
 }
@@ -590,6 +594,9 @@ fn seek_line(app: &mut App, ui: &mut Ui, line: Rect) -> (f32, f32) {
         ui.painter().rect_filled(line, 2.0, theme::glass(0.18).gamma_multiply(1.0 - grown));
         ui.painter().rect_filled(line.with_max_x(knob.x), 2.0, app.accent_color().gamma_multiply(1.0 - grown));
     }
+    if app.is_live() {
+        return (pos, total);
+    }
     ui.painter().circle_filled(knob, if resp.dragged() { 8.0 } else { 6.0 }, theme::text());
     (pos, total)
 }
@@ -601,6 +608,10 @@ pub(super) const SEEK_H: f32 = 42.0;
 pub(super) fn seek(app: &mut App, ui: &mut Ui, r: Rect) {
     let line = Rect::from_min_size(pos2(r.left(), r.top() + 12.0), vec2(r.width(), 4.0));
     let (pos, total) = seek_line(app, ui, line);
+    if app.is_live() {
+        widgets::live_badge_at(ui, pos2(line.left(), line.bottom() + 8.0), Align2::LEFT_TOP, theme::semibold(12.0), theme::text());
+        return;
+    }
     let font = theme::regular(12.0);
     ui.painter().text(pos2(line.left(), line.bottom() + 8.0), Align2::LEFT_TOP, fmt_time(pos as u32), font.clone(), theme::text_dim());
     ui.painter().text(pos2(line.right(), line.bottom() + 8.0), Align2::RIGHT_TOP, fmt_time(total as u32), font, theme::text_dim());
@@ -633,8 +644,12 @@ fn low_transport(app: &mut App, ui: &mut Ui, full: Rect, now: f64) {
     let line = Rect::from_min_max(pos2(left + STEP * 5.0 + TIME_W, cy - 2.0), pos2(tabs - TIME_W, cy + 2.0));
     let (pos, total) = seek_line(app, ui, line);
     let font = theme::regular(12.0);
-    ui.painter().text(pos2(line.left() - 12.0, cy), Align2::RIGHT_CENTER, fmt_time(pos as u32), font.clone(), theme::text_dim());
-    ui.painter().text(pos2(line.right() + 12.0, cy), Align2::LEFT_CENTER, fmt_time(total as u32), font, theme::text_dim());
+    if app.is_live() {
+        widgets::live_badge_at(ui, pos2(line.left() - 12.0, cy), Align2::RIGHT_CENTER, theme::semibold(12.0), theme::text());
+    } else {
+        ui.painter().text(pos2(line.left() - 12.0, cy), Align2::RIGHT_CENTER, fmt_time(pos as u32), font.clone(), theme::text_dim());
+        ui.painter().text(pos2(line.right() + 12.0, cy), Align2::LEFT_CENTER, fmt_time(total as u32), font, theme::text_dim());
+    }
     pages(app, ui, |i| Rect::from_min_size(pos2(tabs + widths[..i].iter().sum::<f32>(), full.top()), vec2(widths[i], full.height())), icons);
 }
 
@@ -662,14 +677,29 @@ fn controls(app: &mut App, ui: &mut Ui, place: impl Fn(f32) -> egui::Pos2, r: f3
         Repeat::All => (icon::REPEAT, true),
         Repeat::One => (icon::REPEAT_1, true),
     };
-    let shuffled = app.queue.shuffled();
-    let shuffle = button(ui, -2.0, icon::SHUFFLE, crate::tr!("ui-shuffle"), shuffled, 21.0);
+    // Off, on, then Smart shuffle where it's allowed (Settings › Playback).
+    let smart_ok = app.smart_shuffle_enabled && !app.phone_plays();
+    let (mode, next_mode, name) = match (app.queue.shuffled(), smart_ok, app.smart_shuffle) {
+        (false, ..) => (ShuffleState::Off, ShuffleState::On, crate::tr!("settings-shuffle-tip-off")),
+        (true, true, true) => (ShuffleState::Smart, ShuffleState::Off, crate::tr!("settings-shuffle-tip-smart")),
+        (true, true, false) => (ShuffleState::On, ShuffleState::Smart, crate::tr!("settings-shuffle-tip-on-smart")),
+        (true, false, _) => (ShuffleState::On, ShuffleState::Off, crate::tr!("settings-shuffle-tip-on")),
+    };
+    let shuffle = if mode == ShuffleState::Smart {
+        let r = Rect::from_center_size(place(-2.0), Vec2::splat(37.0));
+        let resp = named(ui.interact(r, ui.scope_id().with("phone-smart-shuffle"), Sense::click()), name);
+        super::vector::lucide(ui, super::vector::SMART_SHUFFLE, r.center(), 21.0, accent);
+        ui.painter().circle_filled(pos2(r.center().x, r.bottom() + 2.0), 2.0, accent);
+        resp.clicked()
+    } else {
+        button(ui, -2.0, icon::SHUFFLE, name, mode == ShuffleState::On, 21.0)
+    };
     let prev = button(ui, -1.0, icon::SKIP_BACK, crate::tr!("ui-previous"), false, 27.0);
     let next = button(ui, 1.0, icon::SKIP_FORWARD, crate::tr!("ui-next"), false, 27.0);
     let again = button(ui, 2.0, repeat, crate::tr!("ui-repeat"), repeats, 21.0);
     play_button(app, ui, place(0.0), r, true, now);
     if shuffle {
-        app.toggle_shuffle();
+        app.actions.push(Action::SetShuffleMode(next_mode));
     }
     if prev {
         app.prev();
