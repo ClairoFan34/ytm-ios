@@ -37,6 +37,14 @@
       },
       "versions": [
         {
+          "version": "0.5.211",
+          "date": "2026-12-30",
+          "localizedDescription": "Aeri 0.5.2: Smart shuffle, Cached and Recognized in Library, word-by-word lyrics for more songs, more Aeri Link sharing and fixes. The app has only been tested on an iPhone 14 Pro Max.",
+          "downloadURL": "https://github.com/ClairoFan34/ytm-ios/releases/download/v0.5.2-ios.11/ytm-ios-small.ipa",
+          "size": 24243146,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.5.110",
           "date": "2026-12-27",
           "localizedDescription": "Aeri Link: move music between your iPhone and Aeri on your computer and control either from the other. Aeri Link is new, so expect some rough edges. The app has only been tested on an iPhone 14 Pro Max.",
