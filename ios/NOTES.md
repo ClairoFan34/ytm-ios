@@ -16,6 +16,7 @@ Many more songs light up word by word, and a chorus that repeats shows every tim
 
 ## Also new
 
+- The line showing where a sideways row is scrolled to now sits under the row, and stays still while you swipe.
 - Cleaner treble on AirPlay speakers.
 - Live streams show LIVE instead of an empty seek line.
 - Song info has the day a song was uploaded and how many times it has played.
