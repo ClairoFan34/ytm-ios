@@ -3667,40 +3667,20 @@ pub fn shelf_header_action(ui: &mut Ui, title: &str, strap: Option<&str>, strap_
     (res, clicked.is_some())
 }
 
-/// The line's room to what's beside it, its thickness, and the shortest it and its moving
-/// piece get, points.
-pub(super) const LINE_GAP: f32 = 14.0;
+/// The line's thickness, its room under its row, and the shortest it and its moving piece
+/// get, points.
 const LINE_THICK: f32 = 3.0;
-const LINE_MIN: f32 = 32.0;
+const LINE_UNDER: f32 = 8.0;
 const PIECE_MIN: f32 = 12.0;
 
-/// Where a phone's heading has left room for the line of the row under it.
-#[derive(Clone, Copy)]
-struct LineSlot {
-    shape: egui::layers::ShapeIdx,
-    rect: Rect,
-    opacity: f32,
-}
-
-fn line_slot_id() -> egui::Id {
+fn line_wanted_id() -> egui::Id {
     egui::Id::unique("row-line")
 }
 
-/// Called after each heading: keeps room for the line of the row laid out next, if the
-/// heading is for one (`beside` is where it has room, level with `y`). In the space beside
-/// the title; where a long title leaves none, in the space under the heading.
-pub(super) fn leave_line(ui: &Ui, beside: Option<egui::Rangef>, y: f32) {
-    let slot = beside.map(|beside| {
-        let (x, y) = if beside.span() >= LINE_MIN { (beside, y) } else { (ui.max_rect().x_range(), ui.cursor().top() + 4.0) };
-        let rect = Rect::from_x_y_ranges(x, egui::Rangef::point(y).expand(LINE_THICK / 2.0));
-        LineSlot { shape: ui.painter().add(egui::Shape::Noop), rect, opacity: ui.opacity() }
-    });
-    ui.ctx().data_mut(|d| match slot {
-        Some(slot) => {
-            d.insert_temp(line_slot_id(), slot);
-        }
-        None => d.remove::<LineSlot>(line_slot_id()),
-    });
+/// Called after each heading: whether the row laid out next gets a line under it, saying
+/// where it's scrolled to.
+pub(super) fn want_line(ui: &Ui, wanted: bool) {
+    ui.ctx().data_mut(|d| d.insert_temp(line_wanted_id(), wanted));
 }
 
 /// The moving piece of a line `track` long, as `(start, length)`: as much of the line as
@@ -3714,20 +3694,18 @@ fn line_piece(track: f32, at: f32, viewport: f32, content: f32) -> Option<(f32, 
     Some(((track - len) * (at / max).clamp(0.0, 1.0), len))
 }
 
-/// Draws the line its heading left room for: the row just laid out is scrolled `at`, and
-/// shows `viewport` of its `content`. Nothing when it shows it all.
-pub(super) fn paint_line(ui: &Ui, at: f32, viewport: f32, content: f32) {
-    let taken = ui.ctx().data_mut(|d| {
-        let slot = d.get_temp::<LineSlot>(line_slot_id());
-        d.remove::<LineSlot>(line_slot_id());
-        slot
-    });
-    let Some(slot) = taken else { return };
-    let track = slot.rect;
-    let Some((start, len)) = line_piece(track.width(), at, viewport, content) else { return };
-    let piece = Rect::from_min_size(pos2(track.left() + start, track.top()), vec2(len, track.height()));
-    let bar = |r, color: Color32| egui::Shape::rect_filled(r, LINE_THICK / 2.0, color.gamma_multiply(slot.opacity));
-    ui.painter().set(slot.shape, egui::Shape::Vec(vec![bar(track, theme::glass(0.12)), bar(piece, theme::with_alpha(theme::text(), 0.75))]));
+/// Draws the line under the row just laid out, if its heading asked for one. The row is
+/// scrolled `at`, and shows `viewport` of its `content`. Nothing, and no room taken, when
+/// it shows it all.
+pub(super) fn paint_line(ui: &mut Ui, at: f32, viewport: f32, content: f32) {
+    let wanted = ui.ctx().data_mut(|d| d.remove_temp::<bool>(line_wanted_id()));
+    let width = ui.available_width();
+    let Some((start, len)) = line_piece(width, at, viewport, content).filter(|_| wanted == Some(true)) else { return };
+    let (space, _) = ui.allocate_exact_size(vec2(width, LINE_UNDER + LINE_THICK), Sense::hover());
+    let track = Rect::from_min_max(pos2(space.left(), space.bottom() - LINE_THICK), space.max);
+    let piece = Rect::from_min_size(pos2(track.left() + start, track.top()), vec2(len, LINE_THICK));
+    ui.painter().rect_filled(track, LINE_THICK / 2.0, theme::glass(0.12));
+    ui.painter().rect_filled(piece, LINE_THICK / 2.0, theme::with_alpha(theme::text(), 0.75));
 }
 
 /// A button in a shelf's heading.
@@ -3753,7 +3731,6 @@ pub fn shelf_header_buttons(ui: &mut Ui, title: &str, strap: Option<&str>, strap
     let arrows = arrows.filter(|_| !super::phone::on());
     let mut res = (false, false);
     let mut clicked = None;
-    let (mut title_y, mut right, mut beside) = (0.0, f32::INFINITY, None);
     let look = &crate::preset::active().app;
     // With nowhere to scroll, the arrows leave the edge to the buttons.
     let arrows = arrows.filter(|&(left, right)| left || right || buttons.is_empty());
@@ -3780,14 +3757,13 @@ pub fn shelf_header_buttons(ui: &mut Ui, title: &str, strap: Option<&str>, strap
         if icon_only {
             room -= buttons.iter().filter(|b| b.glyph.is_some()).map(|b| pill_width(ui, b.label, b.glyph) - 38.0).sum::<f32>();
         }
-        let edge = ui.max_rect().right() + LINE_GAP;
-        let words = ui.vertical(|ui| {
+        ui.vertical(|ui| {
             ui.set_max_width((ui.available_width() - room).max(40.0));
             if let Some(s) = strap {
                 ui.label(egui::RichText::new(s.to_uppercase()).font(theme::semibold(12.0)).color(theme::with_alpha(theme::text_dim(), look.strap_alpha)));
             }
-            title_y = ui.label(heading).rect.center().y;
-        }).response.rect;
+            ui.label(heading);
+        });
         if arrows.is_some() || !buttons.is_empty() || hide.is_some() {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(hide) = hide {
@@ -3827,14 +3803,10 @@ pub fn shelf_header_buttons(ui: &mut Ui, title: &str, strap: Option<&str>, strap
                         clicked = Some(i);
                     }
                 }
-                right = ui.min_rect().left();
             });
         }
-        if line {
-            beside = Some(egui::Rangef::new(words.right() + LINE_GAP, right.min(edge) - LINE_GAP));
-        }
     });
-    leave_line(ui, beside, title_y);
+    want_line(ui, line);
     ui.add_space(12.0);
     (res, clicked)
 }

@@ -1821,18 +1821,15 @@ fn search_heading(ui: &mut Ui, title: &str, show_all: bool) -> bool {
     search_row_heading(ui, title, show_all, false)
 }
 
-/// [`search_heading`]; with `line`, over a row that scrolls sideways, whose line a phone
-/// shows beside the title.
+/// [`search_heading`]; with `line`, over a row that scrolls sideways, which a phone shows
+/// a line under.
 fn search_row_heading(ui: &mut Ui, title: &str, show_all: bool, line: bool) -> bool {
-    let (clicked, words, right) = ui.horizontal(|ui| {
-        let words = ui.label(RichText::new(title).font(theme::bold(24.0))).rect;
-        // Where the Show all will start, or the page's edge.
-        let right = if show_all { ui.cursor().left() } else { ui.max_rect().right() + widgets::LINE_GAP };
-        (show_all && show_all_pill(ui), words, right)
+    let clicked = ui.horizontal(|ui| {
+        ui.label(RichText::new(title).font(theme::bold(24.0)));
+        show_all && show_all_pill(ui)
     })
     .inner;
-    let beside = (line && super::phone::on()).then(|| egui::Rangef::new(words.right() + widgets::LINE_GAP, right - widgets::LINE_GAP));
-    widgets::leave_line(ui, beside, words.center().y);
+    widgets::want_line(ui, line && super::phone::on());
     clicked
 }
 
