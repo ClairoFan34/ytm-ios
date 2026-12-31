@@ -116,7 +116,7 @@ With a free Apple ID you can have 3 sideloaded apps at once (SideStore is one of
 
 LiveContainer can't run app extensions, so there are no widgets and no extra ytm-ios play button. A copy inside LiveContainer is separate from one installed with SideStore, with its own sign-in and downloads.
 
-A version in a source is Aeri's, with the last number multiplied by 100 and the iPhone build number added: 0.5.110 is build 10 of the port of Aeri 0.5.1. Settings in the app shows the Aeri version, 0.5.1.
+A version in a source is Aeri's, with the last number multiplied by 100 and the iPhone build number added: 0.5.211 is build 11 of the port of Aeri 0.5.2. Settings in the app shows the Aeri version, 0.5.2.
 
 ## Aeri Link
 
@@ -159,4 +159,4 @@ This makes `target/ios/ytm-ios-full.ipa` and `target/ios/ytm-ios-small.ipa`. `io
 
 [GPL-3.0](LICENSE), the same as Aeri. Original code is copyright its authors.
 
-This version was modified from Aeri 0.5.0 in December 2026, and includes Aeri 0.5.1: an iOS port with a phone interface and the features above. The history of this repository shows each change. The other documents here, such as `PRIVACY.md` and `CONTRIBUTING.md`, come from Aeri and describe the desktop app.
+This version was modified from Aeri 0.5.0 in December 2026, and includes Aeri 0.5.2: an iOS port with a phone interface and the features above. The history of this repository shows each change. The other documents here, such as `PRIVACY.md` and `CONTRIBUTING.md`, come from Aeri and describe the desktop app.
