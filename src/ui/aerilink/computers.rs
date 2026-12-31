@@ -246,10 +246,40 @@ pub(super) fn settings(app: &mut App, ui: &mut Ui) {
                         app.phones.forget_times(app.backend.data_dir());
                     }
                 });
+                divider(ui);
+                let title = tr!("settings-link-share-plays", name = p.name.as_str());
+                let desc = tr!("settings-link-share-plays-desc", name = p.name.as_str());
+                let mut share = p.share_plays;
+                setting_row(ui, &title, Some(&desc), |ui| {
+                    if toggle(ui, &mut share, &title).changed() {
+                        app.phones.link.share_plays(&p.id, share);
+                        app.phones.forget_times(app.backend.data_dir());
+                    }
+                });
+                divider(ui);
+                let title = tr!("computer-share-settings");
+                let mut share = p.share_settings;
+                setting_row(ui, title, Some(tr!("computer-share-settings-desc")), |ui| {
+                    if toggle(ui, &mut share, title).changed() {
+                        app.phones.link.share_settings(&p.id, share);
+                        app.phones.forget_times(app.backend.data_dir());
+                    }
+                });
                 if forget {
                     app.forget_phone(&p.id);
                 }
             });
+        }
+        if app.phones.link.has_phones() {
+            divider(ui);
+            let mut sync = false;
+            setting_row(ui, tr!("settings-link-sync"), Some(tr!("settings-link-sync-desc")), |ui| {
+                sync = widgets::pill(ui, tr!("settings-link-sync"), None, false).clicked();
+            });
+            if sync {
+                app.sync_now();
+                app.toast(tr!("settings-link-sync-done"));
+            }
         }
     });
 }

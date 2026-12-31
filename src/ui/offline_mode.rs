@@ -170,6 +170,8 @@ pub(super) fn supported() -> bool {
 }
 
 const DOWNLOADS: Page = Page::Library(LibTab::Downloads);
+/// Songs kept since they last played, which play offline too.
+const CACHED: Page = Page::Library(LibTab::Cached);
 
 impl App {
     /// Every frame, drawn or not, after what was tapped is done.
@@ -239,7 +241,7 @@ impl App {
         }
         // Listening together goes on until it's left.
         // A phone's Settings is a page, and where offline mode is switched.
-        if self.page == DOWNLOADS || self.page == Page::Settings || (self.page == Page::Jam && self.jam.active()) {
+        if self.page == DOWNLOADS || self.page == CACHED || self.page == Page::Settings || (self.page == Page::Jam && self.jam.active()) {
             return;
         }
         let page = std::mem::replace(&mut self.page, DOWNLOADS);

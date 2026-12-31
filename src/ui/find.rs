@@ -229,7 +229,7 @@ impl ListFind {
     }
 
     /// The box's id, the same wherever it's drawn, so it keeps the keyboard when a phone
-    /// moves it to the top of the screen.
+    /// moves it to the top of the screen, or the Sort button comes in before it.
     fn field_id() -> egui::Id {
         egui::Id::unique("list-find-field")
     }
@@ -246,23 +246,28 @@ impl ListFind {
         ctx.memory_mut(|m| m.surrender_focus(Self::field_id()));
     }
 
-    /// The box, for a list of `tracks`, with how many match inside it: true when what's
-    /// looked for changed.
-    pub fn show(&mut self, ui: &mut Ui, page: &Page, tracks: &[Track]) -> bool {
-        self.show_wide(ui, page, tracks, BOX_W)
+    /// How many of `tracks` `page` lists.
+    fn total(&self, page: &Page, tracks: &[Track]) -> usize {
+        if self.hide_explicit || !self.hiding.artists.is_empty() { tracks.iter().filter(|t| !self.leaves_out(page, t)).count() } else { tracks.len() }
     }
 
-    /// [`Self::show`], in a box as wide as there's room for, up to `max_w`.
-    pub fn show_wide(&mut self, ui: &mut Ui, page: &Page, tracks: &[Track], max_w: f32) -> bool {
-        let total = if self.hide_explicit || !self.hiding.artists.is_empty() { tracks.iter().filter(|t| !self.leaves_out(page, t)).count() } else { tracks.len() };
+    /// Whether `page`'s list of `tracks` has the box: a short one doesn't.
+    pub fn shows(&self, page: &Page, tracks: &[Track]) -> bool {
+        (self.page.as_ref() == Some(page) && !self.query.is_empty()) || self.total(page, tracks) >= MIN_SONGS
+    }
+
+    /// The box, for a list of `tracks`, with how many match inside it, at most `widest` wide:
+    /// true when what's looked for changed.
+    pub fn show(&mut self, ui: &mut Ui, page: &Page, tracks: &[Track], widest: f32) -> bool {
         if self.page.as_ref() != Some(page) {
             self.page = Some(page.clone());
             self.query.clear();
         }
-        if total < MIN_SONGS && self.query.is_empty() {
+        if !self.shows(page, tracks) {
             return false;
         }
-        let w = ui.available_width().min(max_w);
+        let total = self.total(page, tracks);
+        let w = ui.available_width().min(widest);
         let (rect, field) = ui.allocate_exact_size(vec2(w, BOX_H), Sense::click());
         let field = field.on_hover_cursor(egui::CursorIcon::Text);
         ui.painter().rect_filled(rect, BOX_H / 2.0, theme::glass(0.09));
@@ -318,6 +323,8 @@ fn list_id(page: &Page) -> Option<String> {
         Page::Library(LibTab::History) => "history",
         Page::Library(LibTab::Uploads) => "uploads",
         Page::Library(LibTab::Downloads) => "downloads",
+        Page::Library(LibTab::Cached) => "cached",
+        Page::Library(LibTab::Recognized) => "recognized",
         Page::Library(LibTab::Playlists) => "playlists",
         Page::Library(LibTab::Albums) => "albums",
         Page::Library(LibTab::Artists) => "artists",
@@ -457,6 +464,19 @@ mod tests {
     fn nothing_typed_leaves_the_list_whole() {
         assert_eq!(find(""), None);
         assert_eq!(find("   "), None);
+    }
+
+    #[test]
+    fn a_short_list_has_no_box_unless_its_searched() {
+        let page = Page::Playlist("a".into());
+        let mut f = ListFind::default();
+        assert!(!f.shows(&page, &songs()));
+        let long: Vec<Track> = songs().into_iter().cycle().take(super::MIN_SONGS).collect();
+        assert!(f.shows(&page, &long));
+        f.page = Some(page.clone());
+        f.query = "daft".into();
+        assert!(f.shows(&page, &songs()));
+        assert!(!f.shows(&Page::Playlist("b".into()), &songs()));
     }
 
     #[test]
